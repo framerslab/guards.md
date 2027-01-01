@@ -1043,20 +1043,24 @@ if (!onWindows) {
 }
 
 if (!onWindows) {
-  // Folders that the list names in other ways than "vault/": a link to a folder, a folder by its name alone, a folder in one whose
-  // files are listed with a star. Commands can read none of the last two: Claude Code's sandbox takes such a name for the folder,
-  // and Codex gets a line for it. The check, which stands before the agent's own tools, takes it for a file, and that is said.
+  // A folder can match by name or wildcard. Even its examples stay closed.
   const p = place('folders');
-  p.put('GUARDS.md', policy('.env', 'vault/', 'secrets', 'keys/*', '~/keys-*/'));
+  p.put('GUARDS.md', policy('.env', '.env.*', 'vault/', 'secrets', 'keys/*', '~/keys-*/'));
   p.put('store/k.txt', 'K=1\n');
   p.put('secrets/a.txt', 'K=2\n');
+  p.put('secrets/.env.example', 'sample');
+  p.put('.env.example/a.txt', 'sample');
+  p.put('.env.local.example/b.txt', 'sample');
+  p.put('public/.env.example', 'sample');
   p.put('keys/a.txt', 'K=3\n');
   p.put('keys/old/b.txt', 'K=4\n');
   fs.symlinkSync('store', path.join(p.dir, 'vault'));
   const r = p.cli('lock');
   is('the folder that a listed link leads to is shut as well, and that is said', /^Shut as well: .*store\/ \(where vault leads\)/m.test(r.out) && p.read(CODEX).includes(`"store" = "deny"${HERE}`) && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('./store'), `${r.out}\n${p.read(CODEX)}`);
-  is('a folder that is on the list by its name alone is named, with the slash that shuts it', r.out.includes('secrets is a folder, and "secrets" on the list means a file of that name. Commands can\'t read what is in it, and the agent\'s own tools still can. To shut it for both, write "secrets/".'), r.out);
-  is('and so is a folder inside one whose files are listed with a star', r.out.includes('keys/old is a folder, and "keys/*" on the list means the files in keys/ alone. Commands can\'t read what is in it, and the agent\'s own tools still can. To shut it for both, write "keys/".'), r.out);
+  is('lock asks for sync after a matching folder is made', /folder.*sync/i.test(r.out) && !r.out.includes('is a folder, and'), r.out);
+  const allowed = p.json(CLAUDE).sandbox.filesystem.allowRead;
+  is('a template file opens, and neither a matching folder nor the templates inside it open', allowed.includes('./public/.env.example') &&
+    !allowed.some((x) => ['./secrets/.env.example', './**/.env.example', './.env.example', './.env.*.example'].includes(x)), allowed);
   is('commands of both agents can read none of them', ['secrets/a.txt', 'keys/old/b.txt', 'keys/a.txt'].every((f) => codexRules(p.read(CODEX)).shut(f) && claudeRules(p.json(CLAUDE).sandbox).shut(f)), `${p.read(CODEX)}\n${p.read(CLAUDE)}`);
   is('a folder at home with a star in its name is shut with what is in it', ['"~/keys-*" = "deny"', '"~/keys-*/**" = "deny"'].every((x) => p.read(CODEX).includes(x)) && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('~/keys-*'), p.read(CODEX));
   p.put('GUARDS.md', policy('.env', 'vault/', 'secrets/', 'keys/', 'store/'));
@@ -1074,6 +1078,7 @@ if (!onWindows) {
     p.put('data/values.txt', 'K=1\n');
     p.put('data/other.txt', 'open\n');
     p.put('sub/КЛЮЧ.txt', 'K=3\n');
+    p.put('exact/ключ.TXT', 'sample');
     fs.mkdirSync(path.join(p.home, 'shared'));
     fs.writeFileSync(path.join(p.home, 'shared/.env'), 'K=2\n');
     const outside = fs.mkdtempSync(path.join(root, 'elsewhere-'));
@@ -1088,14 +1093,14 @@ if (!onWindows) {
     const where = as === 'linux' ? 'Linux' : 'macOS';
     is(`as on ${where}: the listed files behind a link to a folder are shut where they lie, in the project and in the home folder`, ['./data/values.txt', '~/shared/.env'].every((x) => deny.includes(x)) && codexRules(p.read(CODEX).replaceAll(HERE, '')).shut('data/values.txt') && !codexRules(p.read(CODEX).replaceAll(HERE, '')).shut('data/other.txt') && p.read(CODEX).includes(`"~/shared/.env" = "deny"${HERE}`), `${r.out}\n${p.read(CODEX)}`);
     is(`as on ${where}: a link that leads out of the project and the home folder is named, since no list can name that place`, r.out.includes(`config/.env is a link to ${path.join(outside, 'real.txt')}, which the lock cannot shut, so what it holds stays open.`) && /apart from what is named under "Still open" below/.test(r.out), r.out);
-    is(`as on ${where}: a listed file in other capitals of another alphabet has a line of its own`, deny.includes('./sub/КЛЮЧ.txt') && codexRules(p.read(CODEX).replaceAll(HERE, '')).shut('sub/КЛЮЧ.txt'), p.read(CODEX));
-    // An accent is a sign of its own or part of the letter. To macOS both are one name, and a folder gives the name as it was made.
+    const selected = p.json(NOTE).here.files;
+    is(`as on ${where}: only the ASCII extension matches in either case`, selected.includes('exact/ключ.TXT') && !selected.includes('sub/КЛЮЧ.txt'), selected);
     if (as === 'darwin') {
       p.put('sub/cle\u0301.txt', 'K=5\n');
       p.put('GUARDS.md', p.read('GUARDS.md').replace('deny_paths:\n', 'deny_paths:\n  - "**/cl\u00e9.txt"\n'));
       p.cli('sync');
       const shut = p.cli('lock');
-      is('as on macOS: a listed name with an accent is found in either form', p.json(NOTE).here.files.includes('sub/cle\u0301.txt') && p.read(CODEX).includes('"sub/cle\u0301.txt" = "deny"') && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('/**/cle\u0301.txt'), `${shut.out}\n${p.read(CODEX)}`);
+      is('a combining accent is a separate character even on macOS', !p.json(NOTE).here.files.includes('sub/cle\u0301.txt'), shut.out);
     }
     is(`as on ${where}: a second run writes nothing, and sync finds it in line`, /nothing was written/.test(p.cli('lock').out) && p.cli('sync', '--check').exit === 0, p.cli('sync', '--check').out);
   }

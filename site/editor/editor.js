@@ -1,4 +1,4 @@
-import { examplePolicy, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20261231z';
+import { matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20261231z';
 import { bindTabs } from '../ui.js?v=20261231z';
 import { PAUSE, bindSettings, mark, write } from './settings.js?v=20261231z';
 import {
@@ -139,10 +139,9 @@ function decodeBase64Url(b64) {
   return utf8.decode(bytes);
 }
 
-const newExample = text => examplePolicy(withoutUsualSettings(text));
 const defaultTpl = STARTER_TEMPLATES[0];
 let activeTemplateId = defaultTpl.id;
-let guardsSource = newExample(defaultTpl.guardsMd);
+let guardsSource = withoutUsualSettings(defaultTpl.guardsMd);
 let agentsSource = defaultTpl.agentsMd || EARLY_AGENTS_MD_SAMPLE;
 let byogSource = defaultTpl.customDetectorsJson;
 let claudeSource;
@@ -169,7 +168,7 @@ function hydrateFromLocation() {
       const found = STARTER_TEMPLATES.find((t) => t.id === tplId);
       if (found) {
         activeTemplateId = found.id;
-        guardsSource = newExample(found.guardsMd);
+        guardsSource = withoutUsualSettings(found.guardsMd);
         agentsSource = found.agentsMd;
         byogSource = found.customDetectorsJson;
         untouched = allFiles();
@@ -394,7 +393,7 @@ function replaceFiles(files) {
 }
 
 function startFrom(tpl) {
-  replaceFiles([newExample(tpl.guardsMd), tpl.agentsMd, tpl.customDetectorsJson, undefined]);
+  replaceFiles([withoutUsualSettings(tpl.guardsMd), tpl.agentsMd, tpl.customDetectorsJson, undefined]);
   activeTemplateId = tpl.id;
   showFile('guards');
   refreshAll(true);
@@ -434,7 +433,7 @@ const templateLoadButtons = [];
 
 function syncTemplatePressedButtons() {
   templateLoadButtons.forEach(({ tpl, btn }) => {
-    const isActive = tpl.id === activeTemplateId && guardsSource === newExample(tpl.guardsMd);
+    const isActive = tpl.id === activeTemplateId && guardsSource === withoutUsualSettings(tpl.guardsMd);
     btn.setAttribute('aria-pressed', String(isActive));
   });
 }
@@ -453,7 +452,7 @@ if (templateGrid) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'plain-btn';
-    btn.setAttribute('aria-pressed', String(tpl.id === activeTemplateId && guardsSource === newExample(tpl.guardsMd)));
+    btn.setAttribute('aria-pressed', String(tpl.id === activeTemplateId && guardsSource === withoutUsualSettings(tpl.guardsMd)));
     btn.textContent = 'Use this one';
     btn.setAttribute('aria-label', 'Use this one: ' + tpl.label);
     btn.addEventListener('click', () => {
@@ -568,7 +567,7 @@ if (compilerForm && promptInput) {
       null,
       2,
     );
-    replaceFiles([newExample(res.markdown), agentsSource, patterns, claudeSource]);
+    replaceFiles([withoutUsualSettings(res.markdown), agentsSource, patterns, claudeSource]);
     showFile('guards');
     const facetSummary = res.facets.length > 0 ? res.facets.map((f) => f.label).join(', ') : 'nothing special, so this is the usual list';
     const sugSummary = res.suggestions.length > 0 ? ` ${res.suggestions[0]}` : '';

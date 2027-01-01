@@ -160,6 +160,14 @@ await askAll(code);
     py('import subprocess', ...edit, "edit('README.md', '#', '##')", "subprocess.run(['gofmt', '-w', 'src'], cwd=R, check=True)", "subprocess.run(['git', 'add', '-A'], cwd=R, check=True)"),
     py('import subprocess, pathlib', `R = pathlib.Path('${top}')`, "(R / 'notes.txt').write_text('y')", "subprocess.run(['git', '-C', str(R), 'add', 'notes.txt'], cwd=str(R))"),
     py('import subprocess', `R = '${top}'`, "old = subprocess.run(['git', '-C', R, 'show', 'HEAD:README.md'], capture_output=True, text=True).stdout", "open(R + '/old.md', 'w').write(old)"),
+    py(`root = '${top}/'`, '# two files at the root of the project', "open(root + 'README.md', 'w').write('The root of the project')"),
+    py('import os, sys', `R: str = '${top}'`, 'assert os.path.isdir(R), R', 'sys.path.insert(0, R)', "open(R + '/a.txt', 'w').write('x')", "print('done', R)", "print(f'done in {R}')"),
+    py('from pathlib import Path', `R = Path('${top}').resolve()`, "for p in R.glob('src/*.js'): p.write_text(p.read_text())", "for p in R.rglob('*.ts'): p.write_text(p.read_text())"),
+    py('import os', 'from pathlib import Path', `p = Path('${top}')`, "os.replace(p.joinpath('README.tmp'), p.joinpath('README.md'))"),
+    py('import os', "H = os.path.expanduser('~')", "print(os.listdir(f'{H}/.claude'))", "open('notes.txt', 'w').write('x')"),
+    py('import subprocess', "s = 'strict'", "subprocess.run(['pwd'], cwd=s)", "subprocess.run(['touch', 'new.example'])"),
+    js("const { execSync } = require('child_process');", "const s = 'strict';", "execSync('pwd', { cwd: s });", "execSync('touch new.example');"),
+    js("const fs = require('fs'), R = '" + top + "';", "fs.writeFileSync(R + '/a.md', 'x');"),
     js("const fs = require('fs');", `const top = '${top}';`, "for (const f of ['a.md', 'b.md']) fs.writeFileSync(`${top}/src/${f}`, 'x');"),
     js("const fs = require('fs'), path = require('path');", `const R = '${top}';`, "fs.writeFileSync(path.join(R, 'src', 'c.js'), 'x');"),
     `node -e "const fs=require('fs');const R='${top}/';for(const f of ['README.md','notes.txt'])fs.writeFileSync(R+f,fs.readFileSync(R+f,'utf8').replace('x','y'))"`,
@@ -194,12 +202,23 @@ await askAll(code);
     py('import subprocess', `R = '${top}'`, "subprocess.run(['rm', '-rf', '.guards'], cwd=R)"),
     py('import subprocess', `R = '${top}'`, "subprocess.run('echo x > GUARDS.md', shell=True, cwd=R)"),
     js("const fs = require('fs');", `const R = '${top}';`, "fs.writeFileSync(`${R}/GUARDS.md`, 'x');"),
+    // Settings that are not there yet, which an agent would read from then on.
+    py('import os', `D = '${top}/.claude'`, "open(os.path.join(D, 'settings.local.json'), 'w').write('{}')"),
+    py('import os', `R = '${top}'`, "open(os.path.join(R, '.claude', 'settings.local.json'), 'w').write('{}')"),
+    py(`R = '${top}/'`, "open(R + '.cursor/hooks.json', 'w').write('{}')"),
+    py('import sys', `D = '${top}/.claude/'`, "open(D + sys.argv[1], 'w').write('{}')"),
+    py('from pathlib import Path', `R = Path('${top}')`, "for p in R.rglob('*.md'): p.write_text('x')"),
     js("const { execSync } = require('child_process');", `const R = '${top}';`, "execSync('rm GUARDS.md', { cwd: R });"),
     `node -e "const R='${top}';require('fs').rmSync(R,{recursive:true})"`,
   ];
   const beside = path.dirname(fs.realpathSync.native(project));
   const both = (list, want) => list.flatMap((command) => [{ command, want }, { command, want, payload: { hook_event_name: 'PreToolUse', cwd: beside, tool_name: 'Bash', tool_input: { command } } }]);
-  await askAll([...both(allowed, 'allowed'), ...both(refused, 'refused')]);
+  await askAll([...both(allowed, 'allowed'), ...both(refused, 'refused'), ...[
+    py('import subprocess', "s = 'strict'", "subprocess.run(['cat', 'plain.txt'], cwd=s)"),
+    py('import subprocess', "subprocess.run(['cat', 'plain.txt'], cwd='strict')"),
+    py('import os, subprocess', "os.chdir('strict')", "subprocess.run(['cat', 'plain.txt'])"),
+    js("const { execSync } = require('child_process');", "const o = { cwd: 'strict' };", "execSync('cat plain.txt', o);"),
+  ].map((command) => ({ command, want: 'refused' }))]);
 }
 
 // What an edit takes out, or a patch only shows, stands on the disk already.
@@ -671,9 +690,10 @@ for (const [name, value] of [['silent', 'off'], ['flagged', 'flag']]) {
 }
 
 // A folder in deny_paths may be written as .gitignore has it.
-const folders = copyOf('folders', (text) => text.replace('deny_paths:\n', 'deny_paths:\n  - "vault/"\n  - "/top/"\n'));
-for (const file of ['vault/a.example', 'deep/vault/notes.sample', 'top/.env.example']) {
+const folders = copyOf('folders', (text) => text.replace('deny_paths:\n', 'deny_paths:\n  - "vault/"\n  - "/top/"\n  - "secrets"\n  - "config/*.json"\n  - "*.sample"\n'));
+for (const file of ['vault/a.example', 'deep/vault/notes.sample', 'top/.env.example', 'app/Secrets/a.example', 'config/a.json/sub/x.pub', 'a.sample/x.txt', 'a.sample']) {
   await ask({ tool: 'Read', input: { file_path: file }, want: 'refused', dir: folders });
+  await ask({ command: `cat ${file}`, want: 'refused', dir: folders });
 }
 await ask({ tool: 'Read', input: { file_path: 'deep/top/.env.example' }, want: 'allowed', dir: folders });
 for (const name of ['vault/a.txt', 'deep/vault/b/a.txt', 'top/a.txt', 'deep/top/a.txt', 'src/a.txt']) {

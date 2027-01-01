@@ -122,13 +122,13 @@ export const SELF_PROTECTED_PATTERNS = [
   '**/.pre-commit-config.yaml',
 ];
 
-const SELF_PROTECTED_TESTS = SELF_PROTECTED_PATTERNS.map((pat) => globToRegex(pat));
+const SELF_PROTECTED_TESTS = SELF_PROTECTED_PATTERNS.map((pat) => compilePathGlob(pat));
 
 function pathInProject(filePath, repoRoot) {
   const target = normalizePosixPath(filePath || '');
   if (!repoRoot || !/^(?:[a-z]:)?[\\/]/i.test(filePath)) return target;
   const root = normalizePosixPath(repoRoot);
-  return root && target.toLowerCase().startsWith(root.toLowerCase() + '/') ? target.slice(root.length + 1) : target;
+  return root && foldPath(target).startsWith(foldPath(root) + '/') ? target.slice(root.length + 1) : target;
 }
 
 export function isSelfProtectedPath(filePath, repoRoot = '') {
@@ -263,7 +263,7 @@ function checkPattern(pattern, line) {
   if (/[{}]/.test(pattern)) fail('write a separate entry for each choice instead of using braces');
   if (pattern.includes('\\')) fail('use / between folder names');
   const path = pattern.replace(/^\.\//, '');
-  if (!path || /^\/*$/.test(path) || path.includes('//')) fail('write a file name or a folder name followed by /');
+  if (!path || path === '/' || pattern.includes('//')) fail('write a name between slashes, as in config/keys');
   for (const part of path.split('/')) {
     if (part.includes('**') && part !== '**') fail('use * inside a name or ** as a whole folder, as in **/keys');
     if (part === '.' || part === '..') fail('write the path from this folder without . or .. inside it');
@@ -475,7 +475,7 @@ export function parseGuardsPolicy(markdown, { onWarning } = {}) {
     pr.denyPaths = [];
     for (const pattern of source.patterns) {
       const normalized = normalizeDenyPattern(pattern);
-      const key = normalized.replace(/^\//, '').toLowerCase();
+      const key = foldPath(normalized.replace(/^\//, ''));
       if (!seen.has(key)) pr.denyPaths.push(normalized);
       seen.add(key);
     }
@@ -701,6 +701,7 @@ function normalizeDenyPattern(pattern) {
   return path === '**' || path.includes('/') ? path : `/${path}`;
 }
 
+// Kept for callers that need a RegExp. Policy checks use compilePathGlob.
 export function globToRegex(pattern) {
   const norm = normalizeDenyPattern(String(pattern)).replace(/^\//, '');
   let out = '^';
@@ -747,24 +748,30 @@ export function normalizePosixPath(filePath) {
   return stack.join('/');
 }
 
+// Only the 26 ASCII letters have a second spelling in a path.
+function foldPath(text) {
+  return text.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+}
+
 // A whole folder stays closed. A name pattern has to spell out the ending.
 const SHOWN_ENDINGS = ['.example', '.sample', '.template', '.defaults', '.dist', '.schema', '.d.ts', '.pub'];
 export function isShownFile(filePath, pattern) {
-  if (pattern.endsWith('/') || pattern.endsWith('/**')) return false;
-  const name = filePath.toLowerCase();
+  if (pattern === '**' || pattern.endsWith('/') || pattern.endsWith('/**')) return false;
+  const name = foldPath(filePath);
   const ending = SHOWN_ENDINGS.find((suffix) => name.endsWith(suffix));
-  return Boolean(ending && !pattern.toLowerCase().endsWith(ending));
+  return Boolean(ending && !foldPath(pattern).endsWith(ending));
 }
 
-// At a star, keep just the last place to try again. This bounds the work even
-// for a long pattern with many stars. The same walk works for names and folders.
-function matchesParts(parts, target, star, same) {
+// Within one name, only the most recent star needs to be tried again.
+function matchesName(pattern, name) {
+  if (!/[*?]/.test(pattern)) return pattern === name;
+  const parts = [...pattern], target = [...name];
   let i = 0, j = 0, retry = -1, start = 0;
   while (j < target.length) {
-    if (parts[i] === star) {
+    if (parts[i] === '*') {
       retry = ++i;
       start = j;
-    } else if (i < parts.length && same(parts[i], target[j])) {
+    } else if (parts[i] === '?' || parts[i] === target[j]) {
       i++;
       j++;
     } else if (retry >= 0) {
@@ -772,27 +779,58 @@ function matchesParts(parts, target, star, same) {
       j = ++start;
     } else return false;
   }
-  while (parts[i] === star) i++;
+  while (parts[i] === '*') i++;
   return i === parts.length;
 }
 
-function matchesName(pattern, name) {
-  if (!/[*?]/.test(pattern)) return pattern === name;
-  return matchesParts([...pattern], [...name], '*', (a, b) => a === '?' || a === b);
-}
-
-function denyPathTest(pattern) {
-  const normalized = normalizeDenyPattern(pattern).toLowerCase();
+// The sandbox also needs to ask whether the pattern fits a name exactly, before
+// it knows whether that name is a file or a folder.
+export function compilePathGlob(pattern, { caseSensitive = false, deny = false } = {}) {
+  const fold = caseSensitive ? (s) => s : foldPath;
+  const normalized = fold(normalizeDenyPattern(pattern));
   const parts = normalized.replace(/^\//, '').split('/');
-  // A trailing /** closes what is in the folder, not a file with its name.
+  // A trailing /** needs at least one name below the folder.
   if (parts.at(-1) === '**') parts.push('*');
-  return (file) => !isShownFile(file, normalized) && matchesParts(parts, file.toLowerCase().split('/'), '**', matchesName);
+  function test(file) {
+    const names = fold(file).split('/');
+    // Most policies are just names to check in any folder. Avoid a table
+    // for these and for a single name anchored at the top.
+    if (parts.length === 1 || (parts.length === 2 && parts[0] === '**')) {
+      const last = names.length - 1;
+      const start = deny ? 0 : last;
+      const end = parts.length === 1 ? 0 : last;
+      for (let i = start; i <= end; i++) {
+        if (matchesName(parts.at(-1), names[i])) return i < last || !deny || !isShownFile(file, normalized);
+      }
+      return false;
+    }
+    // matched[j] says whether the first j parts fit through this name. A **
+    // either consumes the name or takes no names at all. Keep only one row.
+    const matched = new Uint8Array(parts.length + 1);
+    matched[0] = 1;
+    for (let j = 0; parts[j] === '**'; j++) matched[j + 1] = 1;
+    for (let i = 0; i < names.length; i++) {
+      let previous = matched[0];
+      matched[0] = 0;
+      for (let j = 0; j < parts.length; j++) {
+        const old = matched[j + 1];
+        matched[j + 1] = parts[j] === '**' ? old || matched[j] : previous && matchesName(parts[j], names[i]);
+        previous = old;
+      }
+      if (matched[parts.length]) {
+        if (i === names.length - 1) return !deny || !isShownFile(file, normalized);
+        if (deny) return true; // A matching folder closes everything below it.
+      }
+    }
+    return false;
+  }
+  return { test };
 }
 
 /** Return true if a repository-relative or absolute path matches a deny_paths entry. */
 export function matchDenyPath(filePath, patterns) {
   const norm = normalizePosixPath(filePath);
-  return Boolean(norm) && (patterns || []).some((pat) => denyPathTest(pat)(norm));
+  return Boolean(norm) && (patterns || []).some((pat) => compilePathGlob(pat, { deny: true }).test(norm));
 }
 
 // ---------------------------------------------------------------------------
@@ -1074,7 +1112,7 @@ const IMMUNE_PATTERNS = [
 ];
 
 const STREAM_RULES = [
-  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----(?:[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|[\s\S]{0,16384}$)/g },
+  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|$)/g },
   { category: 'ANTHROPIC_KEY', isSecret: true, stage: 'pre', re: /\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b/g },
   { category: 'OPENAI_KEY', isSecret: true, stage: 'pre', re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b/g, validate: (m) => !SYNTHETIC_PLACEHOLDER_RE.test(m) },
   { category: 'GITHUB_PAT', isSecret: true, stage: 'pre', re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b/g },
@@ -1378,6 +1416,22 @@ export function redactOnePass(text, opts = {}) {
 
 const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
+// A sign-in token cannot be recognised until its third part has 16 characters.
+// Hold its possible prefix across cuts, up to the detector's own limits.
+const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{0,512}(?:\.[A-Za-z0-9_-]{0,1027}(?:\.[A-Za-z0-9_-]{0,15})?)?$/;
+
+// Once a block starts, another header inside it is just part of the block.
+function findOpenPemIndex(text, from) {
+  PEM_BEGIN_RE.lastIndex = from;
+  let begin;
+  while ((begin = PEM_BEGIN_RE.exec(text))) {
+    const end = PEM_END_RE.exec(text.slice(PEM_BEGIN_RE.lastIndex));
+    if (!end) return begin.index;
+    PEM_BEGIN_RE.lastIndex += end.index + end[0].length;
+  }
+  return -1;
+}
+
 const UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE =
   /(?:(?<![A-Za-z0-9_.?&-])["']?(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}|(?<=^|[ \t\r\n'"(`])(?:--(?!no[-_.]|without[-_.]|skip[-_.]|disable[-_.]|enable[-_.]|prompt[-_.]|ask[-_.])(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=))(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})$/i;
 const UNCLOSED_QUOTED_PASSWORD_P2B_RE =
@@ -1427,13 +1481,14 @@ export function createStreamProcessor(options = {}) {
         return len > mx ? len : mx;
       }, 0)
     : 0;
-  const holdbackChars = Math.max(32, options.holdbackChars ?? 256, longestDenylistLen, Math.min(256, longestCustomLen));
+  const holdbackChars = Math.max(64, options.holdbackChars ?? 256, longestDenylistLen, Math.min(256, longestCustomLen));
   const leftContextChars = Math.max(64, options.leftContextChars ?? 96);
   const maxTokenChars = Math.max(holdbackChars, options.maxTokenChars ?? 2048);
   const maxBlockChars = Math.max(maxTokenChars, options.maxBlockChars ?? 4096);
   const catSet = options.categories instanceof Set
     ? options.categories
     : (Array.isArray(options.categories) ? new Set(options.categories) : null);
+  const jwtActive = !catSet || catSet.has('JWT_BEARER');
   const pemActive = options.enabled !== false && (!catSet || catSet.has('PEM_PRIVATE_KEY'));
   const passwordActive = options.enabled !== false
     && (!catSet || catSet.has('PASSWORD') || catSet.has('ENV_SECRET_ASSIGNMENT'));
@@ -1546,14 +1601,7 @@ export function createStreamProcessor(options = {}) {
       pending += incoming;
       const win = leftContext + pending;
       const base = leftContext.length;
-      let openPem = -1;
-      if (pemActive) {
-        PEM_BEGIN_RE.lastIndex = 0;
-        let pm;
-        while ((pm = PEM_BEGIN_RE.exec(win)) !== null) {
-          if (pm.index >= base && !PEM_END_RE.test(win.slice(pm.index + pm[0].length))) openPem = pm.index;
-        }
-      }
+      const openPem = pemActive ? findOpenPemIndex(win, base) : -1;
       if (openPem >= base && win.length - openPem > maxBlockChars) {
         if (options.blockOnMatch) {
           throw new GuardsBlockedError('Stream output blocked by GUARDS.md policy', {
@@ -1577,6 +1625,10 @@ export function createStreamProcessor(options = {}) {
       }
       let safeCut = Math.max(0, pending.length - holdbackChars);
       if (openPem >= base && !options.observeOnly) safeCut = Math.min(safeCut, openPem - base);
+      if (jwtActive && safeCut > 0) {
+        const start = PARTIAL_JWT.exec(win)?.index;
+        if (start >= base) safeCut = Math.min(safeCut, start - base);
+      }
       if (passwordActive) {
         const uq = UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE.exec(win) || UNCLOSED_QUOTED_PASSWORD_P2B_RE.exec(win);
         if (uq && win.length - Math.max(base, uq.index) <= Math.max(maxTokenChars, 336)) {

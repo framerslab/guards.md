@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { examplePolicy, parseEditableGuardsPolicy } from '../site/editor/policy.js';
-import { STARTER_TEMPLATES, withoutUsualSettings } from '../site/guards-compiler.js';
+import { parseEditableGuardsPolicy } from '../site/editor/policy.js';
+import { STARTER_TEMPLATES, compilePolicyFromPrompt, serializeGuardsPolicy, withoutUsualSettings } from '../site/guards-compiler.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -126,12 +126,27 @@ function collect(folder) {
   }
 }
 collect('');
+function checkNewFile(text) {
+  const header = text.split('\n---')[0];
+  assert.doesNotMatch(header, /^(?:pii_redaction|preset|allow_subdir_relax|premise_guard|anti_gaslighting|issuer|standard|license|  deny_paths):|memory_write: verify_and_redact/m);
+  assert.match(header, /^deny_paths:/m);
+  assert.doesNotMatch(header, /^  - "\*\*\/[^/"]+"$/m);
+  const parsed = parseEditableGuardsPolicy(text);
+  assert.ok(parsed.ok, parsed.error);
+  return parsed.policy;
+}
 for (const template of STARTER_TEMPLATES) {
-  const fresh = examplePolicy(withoutUsualSettings(template.guardsMd));
-  assert.doesNotMatch(fresh, /^(?:pii_redaction|preset|allow_subdir_relax|premise_guard):|memory_write: verify_and_redact/m);
-  assert.match(fresh, /^deny_paths:/m);
+  const fresh = withoutUsualSettings(template.guardsMd);
+  assert.deepEqual(checkNewFile(fresh), checkNewFile(template.guardsMd));
   policies.push([template.id, template.guardsMd], [template.id + '/short', fresh]);
 }
+const compiled = compilePolicyFromPrompt('A small repository with a package file');
+assert.ok(compiled.ok, compiled.error);
+assert.match(compiled.markdown, /^redaction:/m);
+assert.equal(checkNewFile(compiled.markdown).boundaries.memory_write, 'redact');
+const legacy = parseEditableGuardsPolicy('---\nguards_spec: 1.0\nissuer: Example\nboundaries:\n  memory_write: verify_and_redact\npii_redaction:\n  deny_paths: []\n---');
+assert.ok(legacy.ok);
+assert.deepEqual(checkNewFile(serializeGuardsPolicy(legacy.policy)).denyPaths, []);
 for (const file of ['SPEC.md', 'site/demo.js']) {
   const text = read(file).match(/---\r?\nguards_spec:[\s\S]*?\r?\n---/)[0];
   policies.push([file, text]);

@@ -3,9 +3,10 @@
 import fs from 'node:fs';
 import * as editor from '../site/editor/policy.js';
 import * as site from '../site/tier0-engine.js';
+import { compilePolicyFromPrompt } from '../site/guards-compiler.js';
 import { parseGuardsPolicy } from '../packages/guards-cli/guards-core.mjs';
 
-const { parseValid, parseInvalid, denyPathCases } = JSON.parse(fs.readFileSync(new URL('../conformance/guards-md-v1/fixtures.json', import.meta.url), 'utf8'));
+const { parseValid, parseInvalid, denyPathCases, streamingVectors } = JSON.parse(fs.readFileSync(new URL('../conformance/guards-md-v1/fixtures.json', import.meta.url), 'utf8'));
 let wrong = 0;
 const is = (what, ok, detail = '') => {
   if (ok) return;
@@ -27,6 +28,16 @@ for (const [name, reader] of [['editor', editor], ['site', site]]) {
   }
   for (const { id, markdown } of parseInvalid) is(`${name}: ${id} is refused`, !reader.parseEditableGuardsPolicy(markdown).ok);
   for (const { path, patterns, denied } of denyPathCases) is(`${name}: ${path} with ${patterns.join(' ')}`, reader.matchDenyPath(path, patterns) === denied, `gave ${!denied}`);
+}
+const compiled = compilePolicyFromPrompt('Close config/*.json and keys/ and skip a//b');
+const paths = compiled.ok && parseGuardsPolicy(compiled.markdown).piiRedaction.denyPaths;
+is('the compiler preserves anchored paths and folder rules', compiled.ok &&
+  site.matchDenyPath('config/a.json/x', paths) && !site.matchDenyPath('sub/config/a.json/x', paths) &&
+  site.matchDenyPath('sub/keys/a.example', paths) && !site.matchDenyPath('sub/keys', paths));
+for (const { id, payloadParts, expected } of streamingVectors) {
+  for (const split of ['full', '16-byte', 'random']) {
+    is(`site: ${id} in ${split} pieces`, site.runAgentosGuardStream(payloadParts.join(''), split).guardedOutput === expected);
+  }
 }
 const total = parseValid.length + parseInvalid.length + denyPathCases.length;
 console.log(wrong ? `${wrong} answers of the website differ from the library` : `Both website readers agree with the library in all ${total} shared cases for policies and paths`);

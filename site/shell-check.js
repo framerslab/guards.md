@@ -23,15 +23,14 @@ const OFFICIAL_CATALOG_URL = 'https://www.guards.md/catalog.json';
 const CANONICAL_GUARDS_MD = `---
 guards_spec: "1.0"
 mode: enforce
-pii_redaction:
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/*id_ecdsa*"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
 ---
 
 # Guardrails for this repository
@@ -70,7 +69,7 @@ const VALID_STYLES = new Set(['placeholder', 'indexed-placeholder', 'mask', 'has
 const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const VALID_TOP_KEYS = new Set([
   '$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',
-  'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard',
+  'allow_subdir_relax', 'boundaries', 'deny_paths', 'redaction', 'pii_redaction', 'premise_guard', 'anti_gaslighting',
 ]);
 const VALID_BOUNDARY_KEYS = new Set([
   'input', 'tool_call', 'tool_output', 'stream_output', 'memory_write',
@@ -135,21 +134,17 @@ const SELF_PROTECTED_PATTERNS = [
   '**/.pre-commit-config.yaml',
 ];
 
-const SELF_PROTECTED_TESTS = SELF_PROTECTED_PATTERNS.map((pat) => globToRegex(pat));
+const SELF_PROTECTED_TESTS = SELF_PROTECTED_PATTERNS.map((pat) => compilePathGlob(pat));
+
+function pathInProject(filePath, repoRoot) {
+  const target = normalizePosixPath(filePath || '');
+  if (!repoRoot || !/^(?:[a-z]:)?[\\/]/i.test(filePath)) return target;
+  const root = normalizePosixPath(repoRoot);
+  return root && foldPath(target).startsWith(foldPath(root) + '/') ? target.slice(root.length + 1) : target;
+}
 
 function isSelfProtectedPath(filePath, repoRoot = '') {
-  let target = String(filePath || '').replace(/\\/g, '/');
-  if (repoRoot) {
-    const cleanRoot = normalizePosixPath(repoRoot);
-    const cleanTarget = normalizePosixPath(target);
-    if (cleanRoot && cleanTarget.toLowerCase().startsWith(`${cleanRoot.toLowerCase()}/`)) {
-      target = cleanTarget.slice(cleanRoot.length + 1);
-    } else {
-      target = cleanTarget;
-    }
-  } else {
-    target = normalizePosixPath(target);
-  }
+  let target = pathInProject(filePath, repoRoot);
   // Inside a worktree of Claude Code the path counts from the worktree's own folder.
   const lowered = target.toLowerCase();
   const worktree = lowered.lastIndexOf('.claude/worktrees/');
@@ -195,11 +190,11 @@ function createDefaultGuardsPolicy() {
       toolCall: 'block_secrets',
       toolOutput: 'redact',
       streamOutput: 'redact',
-      memoryWrite: 'verify_and_redact',
+      memoryWrite: 'redact',
     },
     piiRedaction: {
       enabled: true,
-      presets: ['pii', 'financial', 'clinical', 'secrets'],
+      presets: ['secrets', 'pii', 'financial', 'clinical'],
       style: 'placeholder',
       codeDiffImmunity: true,
       holdbackChars: 256,
@@ -245,13 +240,13 @@ function stripInlineComment(raw) {
 
 function unquoteString(val, lineNum) {
   if (val.startsWith('"')) {
-    if (!val.endsWith('"') || val.length < 2) {
+    if (!/^"(?:[^"\\]|\\.)*"$/.test(val)) {
       throw new GuardsPolicyParseError('Unterminated double-quoted string', lineNum);
     }
     return val.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
   }
   if (val.startsWith("'")) {
-    if (!val.endsWith("'") || val.length < 2) {
+    if (!/^'(?:[^']|'')*'$/.test(val)) {
       throw new GuardsPolicyParseError('Unterminated single-quoted string', lineNum);
     }
     return val.slice(1, -1).replace(/''/g, "'");
@@ -261,11 +256,44 @@ function unquoteString(val, lineNum) {
 
 const NON_STRING_PATTERN = /^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^"'].*:(?:[ \t]|$)/i;
 
-function parseListString(raw, lineNum, key) {
-  if (key === 'deny_paths' && (!raw || NON_STRING_PATTERN.test(raw))) {
-    throw new GuardsPolicyParseError('Each deny_paths entry must be a string', lineNum);
+// A subfolder adds only what the author wrote, even if a setting equals its default.
+// Keep the lines separately so the public policy object and its JSON stay the same.
+const policySources = new WeakMap();
+const LEGACY_KEYS = new Set(['issuer', 'standard', 'license', 'preset', 'allow_subdir_relax', 'premise_guard', 'anti_gaslighting', 'pii_redaction']);
+const SECTION_KEYS = new Map([
+  ['boundaries', VALID_BOUNDARY_KEYS], ['redaction', VALID_PII_KEYS], ['pii_redaction', VALID_PII_KEYS],
+  ['premise_guard', VALID_PREMISE_KEYS], ['anti_gaslighting', VALID_PREMISE_KEYS],
+]);
+const LIST_KEYS = new Set(['deny_paths', 'allowlist', 'denylist', 'presets', 'categories']);
+const LENGTH_LIMITS = new Map([
+  ['holdback_chars', [64, 1024]], ['max_token_chars', [64, 16384]], ['max_block_chars', [256, 65536]],
+]);
+
+function checkPattern(pattern, line) {
+  const fail = (why) => { throw new GuardsPolicyParseError(`deny_paths: ${why}`, line); };
+  if (pattern.startsWith('!')) fail('there are no exceptions. List only the files to close');
+  if (/[{}]/.test(pattern)) fail('write a separate entry for each choice instead of using braces');
+  if (pattern.includes('\\')) fail('use / between folder names');
+  const path = pattern.replace(/^\.\//, '');
+  if (!path || path === '/' || pattern.includes('//')) fail('write a name between slashes, as in config/keys');
+  for (const part of path.split('/')) {
+    if (part.includes('**') && part !== '**') fail('use * inside a name or ** as a whole folder, as in **/keys');
+    if (part === '.' || part === '..') fail('write the path from this folder without . or .. inside it');
   }
-  return unquoteString(raw, lineNum);
+}
+
+function parseListString(raw, lineNum, key) {
+  if (!raw) throw new GuardsPolicyParseError(`Remove the empty entry in ${key}, or use [] for an empty list`, lineNum);
+  if (key && (NON_STRING_PATTERN.test(raw) || /^[*&!|>@`%,\]}]|^[-?:](?: |$)/.test(raw))) {
+    if (key === 'deny_paths' && /^[!{]/.test(raw)) checkPattern(raw, lineNum);
+    throw new GuardsPolicyParseError(`Each ${key} entry must be text. Put quotes around the name`, lineNum);
+  }
+  const value = unquoteString(raw, lineNum);
+  if (!value.trim()) throw new GuardsPolicyParseError(`Remove the empty entry in ${key}, or use [] for an empty list`, lineNum);
+  if (key === 'deny_paths') checkPattern(value, lineNum);
+  if (key === 'presets' && !VALID_PRESETS.has(value)) throw new GuardsPolicyParseError('Choose a preset from secrets, pii, financial or clinical', lineNum);
+  if (key === 'categories' && !ALL_CATEGORIES.has(value)) throw new GuardsPolicyParseError('Use a category from appendix A', lineNum);
+  return value;
 }
 
 function parseScalar(raw, lineNum, key) {
@@ -300,7 +328,7 @@ function parseScalar(raw, lineNum, key) {
     if (inSingle || inDouble) {
       throw new GuardsPolicyParseError('Unterminated quote inside inline array', lineNum);
     }
-    if (current.trim().length > 0) items.push(parseListString(current.trim(), lineNum, key));
+    items.push(parseListString(current.trim(), lineNum, key));
     return items;
   }
   if (cleaned === 'true') return true;
@@ -313,332 +341,190 @@ function parseScalar(raw, lineNum, key) {
   return unquoteString(cleaned, lineNum);
 }
 
-function expectBoolean(val, key, lineNum) {
-  if (typeof val !== 'boolean') throw new GuardsPolicyParseError(`Expected boolean for ${key}`, lineNum);
-  return val;
-}
+const camelKey = (key) => key.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
 
-function expectPosInt(val, key, lineNum) {
-  if (typeof val !== 'number' || !Number.isInteger(val) || val < 1) {
-    throw new GuardsPolicyParseError(`Expected positive integer for ${key}`, lineNum);
+function readSetting(section, key, raw, line) {
+  const fail = (message) => { throw new GuardsPolicyParseError(message, line); };
+  if (key === 'guards_spec') {
+    const version = unquoteString(raw, line);
+    if (version !== '1.0') {
+      const wanted = /^\d+(?:\.\d+)*$/.test(version) ? version : 'an unknown version';
+      fail(`This file is written for ${wanted}, and this program reads 1.0. Update the program`);
+    }
+    return version;
   }
-  return val;
+  if (/^[*&!|>@`%{]|^[-?](?: |$)/.test(raw)) fail(`Write a single value for ${key} on this line`);
+  const value = parseScalar(raw, line, key);
+  const choose = (values) => {
+    if (!values.includes(value)) fail(`For ${key} use one of ${values.join(', ')}`);
+  };
+  if (section === 'boundaries') {
+    const actions = key === 'tool_call' ? TOOL_CALL_RANK : key === 'memory_write' ? MEMORY_WRITE_RANK : TEXT_RANK;
+    choose(Object.keys(actions));
+  } else if (key === 'mode') choose(['enforce', 'dry-run']);
+  else if (key === 'preset') choose(['coding-agent', 'support-vault', 'clinical-building-block', 'custom']);
+  else if (key === 'style') choose([...VALID_STYLES]);
+  else if (key === 'revisions') choose(['allow', 'deny']);
+  else if (LENGTH_LIMITS.has(key)) {
+    const [min, max] = LENGTH_LIMITS.get(key);
+    if (!Number.isInteger(value) || value < min || value > max) fail(`Use a whole number from ${min} to ${max} for ${key}`);
+  } else if (key === 'min_confidence') {
+    if (typeof value !== 'number' || value < 0 || value > 1) fail('Use a number from 0 to 1 for min_confidence');
+  } else if (['$schema', 'issuer', 'standard', 'license'].includes(key)) {
+    if (typeof value !== 'string' || !value.trim() || NON_STRING_PATTERN.test(raw)) fail(`Write text for ${key}`);
+  } else if (typeof value !== 'boolean') fail(`Use true or false without quotes for ${key}`);
+  return value;
 }
 
-function expectStrArray(val, key, lineNum) {
-  if (!Array.isArray(val) || val.some((x) => typeof x !== 'string')) {
-    throw new GuardsPolicyParseError(`Expected string array for ${key}`, lineNum);
+function readHeader(markdown) {
+  if (typeof markdown !== 'string') throw new GuardsPolicyParseError('Expected the text of GUARDS.md', 1);
+  const lines = markdown.replace(/^\uFEFF/, '').split(/\r?\n/);
+  if (lines[0] !== '---') throw new GuardsPolicyParseError('Start the file with --- on its own line', 1);
+  const end = lines.indexOf('---', 1);
+  if (end < 0) throw new GuardsPolicyParseError('End the settings with --- on its own line', lines.length);
+  const rows = [];
+  for (let i = 1; i < end; i++) {
+    const raw = lines[i];
+    if (raw.includes('\t')) throw new GuardsPolicyParseError('Use spaces instead of tabs', i + 1);
+    const text = stripInlineComment(raw);
+    if (!text) continue;
+    const indent = raw.length - raw.trimStart().length;
+    if (indent % 2 || /[^ ]/.test(raw.slice(0, indent))) throw new GuardsPolicyParseError('Indent each level by two spaces', i + 1);
+    rows.push({ text, indent, line: i + 1 });
   }
-  return [...val];
+  return rows;
 }
 
-function validateParsedRoot(root) {
-  for (const key of Object.keys(root)) {
-    if (FORBIDDEN_KEYS.has(key)) throw new GuardsPolicyParseError(`Forbidden key "${key}"`);
-    if (!VALID_TOP_KEYS.has(key)) {
-      throw new GuardsPolicyParseError(`Unknown top-level key "${key}"`);
+function readList(rows, row, raw, key, lines) {
+  if (raw) {
+    const list = parseScalar(raw, row.line, key);
+    if (!Array.isArray(list)) throw new GuardsPolicyParseError(`Write ${key} as a list in [ ] or put each entry on its own line`, row.line);
+    return list;
+  }
+  const list = [];
+  while (rows.length && /^-(?: |$)/.test(rows.at(-1).text)) {
+    const { text, indent, line } = rows.pop();
+    if (indent !== row.indent + 2) throw new GuardsPolicyParseError(`Indent entries in ${key} by ${row.indent + 2} spaces`, line);
+    lines.push(line);
+    list.push(parseListString(text.slice(1).trim(), line, key));
+  }
+  if (!list.length) throw new GuardsPolicyParseError(`Add entries under ${key} or write ${key}: []`, row.line);
+  return list;
+}
+
+function readMap(rows, section, indent, source) {
+  const map = Object.create(null);
+  while (rows.length && rows.at(-1).indent >= indent) {
+    const row = rows.pop();
+    const { text, line } = row;
+    const fail = (why) => { throw new GuardsPolicyParseError(why, line); };
+    if (row.indent !== indent) fail(`Start this setting after ${indent} spaces`);
+    const colon = text.indexOf(':');
+    if (colon <= 0 || (text[colon + 1] && text[colon + 1] !== ' ')) fail('Write a setting as key: value');
+    const written = text.slice(0, colon).trim();
+    if (/^[*![{&|>@`%]/.test(written)) fail('Use a plain key or put its name in quotes');
+    const key = unquoteString(written, line);
+    const raw = text.slice(colon + 1).trim();
+    if (!key.trim() || FORBIDDEN_KEYS.has(key)) fail(`Choose a different key from "${key}"`);
+    if (Object.hasOwn(map, key)) fail(`Write ${key} only once`);
+    const tool = section === 'vault_allow_tools';
+    if (!tool && !(section ? SECTION_KEYS.get(section) : VALID_TOP_KEYS).has(key)) {
+      fail(`Unknown key "${key}"${section ? ' under ' + section : ''}`);
+    }
+    if (section === 'redaction' && key === 'deny_paths') fail('Move deny_paths to the top, outside redaction');
+    if (!section && ((key === 'redaction' && map.pii_redaction) || (key === 'pii_redaction' && map.redaction))) {
+      fail('Use only redaction. Move deny_paths to the top and remove pii_redaction');
+    }
+    if (!section && ((key === 'premise_guard' && map.anti_gaslighting) || (key === 'anti_gaslighting' && map.premise_guard))) {
+      fail('Use only one of premise_guard and anti_gaslighting');
+    }
+    const field = section ? `${section}.${key}` : key;
+    source.keys.set(field, line);
+    if (tool || LIST_KEYS.has(key)) {
+      const lines = [];
+      map[key] = readList(rows, row, raw, tool ? 'vault_allow_tools' : key, lines);
+      if (!tool && key === 'denylist') source.termLines = lines;
+    } else if (SECTION_KEYS.has(key) || key === 'vault_allow_tools') {
+      if (raw && raw !== '{}') fail(`Put the settings for ${key} on indented lines below it`);
+      if (!raw && !(rows.at(-1)?.indent > indent)) fail(`Add settings under ${key} or remove the key`);
+      map[key] = raw ? Object.create(null) : readMap(rows, key, indent + 2, source);
+    } else {
+      if (!raw) fail(`Write a value after ${key}: or remove the key`);
+      map[key] = readSetting(section, key, raw, line);
     }
   }
-  if (root.$schema !== undefined) {
-    if (typeof root.$schema !== 'string' || !root.$schema.trim()) {
-      throw new GuardsPolicyParseError('Expected non-empty string for $schema');
-    }
+  return map;
+}
+
+function applySettings(target, settings) {
+  for (const [key, value] of Object.entries(settings || {})) {
+    if (key === 'vault_allow_tools') target.vaultAllowTools = { ...value };
+    else if (key !== 'deny_paths') target[camelKey(key)] = value;
   }
+}
+
+function parseGuardsPolicy(markdown, { onWarning } = {}) {
+  const source = { keys: new Map(), termLines: [] };
+  const root = readMap(readHeader(markdown).reverse(), '', 0, source);
+  if (!root.guards_spec) throw new GuardsPolicyParseError('Add guards_spec: "1.0" after the first ---', 2);
   const policy = createDefaultGuardsPolicy();
-  if (root.guards_spec === undefined) {
-    throw new GuardsPolicyParseError('Missing required guards_spec: "1.0"');
+  for (const key of ['issuer', 'standard', 'license', 'mode', 'preset', 'allow_subdir_relax']) {
+    if (root[key] !== undefined) policy[camelKey(key)] = root[key];
   }
-  if (String(root.guards_spec) !== '1.0') {
-    throw new GuardsPolicyParseError(`Unsupported guards_spec version "${String(root.guards_spec)}" (expected "1.0")`);
+  applySettings(policy.boundaries, root.boundaries);
+  applySettings(policy.premiseGuard, root.premise_guard || root.anti_gaslighting);
+  const pr = policy.piiRedaction;
+  applySettings(pr, root.redaction || root.pii_redaction);
+  const term = pr.denylist.findIndex((text) => text.length > pr.maxTokenChars);
+  if (term >= 0) {
+    const field = root.redaction ? 'redaction.denylist' : 'pii_redaction.denylist';
+    throw new GuardsPolicyParseError(`Shorten this denylist entry to max_token_chars (${pr.maxTokenChars})`, source.termLines[term] ?? source.keys.get(field));
   }
-  if (typeof root.issuer === 'string' && root.issuer.trim()) policy.issuer = root.issuer.trim();
-  if (typeof root.standard === 'string' && root.standard.trim()) policy.standard = root.standard.trim();
-  if (typeof root.license === 'string' && root.license.trim()) policy.license = root.license.trim();
-  if (root.mode !== undefined) {
-    if (root.mode !== 'enforce' && root.mode !== 'dry-run') {
-      throw new GuardsPolicyParseError(`Invalid mode "${String(root.mode)}"`);
-    }
-    policy.mode = root.mode;
-  }
-  if (root.preset !== undefined) {
-    if (!['coding-agent', 'support-vault', 'clinical-building-block', 'custom'].includes(root.preset)) {
-      throw new GuardsPolicyParseError(`Invalid preset "${String(root.preset)}"`);
-    }
-    policy.preset = root.preset;
-  }
-  if (root.allow_subdir_relax !== undefined) {
-    policy.allowSubdirRelax = expectBoolean(root.allow_subdir_relax, 'allow_subdir_relax', 1);
-  }
-
-  if (root.boundaries !== undefined) {
-    if (!root.boundaries || typeof root.boundaries !== 'object' || Array.isArray(root.boundaries)) {
-      throw new GuardsPolicyParseError('boundaries must be a mapping');
-    }
-    const b = root.boundaries;
-    for (const key of Object.keys(b)) {
-      if (!VALID_BOUNDARY_KEYS.has(key)) {
-        throw new GuardsPolicyParseError(`Unknown boundaries key "${key}"`);
-      }
-    }
-    const assertMap = (val, map, name) => {
-      if (typeof val !== 'string' || !Object.prototype.hasOwnProperty.call(map, val)) {
-        throw new GuardsPolicyParseError(`Invalid ${name} boundary action "${String(val)}"`);
-      }
-      return val;
-    };
-    if (b.input !== undefined) policy.boundaries.input = assertMap(b.input, TEXT_RANK, 'boundaries.input');
-    if (b.tool_call !== undefined) policy.boundaries.toolCall = assertMap(b.tool_call, TOOL_CALL_RANK, 'boundaries.tool_call');
-    if (b.tool_output !== undefined) policy.boundaries.toolOutput = assertMap(b.tool_output, TEXT_RANK, 'boundaries.tool_output');
-    if (b.stream_output !== undefined) policy.boundaries.streamOutput = assertMap(b.stream_output, TEXT_RANK, 'boundaries.stream_output');
-    if (b.memory_write !== undefined) policy.boundaries.memoryWrite = assertMap(b.memory_write, MEMORY_WRITE_RANK, 'boundaries.memory_write');
-  }
-
-  if (root.pii_redaction !== undefined) {
-    if (!root.pii_redaction || typeof root.pii_redaction !== 'object' || Array.isArray(root.pii_redaction)) {
-      throw new GuardsPolicyParseError('pii_redaction must be a mapping');
-    }
-    const p = root.pii_redaction;
-    for (const key of Object.keys(p)) {
-      if (!VALID_PII_KEYS.has(key)) {
-        throw new GuardsPolicyParseError(`Unknown pii_redaction key "${key}"`);
-      }
-    }
-    if (p.enabled !== undefined) policy.piiRedaction.enabled = expectBoolean(p.enabled, 'pii_redaction.enabled', 1);
-    if (p.presets !== undefined) {
-      const list = expectStrArray(p.presets, 'pii_redaction.presets', 1);
-      for (const item of list) {
-        if (!VALID_PRESETS.has(item)) throw new GuardsPolicyParseError(`Unknown PII preset "${item}"`);
-      }
-      policy.piiRedaction.presets = list;
-    }
-    if (p.categories !== undefined) {
-      const list = expectStrArray(p.categories, 'pii_redaction.categories', 1);
-      for (const item of list) {
-        if (!ALL_CATEGORIES.has(item)) throw new GuardsPolicyParseError(`Unknown PII category "${item}"`);
-      }
-      policy.piiRedaction.categories = list;
-    }
-    if (p.style !== undefined) {
-      if (typeof p.style !== 'string' || !VALID_STYLES.has(p.style)) {
-        throw new GuardsPolicyParseError(`Unknown redaction style "${String(p.style)}"`);
-      }
-      policy.piiRedaction.style = p.style;
-    }
-    if (p.code_diff_immunity !== undefined) {
-      policy.piiRedaction.codeDiffImmunity = expectBoolean(p.code_diff_immunity, 'pii_redaction.code_diff_immunity', 1);
-    }
-    if (p.holdback_chars !== undefined) {
-      const hb = expectPosInt(p.holdback_chars, 'pii_redaction.holdback_chars', 1);
-      if (hb < 64 || hb > 1024) throw new GuardsPolicyParseError('pii_redaction.holdback_chars must be in [64, 1024]');
-      policy.piiRedaction.holdbackChars = hb;
-    }
-    if (p.max_token_chars !== undefined) {
-      const mt = expectPosInt(p.max_token_chars, 'pii_redaction.max_token_chars', 1);
-      if (mt < 64 || mt > 16384) throw new GuardsPolicyParseError('pii_redaction.max_token_chars must be in [64, 16384]');
-      policy.piiRedaction.maxTokenChars = mt;
-    }
-    if (p.max_block_chars !== undefined) {
-      const mb = expectPosInt(p.max_block_chars, 'pii_redaction.max_block_chars', 1);
-      if (mb < 256 || mb > 65536) throw new GuardsPolicyParseError('pii_redaction.max_block_chars must be in [256, 65536]');
-      policy.piiRedaction.maxBlockChars = mb;
-    }
-    if (p.vault_enabled !== undefined) policy.piiRedaction.vaultEnabled = expectBoolean(p.vault_enabled, 'pii_redaction.vault_enabled', 1);
-    if (p.vault_allow_tools !== undefined) {
-      if (Array.isArray(p.vault_allow_tools)) {
-        if (p.vault_allow_tools.length > 0) {
-          throw new GuardsPolicyParseError('pii_redaction.vault_allow_tools must map tool names to explicit argument-key arrays');
-        }
-        policy.piiRedaction.vaultAllowTools = {};
-      } else if (typeof p.vault_allow_tools === 'object' && p.vault_allow_tools !== null) {
-        const allowMap = {};
-        for (const [toolName, keysVal] of Object.entries(p.vault_allow_tools)) {
-          if (FORBIDDEN_KEYS.has(toolName)) throw new GuardsPolicyParseError(`Forbidden tool key "${toolName}"`);
-          allowMap[toolName] = expectStrArray(keysVal, `pii_redaction.vault_allow_tools.${toolName}`, 1);
-        }
-        policy.piiRedaction.vaultAllowTools = allowMap;
-      } else {
-        throw new GuardsPolicyParseError('Invalid pii_redaction.vault_allow_tools map');
-      }
-    }
-    if (p.deny_paths !== undefined) {
-      policy.piiRedaction.denyPaths = expectStrArray(p.deny_paths, 'pii_redaction.deny_paths', 1).map(normalizeDenyPattern);
-    }
-    if (p.allowlist !== undefined) policy.piiRedaction.allowlist = expectStrArray(p.allowlist, 'pii_redaction.allowlist', 1);
-    if (p.denylist !== undefined) {
-      const dl = expectStrArray(p.denylist, 'pii_redaction.denylist', 1);
-      for (const term of dl) {
-        if (term.length > policy.piiRedaction.maxTokenChars) {
-          throw new GuardsPolicyParseError(
-            `pii_redaction.denylist literal length (${term.length}) exceeds max_token_chars (${policy.piiRedaction.maxTokenChars})`,
-          );
-        }
-      }
-      policy.piiRedaction.denylist = dl;
+  const nested = root.pii_redaction?.deny_paths;
+  source.patterns = unionStrings(root.deny_paths, nested);
+  if (root.deny_paths || nested) {
+    const seen = new Set();
+    pr.denyPaths = [];
+    for (const pattern of source.patterns) {
+      const normalized = normalizeDenyPattern(pattern);
+      const key = foldPath(normalized.replace(/^\//, ''));
+      if (!seen.has(key)) pr.denyPaths.push(normalized);
+      seen.add(key);
     }
   }
-
-  if (root.premise_guard !== undefined) {
-    if (!root.premise_guard || typeof root.premise_guard !== 'object' || Array.isArray(root.premise_guard)) {
-      throw new GuardsPolicyParseError('premise_guard must be a mapping');
+  policySources.set(policy, source);
+  if (onWarning) {
+    for (const [key, line] of source.keys) {
+      if (key === 'pii_redaction') onWarning(`Line ${line}: pii_redaction is an older name. Put deny_paths at the top and use redaction for the other settings`);
+      else if (LEGACY_KEYS.has(key)) onWarning(`Line ${line}: ${key} is an older setting. New files can leave it out`);
     }
-    const pg = root.premise_guard;
-    for (const key of Object.keys(pg)) {
-      if (!VALID_PREMISE_KEYS.has(key)) {
-        throw new GuardsPolicyParseError(`Unknown premise_guard key "${key}"`);
-      }
-    }
-    if (pg.enabled !== undefined) policy.premiseGuard.enabled = expectBoolean(pg.enabled, 'premise_guard.enabled', 1);
-    if (pg.cue_gate !== undefined) policy.premiseGuard.cueGate = expectBoolean(pg.cue_gate, 'premise_guard.cue_gate', 1);
-    if (pg.min_confidence !== undefined) {
-      if (typeof pg.min_confidence !== 'number' || pg.min_confidence < 0 || pg.min_confidence > 1) {
-        throw new GuardsPolicyParseError('premise_guard.min_confidence must be in [0, 1]');
-      }
-      policy.premiseGuard.minConfidence = pg.min_confidence;
-    }
-    if (pg.revisions !== undefined) {
-      if (pg.revisions !== 'allow' && pg.revisions !== 'deny') {
-        throw new GuardsPolicyParseError(`Invalid premise_guard.revisions "${String(pg.revisions)}"`);
-      }
-      policy.premiseGuard.revisions = pg.revisions;
-    }
-    if (pg.fail_open !== undefined) policy.premiseGuard.failOpen = expectBoolean(pg.fail_open, 'premise_guard.fail_open', 1);
+    if (policy.boundaries.memoryWrite === 'verify_and_redact') onWarning(`Line ${source.keys.get('boundaries.memory_write')}: verify_and_redact is an older name. Use redact`);
   }
-
   return policy;
 }
 
-function parseGuardsPolicy(markdown) {
-  if (typeof markdown !== 'string') {
-    throw new GuardsPolicyParseError('Expected GUARDS.md string content', 1);
+// Return only the extra patterns. The lock also needs to know which folder each one came from.
+function subfolderDenyPaths(child, childFolder) {
+  const source = policySources.get(child);
+  if (!source) throw new GuardsPolicyParseError('Read the subfolder file with parseGuardsPolicy before joining it');
+  for (const [key, line] of source.keys) {
+    if (['guards_spec', '$schema', 'deny_paths', 'pii_redaction.deny_paths'].includes(key)) continue;
+    if (key === 'pii_redaction' && [...source.keys.keys()].some((name) => name.startsWith('pii_redaction.'))) continue;
+    throw new GuardsPolicyParseError(`${key} belongs in the GUARDS.md at the top of the project`, line);
   }
-  const trimmedDoc = markdown.trim();
-  if (trimmedDoc.startsWith('{')) {
-    if (/"(?:__proto__|prototype|constructor)"\s*:/.test(trimmedDoc)) {
-      throw new GuardsPolicyParseError('Forbidden key in JSON policy');
-    }
-    let parsedJson;
-    try {
-      parsedJson = JSON.parse(trimmedDoc);
-    } catch (err) {
-      throw new GuardsPolicyParseError(`Malformed JSON policy: ${err instanceof Error ? err.message : String(err)}`, 1);
-    }
-    if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) {
-      throw new GuardsPolicyParseError('JSON policy root must be an object', 1);
-    }
-    return validateParsedRoot(parsedJson);
+  if (typeof childFolder !== 'string') throw new GuardsPolicyParseError('Give the subfolder path from the top of the project');
+  const folder = normalizePosixPath(childFolder);
+  if (!folder || folder.startsWith('/') || /^(?:\.\.(?:\/|$)|[A-Za-z]:\/)/.test(folder) || /^[\\/]/.test(childFolder)) {
+    throw new GuardsPolicyParseError('Give the subfolder path from the top of the project');
   }
+  if (!source.patterns.length) return [];
+  return child.piiRedaction.denyPaths.map((pattern) => `${folder}/${pattern.replace(/^\//, '')}`);
+}
 
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  if (lines[0]?.trim() !== '---') {
-    throw new GuardsPolicyParseError('Missing opening YAML frontmatter delimiter "---"', 1);
-  }
-  let endIdx = -1;
-  for (let i = 1; i < lines.length; i += 1) {
-    if (lines[i].trim() === '---') {
-      endIdx = i;
-      break;
-    }
-  }
-  if (endIdx === -1) {
-    throw new GuardsPolicyParseError('Missing closing YAML frontmatter delimiter "---"');
-  }
-
-  const root = Object.create(null);
-  const seen = new Set();
-  let currentSection = null;
-  let currentSubMap = null;
-  let currentListTarget = null;
-
-  for (let i = 1; i < endIdx; i += 1) {
-    const lineNum = i + 1;
-    const rawLine = lines[i];
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-
-    const indent = rawLine.length - rawLine.trimStart().length;
-    if (rawLine.slice(0, indent).includes('\t') || indent % 2 !== 0) {
-      throw new GuardsPolicyParseError('Indentation must use multiples of 2 spaces', lineNum);
-    }
-
-    if (trimmed.startsWith('- ')) {
-      if (!currentListTarget) {
-        throw new GuardsPolicyParseError('Unexpected list item without a parent key', lineNum);
-      }
-      const arr = currentListTarget.parent[currentListTarget.key];
-      if (!Array.isArray(arr)) {
-        throw new GuardsPolicyParseError(`Cannot append list item to non-array "${currentListTarget.key}"`, lineNum);
-      }
-      const itemVal = !currentSubMap && currentListTarget.key === 'deny_paths'
-        ? parseListString(stripInlineComment(trimmed.slice(2)), lineNum, currentListTarget.key)
-        : parseScalar(trimmed.slice(2), lineNum);
-      if (typeof itemVal !== 'string') {
-        throw new GuardsPolicyParseError('Block list items must be strings', lineNum);
-      }
-      arr.push(itemVal);
-      continue;
-    }
-
-    currentListTarget = null;
-    const colonIdx = trimmed.indexOf(':');
-    if (colonIdx <= 0) {
-      throw new GuardsPolicyParseError(`Malformed key-value line "${trimmed}"`, lineNum);
-    }
-    const key = unquoteString(trimmed.slice(0, colonIdx).trim(), lineNum);
-    if (FORBIDDEN_KEYS.has(key)) throw new GuardsPolicyParseError(`Forbidden key "${key}"`, lineNum);
-    const rest = stripInlineComment(trimmed.slice(colonIdx + 1));
-
-    if (indent === 0) {
-      currentSection = null;
-      currentSubMap = null;
-      if (seen.has(key)) throw new GuardsPolicyParseError(`Duplicate key "${key}"`, lineNum);
-      seen.add(key);
-      if (!rest) {
-        root[key] = Object.create(null);
-        currentSection = key;
-      } else {
-        root[key] = key === 'guards_spec' ? unquoteString(rest, lineNum) : parseScalar(rest, lineNum);
-      }
-    } else if (indent === 2) {
-      if (!currentSection) throw new GuardsPolicyParseError(`Indented key "${key}" has no parent section`, lineNum);
-      currentSubMap = null;
-      const parentObj = root[currentSection];
-      const pathKey = `${currentSection}.${key}`;
-      if (seen.has(pathKey)) throw new GuardsPolicyParseError(`Duplicate key "${pathKey}"`, lineNum);
-      seen.add(pathKey);
-      if (!rest) {
-        if (key === 'vault_allow_tools') {
-          parentObj[key] = Object.create(null);
-          currentSubMap = key;
-        } else {
-          parentObj[key] = [];
-          currentListTarget = { parent: parentObj, key };
-        }
-      } else if (rest === '{}') {
-        parentObj[key] = Object.create(null);
-      } else {
-        parentObj[key] = parseScalar(rest, lineNum, key);
-      }
-    } else if (indent === 4) {
-      if (!currentSection || !currentSubMap) {
-        throw new GuardsPolicyParseError(`Deeply indented key "${key}" has no nested map parent`, lineNum);
-      }
-      const subObj = root[currentSection][currentSubMap];
-      if (FORBIDDEN_KEYS.has(key)) throw new GuardsPolicyParseError(`Forbidden tool key "${key}"`, lineNum);
-      const pathKey = `${currentSection}.${currentSubMap}.${key}`;
-      if (seen.has(pathKey)) throw new GuardsPolicyParseError(`Duplicate key "${pathKey}"`, lineNum);
-      seen.add(pathKey);
-      if (!rest) {
-        subObj[key] = [];
-        currentListTarget = { parent: subObj, key };
-      } else {
-        subObj[key] = parseScalar(rest, lineNum);
-      }
-    } else {
-      throw new GuardsPolicyParseError('Maximum nesting depth (4 spaces) exceeded', lineNum);
-    }
-  }
-
-  return validateParsedRoot(root);
+function mergeGuardsPolicies(parent, child, childFolder) {
+  const result = clonePlain(parent);
+  result.piiRedaction.denyPaths = unionStrings(parent.piiRedaction.denyPaths, subfolderDenyPaths(child, childFolder));
+  return result;
 }
 
 function unionStrings(a, b) {
@@ -698,11 +584,8 @@ function policyToScanOptions(policy, overrides = {}) {
   };
 }
 
-function mergeGuardsPolicies(parent, child) {
-  const allowRelax = Boolean(parent.allowSubdirRelax && child.allowSubdirRelax);
-  if (parent.allowSubdirRelax) {
-    return { ...clonePlain(child), allowSubdirRelax: allowRelax };
-  }
+// A saved root policy and a live root policy both apply. Neither can weaken the other.
+function combineRootPolicies(parent, child) {
   const stricter = (a, b, rank) => (rank[a] >= rank[b] ? a : b);
   const stricterToolCall = (a, b) => {
     if ((a === 'block_secrets' && b === 'redact') || (a === 'redact' && b === 'block_secrets')) {
@@ -823,12 +706,14 @@ function unescapeGitDiffPath(rawHeader, opts = {}) {
 function normalizeDenyPattern(pattern) {
   let path = pattern.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '/');
   const folder = path.length > 1 && path.endsWith('/');
-  if (path && !(folder ? path.slice(0, -1) : path).includes('/')) path = `**/${path}`;
+  if (path && path !== '**' && !(folder ? path.slice(0, -1) : path).includes('/')) path = `**/${path}`;
   if (folder) path += '**';
+  else if (path.startsWith('/')) return path;
   path = path.replace(/^\/+/, '');
-  return path.includes('/') ? path : `/${path}`;
+  return path === '**' || path.includes('/') ? path : `/${path}`;
 }
 
+// Kept for callers that need a RegExp. Policy checks use compilePathGlob.
 function globToRegex(pattern) {
   const norm = normalizeDenyPattern(String(pattern)).replace(/^\//, '');
   let out = '^';
@@ -875,10 +760,89 @@ function normalizePosixPath(filePath) {
   return stack.join('/');
 }
 
-/** Return true if a repository-relative or absolute path matches any deny_paths glob (case-insensitive). */
+// Only the 26 ASCII letters have a second spelling in a path.
+function foldPath(text) {
+  return text.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+}
+
+// A whole folder stays closed. A name pattern has to spell out the ending.
+const SHOWN_ENDINGS = ['.example', '.sample', '.template', '.defaults', '.dist', '.schema', '.d.ts', '.pub'];
+function isShownFile(filePath, pattern) {
+  if (pattern === '**' || pattern.endsWith('/') || pattern.endsWith('/**')) return false;
+  const name = foldPath(filePath);
+  const ending = SHOWN_ENDINGS.find((suffix) => name.endsWith(suffix));
+  return Boolean(ending && !foldPath(pattern).endsWith(ending));
+}
+
+// Within one name, only the most recent star needs to be tried again.
+function matchesName(pattern, name) {
+  if (!/[*?]/.test(pattern)) return pattern === name;
+  const parts = [...pattern], target = [...name];
+  let i = 0, j = 0, retry = -1, start = 0;
+  while (j < target.length) {
+    if (parts[i] === '*') {
+      retry = ++i;
+      start = j;
+    } else if (parts[i] === '?' || parts[i] === target[j]) {
+      i++;
+      j++;
+    } else if (retry >= 0) {
+      i = retry;
+      j = ++start;
+    } else return false;
+  }
+  while (parts[i] === '*') i++;
+  return i === parts.length;
+}
+
+// The sandbox also needs to ask whether the pattern fits a name exactly, before
+// it knows whether that name is a file or a folder.
+function compilePathGlob(pattern, { caseSensitive = false, deny = false } = {}) {
+  const fold = caseSensitive ? (s) => s : foldPath;
+  const normalized = fold(normalizeDenyPattern(pattern));
+  const parts = normalized.replace(/^\//, '').split('/');
+  // A trailing /** needs at least one name below the folder.
+  if (parts.at(-1) === '**') parts.push('*');
+  function test(file) {
+    const names = fold(file).split('/');
+    // Most policies are just names to check in any folder. Avoid a table
+    // for these and for a single name anchored at the top.
+    if (parts.length === 1 || (parts.length === 2 && parts[0] === '**')) {
+      const last = names.length - 1;
+      const start = deny ? 0 : last;
+      const end = parts.length === 1 ? 0 : last;
+      for (let i = start; i <= end; i++) {
+        if (matchesName(parts.at(-1), names[i])) return i < last || !deny || !isShownFile(file, normalized);
+      }
+      return false;
+    }
+    // matched[j] says whether the first j parts fit through this name. A **
+    // either consumes the name or takes no names at all. Keep only one row.
+    const matched = new Uint8Array(parts.length + 1);
+    matched[0] = 1;
+    for (let j = 0; parts[j] === '**'; j++) matched[j + 1] = 1;
+    for (let i = 0; i < names.length; i++) {
+      let previous = matched[0];
+      matched[0] = 0;
+      for (let j = 0; j < parts.length; j++) {
+        const old = matched[j + 1];
+        matched[j + 1] = parts[j] === '**' ? old || matched[j] : previous && matchesName(parts[j], names[i]);
+        previous = old;
+      }
+      if (matched[parts.length]) {
+        if (i === names.length - 1) return !deny || !isShownFile(file, normalized);
+        if (deny) return true; // A matching folder closes everything below it.
+      }
+    }
+    return false;
+  }
+  return { test };
+}
+
+/** Return true if a repository-relative or absolute path matches a deny_paths entry. */
 function matchDenyPath(filePath, patterns) {
   const norm = normalizePosixPath(filePath);
-  return (patterns || []).some((pat) => globToRegex(pat).test(norm));
+  return Boolean(norm) && (patterns || []).some((pat) => compilePathGlob(pat, { deny: true }).test(norm));
 }
 
 // ---------------------------------------------------------------------------
@@ -1160,7 +1124,7 @@ const IMMUNE_PATTERNS = [
 ];
 
 const STREAM_RULES = [
-  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----(?:[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|[\s\S]{0,16384}$)/g },
+  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|$)/g },
   { category: 'ANTHROPIC_KEY', isSecret: true, stage: 'pre', re: /\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b/g },
   { category: 'OPENAI_KEY', isSecret: true, stage: 'pre', re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b/g, validate: (m) => !SYNTHETIC_PLACEHOLDER_RE.test(m) },
   { category: 'GITHUB_PAT', isSecret: true, stage: 'pre', re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b/g },
@@ -1464,6 +1428,22 @@ function redactOnePass(text, opts = {}) {
 
 const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
+// A sign-in token cannot be recognised until its third part has 16 characters.
+// Hold its possible prefix across cuts, up to the detector's own limits.
+const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{0,512}(?:\.[A-Za-z0-9_-]{0,1027}(?:\.[A-Za-z0-9_-]{0,15})?)?$/;
+
+// Once a block starts, another header inside it is just part of the block.
+function findOpenPemIndex(text, from) {
+  PEM_BEGIN_RE.lastIndex = from;
+  let begin;
+  while ((begin = PEM_BEGIN_RE.exec(text))) {
+    const end = PEM_END_RE.exec(text.slice(PEM_BEGIN_RE.lastIndex));
+    if (!end) return begin.index;
+    PEM_BEGIN_RE.lastIndex += end.index + end[0].length;
+  }
+  return -1;
+}
+
 const UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE =
   /(?:(?<![A-Za-z0-9_.?&-])["']?(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))["']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}|(?<=^|[ \t\r\n'"(`])(?:--(?!no[-_.]|without[-_.]|skip[-_.]|disable[-_.]|enable[-_.]|prompt[-_.]|ask[-_.])(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=))(?:"[^"\r\n]{0,256}|'[^'\r\n]{0,256})$/i;
 const UNCLOSED_QUOTED_PASSWORD_P2B_RE =
@@ -1513,13 +1493,14 @@ function createStreamProcessor(options = {}) {
         return len > mx ? len : mx;
       }, 0)
     : 0;
-  const holdbackChars = Math.max(32, options.holdbackChars ?? 256, longestDenylistLen, Math.min(256, longestCustomLen));
+  const holdbackChars = Math.max(64, options.holdbackChars ?? 256, longestDenylistLen, Math.min(256, longestCustomLen));
   const leftContextChars = Math.max(64, options.leftContextChars ?? 96);
   const maxTokenChars = Math.max(holdbackChars, options.maxTokenChars ?? 2048);
   const maxBlockChars = Math.max(maxTokenChars, options.maxBlockChars ?? 4096);
   const catSet = options.categories instanceof Set
     ? options.categories
     : (Array.isArray(options.categories) ? new Set(options.categories) : null);
+  const jwtActive = !catSet || catSet.has('JWT_BEARER');
   const pemActive = options.enabled !== false && (!catSet || catSet.has('PEM_PRIVATE_KEY'));
   const passwordActive = options.enabled !== false
     && (!catSet || catSet.has('PASSWORD') || catSet.has('ENV_SECRET_ASSIGNMENT'));
@@ -1632,14 +1613,7 @@ function createStreamProcessor(options = {}) {
       pending += incoming;
       const win = leftContext + pending;
       const base = leftContext.length;
-      let openPem = -1;
-      if (pemActive) {
-        PEM_BEGIN_RE.lastIndex = 0;
-        let pm;
-        while ((pm = PEM_BEGIN_RE.exec(win)) !== null) {
-          if (pm.index >= base && !PEM_END_RE.test(win.slice(pm.index + pm[0].length))) openPem = pm.index;
-        }
-      }
+      const openPem = pemActive ? findOpenPemIndex(win, base) : -1;
       if (openPem >= base && win.length - openPem > maxBlockChars) {
         if (options.blockOnMatch) {
           throw new GuardsBlockedError('Stream output blocked by GUARDS.md policy', {
@@ -1663,6 +1637,10 @@ function createStreamProcessor(options = {}) {
       }
       let safeCut = Math.max(0, pending.length - holdbackChars);
       if (openPem >= base && !options.observeOnly) safeCut = Math.min(safeCut, openPem - base);
+      if (jwtActive && safeCut > 0) {
+        const start = PARTIAL_JWT.exec(win)?.index;
+        if (start >= base) safeCut = Math.min(safeCut, start - base);
+      }
       if (passwordActive) {
         const uq = UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE.exec(win) || UNCLOSED_QUOTED_PASSWORD_P2B_RE.exec(win);
         if (uq && win.length - Math.max(base, uq.index) <= Math.max(maxTokenChars, 336)) {
@@ -2847,8 +2825,8 @@ function createGuardPipeline(options = {}) {
           }
           return { ok: false, allowed: false, decision: 'block', boundary: 'tool_call', reasonCode: 'GUARDS_SELF_PROTECTED_PATH', categories: ['SELF_PROTECTED_PATH'], args, matchedPath: candidate };
         }
-        if (action !== 'off' && matchDenyPath(candidate, policy.piiRedaction.denyPaths)) {
-          if (action === 'flag' || dryRun) {
+        if (matchDenyPath(pathInProject(candidate, repoRoot), policy.piiRedaction.denyPaths)) {
+          if (dryRun) {
             return { ok: true, allowed: true, decision: 'flag', boundary: 'tool_call', reasonCode: 'GUARDS_DENY_PATH', categories: ['DENY_PATH'], args, matchedPath: candidate };
           }
           return { ok: false, allowed: false, decision: 'block', boundary: 'tool_call', reasonCode: 'GUARDS_DENY_PATH', categories: ['DENY_PATH'], args, matchedPath: candidate };
@@ -3250,9 +3228,15 @@ function createGuardPipeline(options = {}) {
   };
 }
 
-/** Convert a legacy GUARDRAILS.md document into a validated GUARDS.md 1.0 policy file. */
+function renderDenyPaths(paths) {
+  if (paths.length === 0) return 'deny_paths: []';
+  const short = (p) => p.replace(/^\*\*\/([^/]+)$/, '$1');
+  return ['deny_paths:', ...paths.map((p) => `  - ${JSON.stringify(short(p))}`)].join('\n');
+}
+
+/** Convert a legacy GUARDRAILS.md document into a GUARDS.md 1.0 policy file. */
 function convertGuardrailsMd(sourceMarkdown) {
-  const norm = sourceMarkdown.replace(/\r\n/g, '\n');
+  const norm = sourceMarkdown.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   let mode = 'enforce';
   const extraDeny = [];
   let body = norm.trim();
@@ -3284,7 +3268,10 @@ function convertGuardrailsMd(sourceMarkdown) {
           && (!ruleAction || ruleAction === 'filesystem.read' || ruleAction === 'filesystem.*' || ruleAction === '*')
           && ruleResources.length > 0
         ) {
-          extraDeny.push(...ruleResources);
+          for (const { pattern, line } of ruleResources) {
+            checkPattern(pattern, line);
+            extraDeny.push(pattern);
+          }
         }
         ruleEffect = '';
         ruleAction = '';
@@ -3324,8 +3311,10 @@ function convertGuardrailsMd(sourceMarkdown) {
           } else {
             const parsed = parseScalar(rest, lineNum);
             if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+              for (const pattern of parsed) checkPattern(pattern, lineNum);
               extraDeny.push(...parsed);
             } else if (typeof parsed === 'string' && parsed) {
+              checkPattern(parsed, lineNum);
               extraDeny.push(parsed);
             } else {
               throw new GuardsPolicyParseError('Invalid deny_paths value in source policy', lineNum);
@@ -3337,6 +3326,7 @@ function convertGuardrailsMd(sourceMarkdown) {
           if (typeof val !== 'string') {
             throw new GuardsPolicyParseError('Invalid deny_paths item in source policy', lineNum);
           }
+          checkPattern(val, lineNum);
           extraDeny.push(val);
         } else if (indent === 0 && cleanLine === 'rules:') {
           inDeny = false;
@@ -3348,7 +3338,7 @@ function convertGuardrailsMd(sourceMarkdown) {
             if (typeof val !== 'string') {
               throw new GuardsPolicyParseError('Invalid rule resource item in source policy', lineNum);
             }
-            ruleResources.push(val);
+            ruleResources.push({ pattern: val, line: lineNum });
             continue;
           }
           let entry = t;
@@ -3371,9 +3361,9 @@ function convertGuardrailsMd(sourceMarkdown) {
             } else {
               const parsed = parseScalar(rest, lineNum);
               if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
-                ruleResources.push(...parsed);
+                for (const pattern of parsed) ruleResources.push({ pattern, line: lineNum });
               } else if (typeof parsed === 'string' && parsed) {
-                ruleResources.push(parsed);
+                ruleResources.push({ pattern: parsed, line: lineNum });
               } else {
                 throw new GuardsPolicyParseError('Invalid rule resources value in source policy', lineNum);
               }
@@ -3386,21 +3376,12 @@ function convertGuardrailsMd(sourceMarkdown) {
     }
   }
 
-  const denyPaths = unionStrings(['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*'], extraDeny);
-  const denyBlock = denyPaths.map((p) => `    - "${String(p).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join('\n');
+  const denyPaths = unionStrings(createDefaultGuardsPolicy().piiRedaction.denyPaths, extraDeny.map(normalizeDenyPattern));
+  const denyBlock = renderDenyPaths(denyPaths);
   const finalBody = body || '# Guardrails for this repository\n\nNever print a value from a file that `deny_paths` matches.';
   return `---
 guards_spec: "1.0"
 mode: ${mode}
-boundaries:
-  input: redact
-  tool_call: block_secrets
-  tool_output: redact
-  stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
-  presets: [secrets, pii, financial, clinical]
-  deny_paths:
 ${denyBlock}
 ---
 
@@ -3719,31 +3700,24 @@ const COMPILER_STARTER_TEMPLATES = {
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: coding-agent
 boundaries:
   input: redact
   tool_call: block_secrets
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - ".npmrc"
+redaction:
   presets: [secrets, pii, financial, clinical]
   code_diff_immunity: true
   holdback_chars: 256
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/.npmrc"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
 `,
     detectors: [],
@@ -3752,32 +3726,25 @@ premise_guard:
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: custom
 boundaries:
   input: redact
   tool_call: block
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*.p12"
+  - "*.jks"
+redaction:
   presets: [secrets, financial, pii]
   code_diff_immunity: true
   holdback_chars: 256
   vault_enabled: false
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*.p12"
-    - "**/*.jks"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.65
-  revisions: deny
-  fail_open: false
 ---
 `,
     detectors: [
@@ -3798,34 +3765,27 @@ premise_guard:
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: clinical-building-block
 boundaries:
   input: redact
   tool_call: block
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*.sql"
+  - "*.sqlite*"
+  - "*.hl7"
+  - "*fhir*.json"
+redaction:
   presets: [secrets, clinical, pii, financial]
   code_diff_immunity: true
   holdback_chars: 256
   vault_enabled: false
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*.sql"
-    - "**/*.sqlite*"
-    - "**/*.hl7"
-    - "**/*fhir*.json"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.6
-  revisions: deny
-  fail_open: false
 ---
 `,
     detectors: [
@@ -3857,14 +3817,19 @@ premise_guard:
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: support-vault
 boundaries:
   input: redact
   tool_call: block_secrets
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+redaction:
   presets: [secrets, pii, financial, clinical]
   style: indexed-placeholder
   code_diff_immunity: true
@@ -3873,18 +3838,6 @@ pii_redaction:
   vault_allow_tools:
     billing.lookupCustomer: [email]
     crm.findTicket: [email, phone]
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
 `,
     detectors: [],
@@ -3893,33 +3846,26 @@ premise_guard:
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: custom
 boundaries:
   input: redact
   tool_call: block_secrets
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "internal-tokens.json"
+redaction:
   presets: [secrets, pii, financial, clinical]
   code_diff_immunity: true
   holdback_chars: 256
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/internal-tokens.json"
   denylist:
     - "acme_pat_"
     - "INTERNAL-CONFIDENTIAL"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
 `,
     detectors: [
@@ -3949,35 +3895,27 @@ premise_guard:
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: custom
-allow_subdir_relax: false
 boundaries:
   input: redact
   tool_call: block
   tool_output: redact
   stream_output: redact
   memory_write: block
-pii_redaction:
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*.tfvars"
+  - "*.tfstate*"
+  - "kubeconfig*"
+redaction:
   presets: [secrets, pii, financial, clinical]
   code_diff_immunity: true
   holdback_chars: 256
   vault_enabled: false
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/*.tfvars"
-    - "**/*.tfstate*"
-    - "**/kubeconfig*"
-premise_guard:
-  enabled: true
-  cue_gate: false
-  min_confidence: 0.6
-  revisions: deny
-  fail_open: false
 ---
 `,
     detectors: [],
@@ -4068,12 +4006,8 @@ function compilePolicyFromPrompt(rawPrompt, options = {}) {
     }
   }
 
-  let preset = basePolicy.preset || 'coding-agent';
   if (facetSet.has('clinical')) {
-    preset = preset === 'coding-agent' || preset === 'clinical-building-block' ? 'clinical-building-block' : 'custom';
     suggestions.push('Pair GUARDS.md with a local offline NER adapter (such as Presidio) via createGuardPipeline({ customGuards }) for free-text clinical notes.');
-  } else if (facetSet.has('financial') || extractedPrefixes.length > 0 || facetSet.has('tool_call_block')) {
-    preset = 'custom';
   }
   if (facetSet.has('support_vault_advisory') && !basePolicy.piiRedaction.vaultEnabled) {
     suggestions.push('Vault restoration stays off by default; configure vault_allow_tools explicitly after human review if tools require reversible session handles.');
@@ -4089,7 +4023,7 @@ function compilePolicyFromPrompt(rawPrompt, options = {}) {
     ? 'block'
     : 'block_secrets';
   const facetStreamOut = facetSet.has('stream_output_block') ? 'block' : 'redact';
-  const facetMemWrite = facetSet.has('tool_call_block') && facetSet.has('fail_closed_premise') ? 'block' : 'verify_and_redact';
+  const facetMemWrite = facetSet.has('tool_call_block') && facetSet.has('fail_closed_premise') ? 'block' : 'redact';
 
   const bInput = stricter(basePolicy.boundaries.input, 'redact', TEXT_RANK);
   const toolCall = stricterToolCall(basePolicy.boundaries.toolCall, facetToolCall);
@@ -4116,29 +4050,18 @@ function compilePolicyFromPrompt(rawPrompt, options = {}) {
   );
   const mergedDenylist = unionStrings(basePolicy.piiRedaction.denylist, extractedPrefixes);
 
-  const facetMinConf = facetSet.has('clinical') || facetSet.has('strict_premise') ? 0.6 : (facetSet.has('financial') ? 0.65 : 0.7);
-  const facetRevisions = facetSet.has('deny_revisions') || facetSet.has('clinical') || facetSet.has('financial') ? 'deny' : 'allow';
-  const facetFailOpen = !(facetSet.has('fail_closed_premise') || facetSet.has('clinical') || facetSet.has('financial'));
-
-  // Prompt compilation is tighten-only and always keeps premise_guard enabled.
-  const premEnabled = true;
-  const premCueGate = Boolean(basePolicy.premiseGuard.cueGate && !facetSet.has('fail_closed_premise'));
-  const minConf = Math.min(basePolicy.premiseGuard.minConfidence, facetMinConf);
-  const revisions = basePolicy.premiseGuard.revisions === 'deny' || facetRevisions === 'deny' ? 'deny' : 'allow';
-  const failOpen = Boolean(basePolicy.premiseGuard.failOpen && facetFailOpen);
-
   const yamlLines = [
     '---',
     'guards_spec: "1.0"',
     'mode: enforce',
-    ...(preset !== 'coding-agent' ? [`preset: ${preset}`] : []),
+    renderDenyPaths([...denyPaths]),
     'boundaries:',
     `  input: ${bInput}`,
     `  tool_call: ${toolCall}`,
     `  tool_output: ${bToolOut}`,
     `  stream_output: ${bStreamOut}`,
     `  memory_write: ${bMemWrite}`,
-    'pii_redaction:',
+    'redaction:',
     `  presets: [${mergedPresets.join(', ')}]`,
     ...(basePolicy.piiRedaction.style && basePolicy.piiRedaction.style !== 'placeholder'
       ? [`  style: ${basePolicy.piiRedaction.style}`]
@@ -4157,10 +4080,6 @@ function compilePolicyFromPrompt(rawPrompt, options = {}) {
       }
     }
   }
-  yamlLines.push(
-    '  deny_paths:',
-    ...Array.from(denyPaths).map((dp) => `    - "${dp.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`),
-  );
   if (mergedDenylist.length > 0) {
     yamlLines.push('  denylist:');
     for (const ep of mergedDenylist) {
@@ -4168,12 +4087,6 @@ function compilePolicyFromPrompt(rawPrompt, options = {}) {
     }
   }
   yamlLines.push(
-    'premise_guard:',
-    `  enabled: ${premEnabled}`,
-    `  cue_gate: ${premCueGate}`,
-    `  min_confidence: ${minConf}`,
-    `  revisions: ${revisions}`,
-    `  fail_open: ${failOpen}`,
     '---',
     '',
     '# Guardrails for this repository',
@@ -4230,15 +4143,23 @@ function compilePolicyFromPrompt(rawPrompt, options = {}) {
 }
 
 
-function gitGuardsFolder(fsx, pathx, root) {
+function policyTextAt(fsx, file) {
+  const bytes = fsx.readFileSync(file);
+  if (typeof bytes === 'string') return bytes; // The browser's project already holds text.
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+function gitFolders(fsx, pathx, root) {
   const read = (file) => fsx.readFileSync(file, 'utf8').trim();
   try {
-    let folder = pathx.join(root, '.git');
-    if (fsx.statSync(folder).isFile()) {
-      folder = pathx.resolve(root, read(folder).replace(/^gitdir:\s*/, ''));
-      if (fsx.existsSync(pathx.join(folder, 'commondir'))) folder = pathx.resolve(folder, read(pathx.join(folder, 'commondir')));
+    let top = root;
+    while (!fsx.existsSync(pathx.join(top, '.git'))) {
+      if (pathx.dirname(top) === top) return null;
+      top = pathx.dirname(top);
     }
-    return pathx.join(folder, 'guards');
+    let own = pathx.join(top, '.git');
+    if (fsx.statSync(own).isFile()) own = pathx.resolve(top, read(own).replace(/^gitdir:\s*/, ''));
+    const shared = pathx.join(own, 'commondir');
+    return { top, own, common: fsx.existsSync(shared) ? pathx.resolve(own, read(shared)) : own };
   } catch {
     return null;
   }
@@ -4435,13 +4356,18 @@ function runHookRuntime(deps) {
       return false;
     }
   };
-  // Writes one file of the copy when it is not there or says something else. Where the git folder cannot be written, older branches have no check.
-  function keepInGit(repoRoot, name, text) {
-    const folder = IS_COPY || event !== 'pre' || /^(?:git-|aider)/.test(agent) ? null : gitGuardsFolder(hFs, hPath, repoRoot);
-    if (!folder) return;
-    const file = hPath.join(folder, name);
+  // For a branch without the check it keeps a copy of itself in the git folder, guards/deny-paths-hook.mjs, which all working trees share, and for
+  // each working tree the policies as it last read them, guards/policies.json: { "GUARDS.md": "...", "api/GUARDS.md": "..." }. Where the git folder
+  // cannot be written there is no copy, and such a branch has no check.
+  const gitPlaces = new Map();
+  const gitOf = (root) => {
+    if (!gitPlaces.has(root)) gitPlaces.set(root, gitFolders(hFs, hPath, root));
+    return gitPlaces.get(root);
+  };
+  const isKept = event === 'pre' && !IS_COPY && !/^(?:git-|aider)/.test(agent);
+  const placeInGit = (top, file) => hPath.relative(top, file).replace(/\\/g, '/');
+  function writeInGit(file, text) {
     try {
-      if (isFile(file) && hFs.readFileSync(file, 'utf8') === text) return;
       hFs.mkdirSync(hPath.dirname(file), { recursive: true });
       hFs.writeFileSync(`${file}.${process.pid}`, text, 'utf8');
       hFs.renameSync(`${file}.${process.pid}`, file); // another call may be reading it
@@ -4449,72 +4375,129 @@ function runHookRuntime(deps) {
       // not writable
     }
   }
+  function policiesKept(folder) {
+    try {
+      const kept = JSON.parse(hFs.readFileSync(hPath.join(folder, 'guards', 'policies.json'), 'utf8'));
+      return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : null;
+    } catch {
+      return null;
+    }
+  }
+  let kept = null;
+  // What the copy knows of a policy file. A working tree in which no check ever ran goes by the first one's.
+  function keptText(root, file) {
+    const git = IS_COPY && gitOf(root);
+    if (!git) return null;
+    kept ??= policiesKept(git.own) || policiesKept(git.common) || {};
+    const text = kept[placeInGit(git.top, file)];
+    return typeof text === 'string' ? text : null;
+  }
+  function keepText(root, file, text) {
+    const git = isKept && gitOf(root);
+    if (!git) return;
+    kept ??= policiesKept(git.own) || {};
+    const gone = Object.keys(kept).filter((one) => !isFile(hPath.join(git.top, one)));
+    if (kept[placeInGit(git.top, file)] === text && gone.length === 0) return;
+    for (const one of gone) delete kept[one];
+    kept[placeInGit(git.top, file)] = text;
+    writeInGit(hPath.join(git.own, 'guards', 'policies.json'), JSON.stringify(kept, null, 1));
+  }
   // The check itself. Size and time tell whether it changed, and an older version never takes the place of a newer one.
-  function keepCheckInGit(repoRoot) {
-    const folder = IS_COPY ? null : gitGuardsFolder(hFs, hPath, repoRoot);
-    if (!folder) return;
+  function keepCheck(root) {
+    const git = isKept && gitOf(root);
+    if (!git) return;
+    const copy = hPath.join(git.common, 'guards', 'deny-paths-hook.mjs');
     const version = (text) => (/ generated by guards-md (\d+)\.(\d+)\.(\d+)/.exec(text.slice(0, 600)) || [0, 0, 0, 0]).slice(1).reduce((sum, part) => sum * 1000 + Number(part), 0);
     try {
       const mine = hFileUrlToPath(importMetaUrl);
-      const [here, kept] = [mine, hPath.join(folder, 'deny-paths-hook.mjs')].map((file) => hFs.statSync(file, { throwIfNoEntry: false }));
-      if (!here || (kept && kept.size === here.size && kept.mtimeMs >= here.mtimeMs)) return;
-      const text = hFs.readFileSync(mine, 'utf8');
-      if (!kept || version(hFs.readFileSync(hPath.join(folder, 'deny-paths-hook.mjs'), 'utf8')) <= version(text)) keepInGit(repoRoot, 'deny-paths-hook.mjs', text);
+      const [here, there] = [mine, copy].map((file) => hFs.statSync(file, { throwIfNoEntry: false }));
+      if (!here || (there && there.mtimeMs >= here.mtimeMs)) return;
+      const [text, other] = [hFs.readFileSync(mine, 'utf8'), there ? hFs.readFileSync(copy, 'utf8') : ''];
+      if (text !== other && version(other) <= version(text)) writeInGit(copy, text);
+      else hFs.utimesSync(copy, here.mtime, here.mtime); // the same, or a newer one: the next call need not read them
     } catch {
       // not readable
     }
   }
-  // Whether the check goes on when the files of this branch hold none: the line that started it knows the copy, and the copy is there.
-  const goesOnFromGit = (repoRoot) => {
-    const folder = globalThis.guardsCopy === 1 && gitGuardsFolder(hFs, hPath, repoRoot);
-    return Boolean(folder) && isFile(hPath.join(folder, 'deny-paths-hook.mjs'));
+  // Folders may have a policy of their own that no call has asked for yet. All are read, and so kept, before a command that may leave this branch.
+  function keepAllPolicies(root) {
+    const git = isKept && gitOf(root);
+    if (!git) return;
+    for (const file of askGit(git.top, ['ls-files', '--cached', '-z', '--', ':(glob)**/GUARDS.md'], true) || []) {
+      const near = hPath.relative(root, hPath.join(git.top, file));
+      if (!near.startsWith('..')) collectPolicyForTarget(root, near);
+    }
+  }
+  // Whether the check goes on when the files of a branch hold none: the line that started it knows the copy, and the copy is there.
+  const goesOnFromGit = (root) => {
+    const git = globalThis.guardsCopy === 1 && gitOf(root);
+    return Boolean(git) && isFile(hPath.join(git.common, 'guards', 'deny-paths-hook.mjs'));
   };
-  // The GUARDS.md of a folder, and for the copy also the one it kept: both hold. On a Mac a folder guards.md answers to the same name.
-  const policiesIn = (repoRoot, dir) => [...(IS_COPY ? [hPath.join(HOOK_DIR, 'policies', hPath.relative(repoRoot, dir), 'GUARDS.md')] : []), hPath.join(dir, 'GUARDS.md')].filter(isFile);
+  function entryAt(file) {
+    try {
+      return hFs.lstatSync(file);
+    } catch (err) {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return undefined;
+      throw err;
+    }
+  }
+
+  // The policies of a folder: its GUARDS.md, and for the copy also the one that stood there when it was last read. Both hold. On a Mac a folder
+  // guards.md answers to the same name.
+  function policiesIn(root, dir) {
+    const file = hPath.join(dir, 'GUARDS.md');
+    const before = keptText(root, file);
+    const found = [];
+    if (before !== null) found.push({ name: `${file} as it was last read`, text: () => before });
+    const entry = entryAt(file);
+    if (entry && !entry.isDirectory()) found.push({ name: file, text: () => policyTextAt(hFs, file) });
+    return found;
+  }
 
   // The team's own patterns, .guards/custom-detectors.json. One with a mistake in it stops every call, as a GUARDS.md with one does.
   const ownDetectors = new Map();
   function ownDetectorsOf(repoRoot) {
     if (ownDetectors.has(repoRoot)) return ownDetectors.get(repoRoot);
     const own = hPath.join(repoRoot, '.guards', 'custom-detectors.json');
-    const file = IS_COPY && !hFs.existsSync(own) ? hPath.join(HOOK_DIR, 'policies', '.guards', 'custom-detectors.json') : own;
-    const text = hFs.existsSync(file) ? hFs.readFileSync(file, 'utf8') : null;
+    const text = hFs.existsSync(own) ? hFs.readFileSync(own, 'utf8') : keptText(repoRoot, own);
     const read = text === null ? { ok: true, detectors: [] } : validateCustomDetectorsConfig(text);
-    if (text !== null && read.ok) keepInGit(repoRoot, 'policies/.guards/custom-detectors.json', text);
-    if (!read.ok) emitProtocolDeny(`GUARDS.md hook: ${file}: ${read.error} (failing closed)`, true);
+    if (!read.ok) emitProtocolDeny(`GUARDS.md hook: ${own}: ${read.error} (failing closed)`, true);
+    if (text !== null) keepText(repoRoot, own, text);
     ownDetectors.set(repoRoot, read.detectors);
     return read.detectors;
   }
 
   function collectPolicyForTarget(repoRoot, targetRel) {
-    const cleanTargetRel = String(targetRel || '').replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
-    const segments = cleanTargetRel.split('/').filter(Boolean);
-    const dirs = [repoRoot];
-    let cur = repoRoot;
-    for (let i = 0; i < Math.max(0, segments.length - 1); i += 1) {
-      cur = hPath.join(cur, segments[i]);
-      dirs.push(cur);
-    }
+    const rel = hPath.relative(repoRoot, hPath.resolve(repoRoot, targetRel || '')).split(hPath.sep).join('/');
+    const parts = rel.split('/').slice(0, -1);
     let eff = null;
-    for (const dir of dirs) {
-      for (const candidate of policiesIn(repoRoot, dir)) {
-        let parsed = parsedPolicies.get(candidate);
+    let dir = repoRoot;
+    for (let i = 0; i <= parts.length; i++) {
+      if (i) {
+        const name = parts[i - 1];
+        // The git folder holds the check and its records, never a child policy.
+        if (name === '..' || name === '.git' || hPath.isAbsolute(name)) break;
+        dir = hPath.join(dir, name);
+        if (entryAt(dir)?.isSymbolicLink()) break;
+      }
+      for (const { name: candidate, text } of policiesIn(repoRoot, dir)) {
         try {
-          if (!parsed) {
-            const text = hFs.readFileSync(candidate, 'utf8');
-            parsed = parseGuardsPolicy(text);
-            keepInGit(repoRoot, hPath.join('policies', hPath.relative(repoRoot, candidate)), text);
+          let parsed = parsedPolicies.get(candidate);
+          const source = parsed ? null : text();
+          if (!parsed) parsed = parseGuardsPolicy(source);
+          // A saved root and a live root are both at depth zero.
+          if (i) eff = mergeGuardsPolicies(eff || createDefaultGuardsPolicy(), parsed, parts.slice(0, i).join('/'));
+          else eff = eff ? combineRootPolicies(eff, parsed) : parsed;
+          if (source !== null) {
+            parsedPolicies.set(candidate, parsed);
+            keepText(repoRoot, hPath.join(dir, 'GUARDS.md'), source);
           }
-          parsedPolicies.set(candidate, parsed);
         } catch (err) {
-          emitProtocolDeny(
-            `GUARDS.md hook: malformed policy at ${candidate} (${err && err.message ? err.message : String(err)}); failing closed`,
-            true,
-          );
+          emitProtocolDeny(`GUARDS.md hook: cannot use ${candidate} (${err.message}). Correct the file first`, true);
         }
-        eff = eff ? mergeGuardsPolicies(eff, parsed) : parsed;
       }
     }
+    if (!eff && !targetRel) process.stderr.write('There is no GUARDS.md at the top. Using the defaults.\n');
     return { ...(eff || createDefaultGuardsPolicy()), customDetectors: ownDetectorsOf(repoRoot) };
   }
 
@@ -4682,32 +4665,28 @@ function runHookRuntime(deps) {
     for (const [place, texts] of either) for (const text of texts.slice(1)) checkIgnoreFiles(repoRootReal, toolName, new Map([...changed, [place, text]]));
   }
 
-  // The copy for older branches: .git/guards, shop.git/guards for a repository without files of its own, .git/modules/shop/guards for a submodule.
-  const GIT_COPY_RE = /(?:^|\/)[^/]*\.git\/(?:modules\/(?:[^/]+\/)+)?guards(?:\/|$)/i;
+  // What the check keeps for older branches: .git/guards, .git/worktrees/two/guards, .git/modules/shop/guards for a submodule, shop.git/guards for a
+  // repository without files of its own, and the same in a git folder of any other name.
+  const GIT_COPY_RE = /(?:^|\/)[^/]*\.git\/(?:(?:modules|worktrees)\/(?:[^/]+\/)+)?guards(?:\/|$)/i;
+  const isInCopy = (root, real) => {
+    const git = gitOf(root);
+    return Boolean(git) && [git.own, git.common].some((folder) => /^(?!\.\.(?:[\\/]|$))/.test(hPath.relative(resolveRealPathBestEffort(hPath.join(folder, 'guards')), real)) && real.startsWith(hPath.parse(folder).root));
+  };
   // git runs what stands in .git/hooks, and .git/config says where it looks for them.
   const isOwnPath = (given) => {
     const rel = given.replace(/^(?:[\s\S]*\/)?\.github\/workflows(?:\/|$)/i, ''); // a workflow file is judged by what it holds: checkWorkflow
     if (/^\.pre-commit-config\.ya?ml$/i.test(rel) && !/guards/i.test(ignoreText(hPath.join(repoRootReal, rel)) || 'guards')) return false; // no step of ours in it
     return rel !== '' && (isSelfProtectedPath(rel) || isSelfProtectedPath(`${rel}/x`) || /(?:^|\/)\.git\/(?:hooks(?:\/|$)|config$)/i.test(rel) || GIT_COPY_RE.test(rel));
   };
-  // .env.example and id_ed25519.pub are made to be shown; a pattern that names them still holds.
-  function isTemplate(rel, pat) {
-    const base = rel.slice(rel.lastIndexOf('/') + 1);
-    if (/(?:^|\/)\*\*?$/.test(pat)) return false; // secrets/**: everything in it
-    return (TEMPLATE_RE.test(base) && !/\.(?:example|sample|template|defaults|dist|schema|d\.ts)/i.test(pat)) || (/\.pub$/i.test(base) && !/\.pub/i.test(pat));
-  }
-
   // Claude Code gives a subagent a working copy of its own, .claude/worktrees/<name>: config/prod.yml is closed there too.
   const fits = (re, rel) => re.test(rel) || (rel.includes('.claude/worktrees/') && re.test(rel.replace(/^(?:[\s\S]*\/)?\.claude\/worktrees\/[^/]+\//, '')));
-  // Another working tree of this repository (git worktree add) has the same policy, and what the check last read there is what the copy holds.
+  // The policy of another working tree of this repository (git worktree add) is the same policy on another branch.
   const isSameRepository = (root, file) => {
-    let top = hPath.dirname(file);
-    while (!hFs.existsSync(hPath.join(top, '.git')) && hPath.dirname(top) !== top) top = hPath.dirname(top);
-    const [mine, its] = [root, top].map((dir) => gitGuardsFolder(hFs, hPath, resolveRealPathBestEffort(dir)));
-    return mine !== null && its !== null && resolveRealPathBestEffort(mine) === resolveRealPathBestEffort(its);
+    const [mine, its] = [root, hPath.dirname(file)].map((dir) => gitOf(resolveRealPathBestEffort(dir)));
+    return Boolean(mine && its) && resolveRealPathBestEffort(mine.common) === resolveRealPathBestEffort(its.common);
   };
-  // Refuses a path the policy keeps from the agent. With `templates`, a file made to be shown may be read.
-  function checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutating, templates = false) {
+  // Check the name the tool asked for and the one it leads to.
+  function checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutating) {
     const abs = hPath.isAbsolute(rawPath) ? hPath.resolve(rawPath) : hPath.resolve(baseCwd, rawPath);
     const real = resolveRealPathBestEffort(abs);
     const home = process.env.HOME || process.env.USERPROFILE || '';
@@ -4716,15 +4695,14 @@ function runHookRuntime(deps) {
       const inside = !hPath.relative(root, file).startsWith('..');
       const { eff, tests } = policyInFolder(repoRootReal, inside && rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
       // Outside the project only the agents' own settings in the home folder are kept: another project's GUARDS.md is not this one's.
-      const own = inside ? isOwnPath(rel) : GIT_COPY_RE.test(rel) || (CORE_OWN_RE.test(rel) && isSameRepository(root, file)) || (Boolean(home) && !hPath.relative(home, file).startsWith('..') && CORE_OWN_RE.test(hPath.relative(home, file).replace(/\\/g, '/')));
+      const own = inside ? isOwnPath(rel) || isInCopy(repoRootReal, real) : GIT_COPY_RE.test(rel) || isInCopy(repoRootReal, real) || (CORE_OWN_RE.test(rel) && isSameRepository(root, file)) || (Boolean(home) && !hPath.relative(home, file).startsWith('..') && CORE_OWN_RE.test(hPath.relative(home, file).replace(/\\/g, '/')));
       if (isMutating && own) {
         if (eff.mode !== 'dry-run') emitProtocolDeny(`GUARDS.md self-protection blocked ${toolName} on "${rel}" ${HUMAN}`);
         process.stderr.write(`[dry-run] GUARDS.md self-protection flagged ${toolName} on "${rel}"\n`);
       }
-      if (eff.boundaries.toolCall === 'off') continue;
       for (const { pat, re } of tests) {
-        if (!fits(re, rel) || (templates && isTemplate(rel, pat))) continue;
-        const soft = eff.mode === 'dry-run' ? 'dry-run' : eff.boundaries.toolCall === 'flag' ? 'flag' : '';
+        if (!fits(re, rel)) continue;
+        const soft = eff.mode === 'dry-run' ? 'dry-run' : '';
         if (!soft) emitProtocolDeny(`GUARDS.md deny_paths blocked ${toolName} on "${rel}" (matched "${pat}")`);
         process.stderr.write(`[${soft}] GUARDS.md deny_paths flagged ${toolName} on "${rel}" (matched "${pat}")\n`);
       }
@@ -4850,7 +4828,7 @@ function runHookRuntime(deps) {
     for (const file of filesUnder(repoRootReal, (folder) => !/^(?:node_modules|site-packages|bower_components|vendor|\.git|\.guards)$/.test(folder), false, 700)) {
       if (file.tooMany || realDenied.length > 300) break;
       const { tests } = policyInFolder(repoRootReal, file.rel.includes('/') ? file.rel.slice(0, file.rel.lastIndexOf('/')) : '');
-      if (tests.some(({ pat, re }) => re.test(file.rel) && !isTemplate(file.rel, pat))) realDenied.push(file.rel);
+      if (tests.some(({ pat, re }) => re.test(file.rel))) realDenied.push(file.rel);
     }
     return realDenied;
   }
@@ -4909,7 +4887,7 @@ function runHookRuntime(deps) {
         asked.add(name);
         const full = prefix + name;
         const near = policyInFolder(repoRootReal, full.includes('/') ? full.slice(0, full.lastIndexOf('/')) : ''); // a folder below may have a policy of its own
-        const hit = near.tests.find(({ pat, re }) => re.test(full) && !isTemplate(name, pat));
+        const hit = near.tests.find(({ pat, re }) => re.test(full));
         if (!hit) return null;
         if (lines) {
           for (const rule of old) if (!rule.not && saidOf([rule], name) === 'out') kept.add(rule.name);
@@ -4962,7 +4940,7 @@ function runHookRuntime(deps) {
   function checkIgnoreFiles(repoRootReal, toolName, changed) {
     if (changed.size === 0) return;
     const hit = letIn(repoRootReal, new Map(Array.from(changed, ([file, text]) => [file, text === null ? '' : text])));
-    if (!hit || hit.eff.boundaries.toolCall === 'off') return;
+    if (!hit) return;
     const left = changed.get(hit.file);
     const text = ignoreText(hit.file);
     const where = `${toolName} on "${toCheckablePath(repoRootReal, hit.file)}"`;
@@ -4970,7 +4948,7 @@ function runHookRuntime(deps) {
     const why = left === null
       ? `that file keeps "${hit.name}" out (matched "${hit.pat}"), and this call does not show what it leaves in it. Change it with the edit tool, or add lines with >>`
       : `it would no longer keep "${hit.name}" out (matched "${hit.pat}"). ${glued ? 'Its last line has no line end: add one before the new line' : 'Leave a line in it that does, or ask a person to change it'}`;
-    const soft = hit.eff.mode === 'dry-run' ? 'dry-run' : hit.eff.boundaries.toolCall === 'flag' ? 'flag' : '';
+    const soft = hit.eff.mode === 'dry-run' ? 'dry-run' : '';
     if (!soft) emitProtocolDeny(`GUARDS.md deny_paths blocked ${where}: ${why}`);
     process.stderr.write(`[${soft}] GUARDS.md deny_paths flagged ${where}: ${why}\n`);
   }
@@ -5712,7 +5690,7 @@ function runHookRuntime(deps) {
       const rel = hPath.posix.normalize(prefix ? `${prefix}/${near}` : near);
       if (rel.startsWith('../')) continue; // another project's
       const { eff, tests } = policyInFolder(repoRootReal, rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
-      const hit = eff.boundaries.toolCall !== 'off' && tests.find(({ pat, re }) => fits(re, rel) && !isTemplate(rel, pat));
+      const hit = tests.find(({ pat, re }) => fits(re, rel));
       if (!hit || !isTaken(near) || saidOf(left, rel) === 'out') continue;
       const text = ignoreText(hPath.join(repoRootReal, rel));
       if (text !== GONE) hits.push({ rel, text, pat: hit.pat, eff });
@@ -5721,7 +5699,7 @@ function runHookRuntime(deps) {
     const shown = tool !== 'read_many_files' && ![input.isRegexp, input.is_regex, input.isRegex].includes(false) && isForeign(patterns[0] || '') ? hits[0] : hits[matchingText(tool === 'read_many_files' ? undefined : patterns[0], hits.map((hit) => hit.text), { fixed: [input.isRegexp, input.is_regex, input.isRegex].includes(false), fold: toolName !== 'Grep' || Boolean(input['-i']), across: Boolean(input.multiline) })];
     if (!shown) return; // no line of them matches
     const said = `GUARDS.md deny_paths blocked ${toolName}: it would print what "${shown.rel}" holds (matched "${shown.pat}"). Name another folder, or leave the file out`;
-    const soft = shown.eff.mode === 'dry-run' ? 'dry-run' : shown.eff.boundaries.toolCall === 'flag' ? 'flag' : '';
+    const soft = shown.eff.mode === 'dry-run' ? 'dry-run' : '';
     if (!soft) emitProtocolDeny(said);
     process.stderr.write(`[${soft}] ${said.replace(' blocked ', ' flagged ')}\n`);
   }
@@ -5752,7 +5730,6 @@ function runHookRuntime(deps) {
   const DECLARES_RE = /^(?:export|local|declare|typeset|readonly)$/;
   const LEFT_OUT_RE = /^--?(?:exclude|exclude-dir|exclude-from|ignore|ignores|ignore-dir|ignore-pattern|ignore-glob|omit)$/;
   const OUTPUT_RE = /^(?:-o|-O|-out|--out|--output|--output-file|--output-document|--outfile|--out-file)$/;
-  const TEMPLATE_RE = /\.(?:example|sample|template|defaults|dist|schema|d\.ts)$/i;
   const OWN_HINT_RE = /guards\.(?:md|lock)$|[\\/]\.(?:guards|claude|codex|opencode|cursor|windsurf|clinerules|roo|gemini|agents|github|git|aider|continue|pre-commit)/i;
   // The policy, the hook and the settings that switch it on: a program nobody here knows is not let near them.
   const CORE_OWN_RE = /(?:^|\/)(?:guards\.(?:md|lock)$|\.guards(?:\/|$)|\.claude\/(?:settings|hooks)|\.codex\/|\.cursor\/hooks|\.windsurf\/hooks|\.clinerules\/hooks|\.gemini\/(?:settings|config\/hooks)|\.agents\/hooks|\.opencode\/|\.github\/hooks)/i;
@@ -6546,10 +6523,13 @@ function runHookRuntime(deps) {
   // The policy that holds in a folder of the repository, with its deny_paths ready to test.
   function policyInFolder(repoRootReal, rel) {
     if (!folderPolicies.has(rel)) {
-      const own = rel === '' || policiesIn(repoRootReal, hPath.join(repoRootReal, rel)).length > 0;
+      const dir = hPath.resolve(repoRootReal, rel);
+      const relative = hPath.relative(repoRootReal, dir);
+      const inside = relative !== '..' && !relative.startsWith('..' + hPath.sep) && !hPath.isAbsolute(relative);
+      const own = rel === '' || (inside && policiesIn(repoRootReal, dir).length > 0);
       if (own) {
         const eff = collectPolicyForTarget(repoRootReal, rel ? `${rel}/x` : 'x');
-        folderPolicies.set(rel, { eff, tests: eff.piiRedaction.denyPaths.map((pat) => ({ pat, re: globToRegex(pat) })) });
+        folderPolicies.set(rel, { eff, tests: eff.piiRedaction.denyPaths.map((pat) => ({ pat, re: compilePathGlob(pat, { deny: true }) })) });
       } else {
         folderPolicies.set(rel, policyInFolder(repoRootReal, rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : ''));
       }
@@ -7273,16 +7253,16 @@ function runHookRuntime(deps) {
     const run = { ids: 0, kinds: new Map() }; // so that no two commands or substitutions share a number; what each loop is
     const prints = new Map(); // what a $( ) gives, when all of it stands here
     const told = new Set();
-    // `soft` is why a call is let through all the same: 'dry-run' or 'flag'. Empty, the call is refused.
+    // Only dry-run lets a closed file through.
     const tell = (msg, soft) => {
       if (!soft) emitProtocolDeny(msg);
       if (!told.has(msg)) process.stderr.write(`[${soft}] ${msg.replace(' blocked ', ' flagged ')}\n`);
       told.add(msg);
     };
-    // Self-protection holds whatever boundaries.tool_call says; deny_paths follow it.
+    // The tool_call setting applies to the argument text only.
     const refuseChange = (what) => tell(`GUARDS.md self-protection blocked ${what}`, dryRun ? 'dry-run' : '');
     const refuseRead = (what, eff = rootPolicy) => {
-      if (eff.boundaries.toolCall !== 'off') tell(`GUARDS.md deny_paths blocked ${what}`, eff.mode === 'dry-run' ? 'dry-run' : eff.boundaries.toolCall === 'flag' ? 'flag' : '');
+      tell(`GUARDS.md deny_paths blocked ${what}`, eff.mode === 'dry-run' ? 'dry-run' : '');
     };
 
     const exists = (cwd, file) => {
@@ -7311,15 +7291,15 @@ function runHookRuntime(deps) {
       const key = `${changes ? 'w' : 'r'} ${cwd}\n${file}`;
       if (!file || file.length > STRING_MAX || file.includes('\0') || looked.has(key)) return;
       looked.add(key);
-      if (!spare || isOwn(cwd, file)) checkResolvedPath(repoRootRaw, repoRootReal, cwd, file, toolName, changes, true);
+      if (!spare || isOwn(cwd, file)) checkResolvedPath(repoRootRaw, repoRootReal, cwd, file, toolName, changes);
     };
     const pathsAt = (cwd, file) => {
       const abs = hPath.resolve(cwd, file);
       return [toCheckablePath(repoRootRaw, abs), toCheckablePath(repoRootReal, resolveRealPathBestEffort(abs))];
     };
-    const isOwn = (cwd, file) => pathsAt(cwd, file).some(isOwnPath) || Boolean(workflowAt(repoRootReal, hPath.resolve(cwd, file)));
+    const isOwn = (cwd, file) => pathsAt(cwd, file).some(isOwnPath) || isInCopy(repoRootReal, resolveRealPathBestEffort(hPath.resolve(cwd, file))) || Boolean(workflowAt(repoRootReal, hPath.resolve(cwd, file)));
     const isCore = (cwd, file) => pathsAt(cwd, file).some((rel) => CORE_OWN_RE.test(rel));
-    const deniedByName = (file) => policyInFolder(repoRootReal, '').tests.some(({ pat, re }) => re.test(file) && !isTemplate(file, pat));
+    const deniedByName = (file) => policyInFolder(repoRootReal, '').tests.some(({ pat, re }) => re.test(file));
 
     // This project's own policy and hook files that are on disk, named from its root.
     let ownList = null;
@@ -7356,12 +7336,12 @@ function runHookRuntime(deps) {
     let secretNames = null;
     const isOnlyWord = (text) => {
       if (!/^[\w$-]+(?:\.[\w$-]+)+$/.test(text) || /id_(?:rsa|ed25519|ecdsa)/i.test(text)) return false;
-      if (!deniedByName(text.toLowerCase())) return true; // no file of that name is listed, so git need not say which there are
+      if (!deniedByName(text)) return true; // no file of that name is listed, so git need not say which there are
       if (!secretNames) {
         const all = listedByGit(repoRootReal, ['--cached', '--others']) || Array.from(filesUnder(repoRootReal, (folder) => folder !== 'node_modules', false), (file) => file.rel || '');
-        secretNames = new Set(all.map((rel) => rel.slice(rel.lastIndexOf('/') + 1).toLowerCase()).filter(deniedByName));
+        secretNames = new Set(all.map((rel) => foldPath(rel.slice(rel.lastIndexOf('/') + 1))).filter(deniedByName));
       }
-      return !secretNames.has(text.toLowerCase());
+      return !secretNames.has(foldPath(text));
     };
 
     // Every value a reference may stand for; UNKNOWN where this text does not say.
@@ -7503,7 +7483,7 @@ function runHookRuntime(deps) {
         const rel = text.slice(text.lastIndexOf('/') + 1);
         if (changes && IGNORE_FILE_RE.test(rel)) for (const dir of new Set([cwd, repoRootReal])) record(dir, rel, left || (() => null));
         if (changes && (isOwnPath(text) || (/\.github\/workflows\//i.test(text) && heldBy(repoRootReal, '.github/workflows')))) refuseChange(`${toolName} on ${given}`);
-        else if (!isTemplate(rel, '') && (there ? /^[\w./~-]+$/.test(text) && deniedByName(text) : deniedByName(text) || SECRET_NAME_RE.test(rel))) refuseRead(`${toolName} on ${given}`);
+        else if (there ? /^[\w./~-]+$/.test(text) && deniedByName(text) : deniedByName(text) || (SECRET_NAME_RE.test(rel) && !isShownFile(rel, ''))) refuseRead(`${toolName} on ${given}`);
         return;
       }
       // What is more a sentence, a program or a setting than a path has to be on disk; a file that is made need not be.
@@ -7587,7 +7567,7 @@ function runHookRuntime(deps) {
       const inside = !hPath.relative(repoRootRaw, file.abs).startsWith('..');
       for (const rel of paths) {
         const { eff, tests } = policyInFolder(repoRootReal, inside && rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
-        const hit = eff.boundaries.toolCall !== 'off' && tests.find((t) => fits(t.re, rel) && !isTemplate(rel, t.pat));
+        const hit = tests.find((t) => fits(t.re, rel));
         if (hit) return { path: rel, pat: hit.pat, eff };
       }
       return null;
@@ -7629,7 +7609,7 @@ function runHookRuntime(deps) {
       }
       if (hits.size === 0) return;
       const all = Array.from(hits.values());
-      const hit = all.find((h) => h.eff.mode === 'enforce' && h.eff.boundaries.toolCall !== 'flag') || all[0];
+      const hit = all.find((h) => h.eff.mode === 'enforce') || all[0];
       const more = all.length > 1 ? `, and so would ${all.length - 1} more (${all.filter((h) => h !== hit).map((h) => h.path).join(', ')})` : '';
       refuseRead(`${toolName}: ${what} over "${root || '.'}" would read "${hit.path}" (matched "${hit.pat}")${more}. Name the folders you need, or leave ${all.length > 1 ? 'them' : 'it'} out: ${Array.from(hits.keys()).join(' ')}`, hit.eff);
     };
@@ -7871,33 +7851,45 @@ function runHookRuntime(deps) {
 
     // A program that changes several files often keeps their folder apart: R = '/home/me/app/', then open(R + 'src/a.py', 'w'). A folder that only
     // stands in front of a name changes nothing by itself, and the names are judged as they are. Anywhere else, in shutil.rmtree(R), os.walk(R) or
-    // Q = R, it stands for everything in it. `from` and `to` are where its letters begin and end in the program `text`.
-    const onlyInFront = (text, cwd, folder, from, to, python) => {
+    // Q = R, it stands for everything in it. `from` and `to` are where its letters begin and end in the program `text`, `names` are the texts in it,
+    // and isText says of a place that it is in a comment or in such a text.
+    const onlyInFront = (cwd, folder, from, to, { text, python, names, isText }) => {
       if (/\b(?:rmtree|rmSync|removedirs|extractall|unpack_archive|copytree|cpSync|emptyDir\w*)\b/.test(text)) return false; // these take a whole folder
+      const top = hPath.resolve(cwd, folder);
+      if (/^(?:[^/.][^/]*\/)*\.\w/.test(hPath.relative(repoRootReal, resolveRealPathBestEffort(top)).replace(/\\/g, '/'))) return false; // .claude: any new file in it may be a setting
+      const given = names.map((one) => one.replace(/^\/+/, ''));
+      const hidden = given.filter((one) => /^\.\w[\w-]*\/?$/.test(one)).slice(0, 20);
+      if (given.some((one) => one && (isOwn(top, one) || hidden.some((dir) => dir !== one && isOwn(top, hPath.join(dir, one)))))) return false; // also where no such file is yet
       const NAME = `(?:[rbuf]{0,2}(["'\`])(?!\\.{0,2}/?\\1)([^"'\`\\n]*)\\1|(?![rbuf]{1,2}["'\`])[A-Za-z_$(])`; // a text that is more than . or /, a variable, a call
-      const names = (rest, before) => {
+      const isLeftAlone = (pattern) => !ownListed(top, (near) => shellPattern(pattern.replace(/^\//, ''), true).test(near)); // R + 'src/**/*.ts'
+      const names1 = (rest, before) => {
         const m = new RegExp(`^${before}${NAME}`).exec(rest);
-        if (!m || m[2] === undefined || !hasPattern(m[2])) return Boolean(m);
-        return !ownListed(hPath.resolve(cwd, folder), (near) => shellPattern(m[2].replace(/^\//, ''), true).test(near)); // R + 'src/**/*.ts'
+        return m && m[2] !== undefined && hasPattern(m[2]) ? isLeftAlone(m[2]) : Boolean(m);
       };
       const isInFront = (start, end) => {
-        const pre = text.slice(Math.max(0, start - 80), start).replace(/(?<!\w)[rbuf]{1,2}$/, '');
-        const post = text.slice(end, end + 300).replace(/^\s*\)(?=\s*\/)/, /\bPath\s*\(\s*$/.test(pre) ? '' : ')'); // Path('/home/me/app') / 'src'
+        const pre = text.slice(Math.max(0, start - 160), start).replace(/(?<!\w)[rbuf]{1,2}$/, '');
+        const post = text.slice(end, end + 300).replace(/^\s*\)(?=\s*[/.])/, /\bPath\s*\(\s*$/.test(pre) ? '' : ')'); // Path('/home/me/app') / 'src'
         const turned = /\b(?:str|String)\s*\(\s*$/.exec(pre); // str(R) is R
         if (turned) return /^\s*\)/.test(post) && isInFront(start - (pre.length - turned.index), end + post.indexOf(')') + 1);
-        if (/\$?\{$/.test(pre)) return /^\}\/?(?:[\w{$@-]|\.\w)/.test(post); // f'{R}/src/a.py', `${R}/src/a.js`
-        if (/\b(?:join|joinpath|resolve)\s*\(\s*$/.test(pre)) return names(post, '\\s*,\\s*\\*?');
-        if (/(?<!\bos\s{0,3}\.\s{0,3})\b(?:print|log|len|repr|is_?dir|exists\w*|relpath|relative|relative_to|starts_?with|removeprefix|replace(?:All)?)\s*\((?:[^()"'`]*,)?\s*$/i.test(pre)) return /^\s*[,)]/.test(post); // only asked or printed
+        if (/\b(?:print|log|info|debug|warn|error|write|write_text)\s*\((?:[^()]*,)?\s*[rf]{0,2}["'`][^"'`\n]*\{$/i.test(pre)) return true; // print(f'done in {R}')
+        if (/\{$/.test(pre)) return /^\}\/?(?:[\w{$@-]|\.\w)/.test(post); // f'{R}/src/a.py', `${R}/src/a.js`
+        if (/\b(?:print|log|info|debug|warn|error)\s*\([^()]*$/i.test(pre)) return /^\s*[,)]/.test(post);
+        if (/\b(?:join|joinpath|resolve)\s*\(\s*$/.test(pre)) return names1(post, '\\s*,\\s*\\*?');
+        if (/(?<!\bos\s{0,3}\.\s{0,3})\b(?:len|repr|is_?dir|exists\w*|relpath|relative|relative_to|starts_?with|removeprefix|replace(?:All)?)\s*\((?:[^()]*,)?\s*$/i.test(pre)) return /^\s*[,)]/.test(post); // only asked
+        if (/\bassert\b[^\n;]*,\s*$|\bsys\s*\.\s*path\s*\.\s*(?:insert\s*\(\s*\d+\s*,|append\s*\()\s*$/.test(pre)) return /^\s*(?:\)|[;\n]|$)/.test(post);
         if (/\bcwd\s*[:=]\s*$/.test(pre)) return /^\s*[,)}]/.test(post); // the command is judged in that folder
         if (/\[\s*["']git["']\s*,\s*["']-C["']\s*,\s*$/.test(pre)) return !/^[^\]]*(?:--no-veri|hookspath)/i.test(post) && /^\s*,\s*["'](?:add|blame|branch|cat-file|commit|describe|diff|fetch|for-each-ref|grep|log|ls-files|ls-tree|merge-base|push|remote|rev-list|rev-parse|show|status)["']/.test(post);
-        if (/\bchdir\s*\(\s*$/.test(pre) && hPath.resolve(cwd, folder) === hPath.resolve(cwd)) return /^\s*\)/.test(post); // it is there already
+        if (/\bchdir\s*\(\s*$/.test(pre) && top === hPath.resolve(cwd)) return /^\s*\)/.test(post); // it is there already
         if (/\bchdir\s*\(\s*$/.test(pre)) return /^\s*\)/.test(post) && !/["'`]\.\/?["'`]|\b(?:walk|listdir|scandir|iterdir|r?glob\w*|readdir\w*|opendir|getcwd|cwd)\b/.test(text);
-        return names(post, '\\s*\\+\\s*') || (python && names(post, '\\s*/(?!/)\\s*'));
+        const found = /^\s*\.\s*(r?)glob\s*\(\s*[rbuf]{0,2}["']([^"'\n]+)["']/.exec(post);
+        if (found) return isLeftAlone(found[1] ? `**/${found[2]}` : found[2]) && isLeftAlone(found[2]);
+        if (/^\s*\.\s*(?:exists\s*\(|is_dir\s*\(|name\b)/.test(post)) return true;
+        return names1(post, '\\s*\\+\\s*') || (python && (names1(post, '\\s*/(?!/)\\s*') || names1(post, '\\s*\\.\\s*joinpath\\s*\\(\\s*\\*?')));
       };
       const quote = from - 1;
-      const named = /(?:^|[\n;]|\b(?:const|let|var)\s)\s*([A-Za-z_$][\w$]*)\s*=\s*((?:pathlib\s*\.\s*)?Path\s*\(\s*)?[rbuf]{0,2}$/.exec(text.slice(Math.max(0, quote - 120), quote));
-      if (!named || !(named[2] ? /^\s*\)\s*(?:[;\n#]|$)/ : /^\s*(?:[;\n#]|\/\/|$)/).test(text.slice(to + 1, to + 120))) return isInFront(quote, to + 1);
-      const uses = Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${named[1].replace(/[\\$]/g, '\\$&')}(?![\\w$])`, 'g'))).map((m) => m.index).filter((at) => at < quote - named[0].length || at > to);
+      const named = /(?:^|[\n;]|\b(?:const|let|var)\s(?:[^;\n]*,)?)\s*([A-Za-z_$][\w$]*)\s*(?::\s*[\w.]+\s*)?=\s*((?:pathlib\s*\.\s*)?Path\s*\(\s*)?[rbuf]{0,2}$/.exec(text.slice(Math.max(0, quote - 200), quote));
+      if (!named || !(named[2] ? /^\s*\)(?:\s*\.\s*(?:resolve|absolute|expanduser)\s*\(\s*\))?\s*(?:[;\n#]|$)/ : /^\s*(?:[;\n#,]|\/\/|$)/).test(text.slice(to + 1, to + 120))) return isInFront(quote, to + 1);
+      const uses = Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${named[1].replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}(?![\\w$])`, 'g'))).map((m) => m.index).filter((at) => (at < quote - named[0].length || at > to) && !isText(at));
       return uses.length > 0 && uses.length < 200 && uses.every((at) => isInFront(at, at + named[1].length));
     };
 
@@ -7941,6 +7933,17 @@ function runHookRuntime(deps) {
           return left + text.slice(at);
         };
         const plainer = apart.length > 0 ? inQuotes(without()) : longer;
+        // In a comment, or in a text and not in the part of it that is code: {R} in f'{R}/a', ${R} in `${R}/a`.
+        const tripled = python ? Array.from(text.matchAll(/("""|''')[\s\S]*?\1/g)) : [];
+        const isText = (at) => isApart(at) || [...tripled, ...(tripled.some((m) => m.index < at && at < m.index + m[0].length) ? [] : longer)].some((m) => m.index < at && at < m.index + m[0].length
+          && !(python ? /(?<!\w)(?:f|rf|fr)$/i.test(text.slice(Math.max(0, m.index - 3), m.index)) && /\{[^{}]*$/.test(text.slice(m.index, at)) : m[1] === '`' && /\$\{[^{}]*$/.test(text.slice(m.index, at))));
+        const names = Array.from(new Set(longer.slice(0, 400).map((m) => m[2]).filter((one) => one.length < 1024 && !/[\n\r\0]/.test(one)).flatMap((one) => [one, one.replace(/^[\s\S]*(?:\}|%s)\/(?=.)/, '')])));
+        const inFront = new Set(); // the folders that only stand in front of names
+        const isInFront = (file, from, to) => {
+          const is = onlyInFront(cwd, file, from, to, { text, python, names, isText });
+          if (is) inFront.add(file);
+          return is;
+        };
         const isQuoted = (from, to) => [longer, plainer].every((texts) => texts.some((m) => m.index < from - 1 && m.index + m[0].length > to + 1 && m[1] !== '`' && !/(?:\b(?:eval|exec\w*|system|popen|Popen|spawn\w*|run|call|check_\w+|getoutput|sh|shell)\s*\(\s*\[?\s*|\b(?:system|exec|sh)\s+)$/.test(text.slice(Math.max(0, m.index - 40), m.index)))); // text that only quotes the name, unless the program runs that text
         const writes = WRITER_RE.test(text);
         const opens = OPENER_RE.test(text);
@@ -7953,13 +7956,25 @@ function runHookRuntime(deps) {
         };
         const { isStored, isData, lists, handed } = readProgram(text, python, readString);
         // The folders a command it runs may start in: execSync('cat prod.txt', { cwd: 'secrets' }), os.chdir('secrets'), and R = '/home/me/app' with
-        // subprocess.run([...], cwd=R).
-        const startsIn = [
-          ...Array.from(text.matchAll(/\b(?:cwd\s*[:=]|chdir\s*\(?)\s*["'`]([^"'`\n]+)["'`]/g)).slice(0, 5).map((m) => m[1]),
-          ...Array.from(new Set(Array.from(text.matchAll(/\b(?:cwd\s*[:=]|chdir\s*\()\s*(?:str\s*\(\s*)?([A-Za-z_$][\w$]*)/g)).slice(0, 50).map((m) => m[1]))).slice(0, 5)
-            .flatMap((one) => Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${one.replace(/[\\$]/g, '\\$&')}\\s*=\\s*(?:(?:pathlib\\s*\\.\\s*)?Path\\s*\\(\\s*)?[rbuf]{0,2}["'\`]([^"'\`\\n]+)["'\`]`, 'g'))).slice(0, 5).map((m) => m[1])),
-        ];
-        const places = [cwd, ...Array.from(new Set(startsIn.map((dir) => hPath.resolve(cwd, dir)))).filter((dir) => dir !== cwd && isFolder(dir))];
+        // subprocess.run([...], cwd=R). A command that is given a folder starts there and nowhere else. `end` is where its words end.
+        const CWD = /\bcwd\s*[:=]\s*(?:str\s*\(\s*)?(?:[rbuf]{0,2}["'`]([^"'`\n]+)["'`]|([A-Za-z_$][\w$]*))/;
+        const valuesOf = (one) => Array.from(text.matchAll(new RegExp(`(?<![\\w$.])${one.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}\\s*(?::\\s*[\\w.]+\\s*)?=\\s*(?:(?:pathlib\\s*\\.\\s*)?Path\\s*\\(\\s*)?[rbuf]{0,2}["'\`]([^"'\`\\n]+)["'\`]`, 'g'))).slice(0, 5).map((m) => m[1]);
+        const foldersOf = (found) => Array.from(new Set(found.flatMap((m) => (m[1] === undefined ? valuesOf(m[2]) : [m[1]])).map((dir) => hPath.resolve(cwd, dir)))).filter(isFolder).slice(0, 10);
+        const movedTo1 = foldersOf([
+          ...Array.from(text.matchAll(/\bchdir\s*\(?\s*(?:str\s*\(\s*)?(?:[rbuf]{0,2}["'`]([^"'`\n]+)["'`]|([A-Za-z_$][\w$]*))/g)).slice(0, 20),
+          ...Array.from(text.matchAll(new RegExp(CWD, 'g'))).slice(0, 50).filter((m) => /(?:=\s*\{|\bdict\s*\(|\breturn\s*\{)[^{}()]*$/.test(text.slice(Math.max(0, m.index - 160), m.index))), // opts = { cwd: 'secrets' }
+        ]);
+        const placesAt = (end) => {
+          let depth = 0;
+          let at = end;
+          for (; at < text.length && at < end + 800; at += 1) {
+            if ('([{'.includes(text[at])) depth += 1;
+            else if (')]}'.includes(text[at]) && (depth -= 1) < 0) break;
+          }
+          const own = CWD.exec(text.slice(end, at));
+          const given = own ? foldersOf([own]) : [];
+          return given.length > 0 ? given : Array.from(new Set([cwd, ...movedTo1]));
+        };
         for (const said of marks ? [] : handed) if (!/\bexec\s*\(\s*["'`]/.test(text)) inner(said, cwd); // a text of several lines that is run
         // ['cat', '.env'] handed to a call that runs it is a command: its words are judged as such.
         const commandLists = [];
@@ -7971,7 +7986,7 @@ function runHookRuntime(deps) {
           if (!call && !(held && new RegExp(`\\b(?:run|call|check_call|check_output|Popen|exec\\w*|spawn\\w*)\\s*\\(\\s*\\*?${held[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(text))) continue;
           commandLists.push(list);
           const line = [...(call && call[2] ? [call[2]] : []), ...list.words].map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`)).join(' ');
-          for (const dir of places) inner(line, dir);
+          for (const dir of placesAt(list.to + 1)) inner(line, dir);
         }
         const isWord = (at) => commandLists.some((list) => list.from < at && at < list.to);
         const sql = /^(?:sqlite3|duckdb)$/.test(lang); // there a name is a value, unless a file is read or written by it
@@ -8007,7 +8022,7 @@ function runHookRuntime(deps) {
             if (writes || OVERWRITES_RE.test(text)) for (const rel of flows1) record(repoRootReal, rel, leftByProgram(text, repoRootReal, rel));
             continue;
           }
-          if (writes && (isOwn(cwd, file) || (there && heldBy(cwd, file) && !onlyInFront(text, cwd, file, m.index, m.index + m[0].length, python))) && !ONLY_READS.some(([call, end]) => call.test(before) && end.test(after))) {
+          if (writes && (isOwn(cwd, file) || (there && heldBy(cwd, file) && !isInFront(file, m.index, m.index + m[0].length))) && !ONLY_READS.some(([call, end]) => call.test(before) && end.test(after))) {
             refuseChange(`a one-line program that names "${file}" and could change it. Read it with cat instead`);
           }
           look(cwd, file, false);
@@ -8026,19 +8041,22 @@ function runHookRuntime(deps) {
             parts.add(one);
             parts.add(one.replace(/^[\s\S]*(?:\}|%s)\/(?=.)/, '').replace(/^\/(?=.)/, (slash) => (exists(cwd, one) ? slash : '')));
           }
-          const names = Array.from(parts);
+          const given = Array.from(parts);
+          const joined = new Set(); // what it names in a folder that stands in front
           let pairs = 0;
           for (const folder of parts) {
             if (pairs > 20000 || !isFolder(hPath.resolve(cwd, folder))) continue;
-            for (const one of names) {
+            for (const one of given) {
               pairs += 1;
-              if (one !== folder && !hPath.isAbsolute(one) && exists(cwd, hPath.join(folder, one))) parts.add(hPath.join(folder, one));
+              if (one !== folder && !hPath.isAbsolute(one) && exists(cwd, hPath.join(folder, one))) {
+                parts.add(hPath.join(folder, one));
+                if (inFront.has(folder)) joined.add(hPath.join(folder, one));
+              }
             }
           }
           for (const one of parts) {
             if ((whole.has(one) && !/\s/.test(one)) || !exists(cwd, one)) continue;
-            const inProject = () => !hPath.relative(repoRootReal, resolveRealPathBestEffort(hPath.resolve(cwd, one))).startsWith('..');
-            if (writes && (isFolder(hPath.resolve(cwd, one)) ? !whole.has(one) && inProject() && heldBy(cwd, one) : isOwn(cwd, one))) refuseChange(`a one-line program that names "${one}" and could change it. Read it with cat instead`);
+            if (writes && (isFolder(hPath.resolve(cwd, one)) ? joined.has(one) && heldBy(cwd, one) : isOwn(cwd, one))) refuseChange(`a one-line program that names "${one}" and could change it. Read it with cat instead`);
             look(cwd, one, false);
           }
         }
@@ -8055,7 +8073,7 @@ function runHookRuntime(deps) {
           // A string handed to a call may be run by it; one that is stored, printed or written to a file is text.
           const called = (m[1] === '`' && (/^(?:perl|ruby|irb|rails|php|julia)/.test(lang) || /[$\w)]$/.test(before))) || /\|\s*$/.test(before) || /^\s*\|\s*&?\s*getline\b/.test(text.slice(m.index + m[0].length, m.index + m[0].length + 30)) || /\bargs\s*=\s*\[?\s*$/.test(before) || (runsNamed && /(?:(?<![=!<>])=|[[(,])\s*[rbf]?$/.test(before)) || (/(?:[\w$\])]\s*\(\s*\[?\s*|\b(?:system|exec|sh|do\s+shell\s+script)\s+)$/.test(before) && !/(?:write\w*|print\w*|log|info|warn|error|puts|echo|dump\w*|append\w*|push|add|set\w*|replace\w*|sub|format|join|split|search|match|compile|loads?|parse|stringify|get|has|includes|indexOf|endswith|startswith)\s*\(\s*\[?\s*$/i.test(before));
           if (/^[<>+|]+\s/.test(said)) look(cwd, said.replace(/^[<>+|]+\s*/, ''), !said.startsWith('<'));
-          else if (called) for (const dir of places) runText(said.replace(/\\(["'`])/g, '$1'), dir);
+          else if (called) for (const dir of placesAt(m.index + m[0].length)) runText(said.replace(/\\(["'`])/g, '$1'), dir);
         }
         if (marks) return;
         let out = null;
@@ -8844,6 +8862,7 @@ function runHookRuntime(deps) {
           return;
         }
 
+        if (/^(?:gh|glab)$/.test(head) && args.some((w) => /^(?:checkout|co)$/.test(w.text))) keepAllPolicies(repoRootReal); // that branch may be older than the check
         if (head === 'git') {
           let at = 0;
           let dir = cwd; // git -C moves it
@@ -8916,11 +8935,31 @@ function runHookRuntime(deps) {
             const lost = changed.find((file) => isOwn(root, file));
             if (lost) refuseChange(unknown ? `git ${sub} from a commit that is not written out could change "${lost}". Name the paths you need` : `git ${sub} would remove or change "${lost}" ${HUMAN}`);
           };
+          // From a branch without the check to another one: it has none either, or the policy as it was last read, this check or a newer one, and the
+          // line that starts it. Anything else would be a way to a weaker policy.
+          const checkReturn = (root, source) => {
+            if (source.includes(UNKNOWN)) return refuseChange(`git ${sub} to a branch that is not written out could bring another policy. Write its name out`);
+            const at = (file) => hPath.relative(root, hPath.join(repoRootReal, file)).replace(/\\/g, '/');
+            const files = ['GUARDS.md', '.guards/deny-paths-hook.mjs', '.claude/settings.json'].map(at);
+            const there = askGit(root, ['ls-tree', '-r', '--full-tree', '--name-only', '-z', source, '--', ...files], true);
+            if (!there) return uncertain();
+            if (there.length === 0) return;
+            const held = (file) => askGit(root, ['show', `${source}:${file}`], true, [])?.join('').replace(/\r\n/g, '\n');
+            const number = (text) => (/ generated by guards-md (\d+)\.(\d+)\.(\d+)/.exec((text || '').slice(0, 600)) || [0, 0, 0, 0]).slice(1).reduce((sum, part) => sum * 1000 + Number(part), 0);
+            const [policy, check, settings] = files.map((file) => (there.includes(file) ? held(file) : undefined));
+            const last = keptText(repoRootReal, hPath.join(repoRootReal, 'GUARDS.md'));
+            const wrong = (policy !== undefined && last !== null && policy !== last.replace(/\r\n/g, '\n') && files[0])
+              || (check !== undefined && number(check) < number(hFs.readFileSync(hFileUrlToPath(importMetaUrl), 'utf8')) && files[1])
+              || (settings !== undefined && !settings.includes('deny-paths-hook.mjs') && files[2]);
+            if (wrong) refuseChange(`git ${sub} would bring another "${wrong}" than the one that was last read here ${HUMAN}`);
+          };
           // Whole-tree moves protect the files that keep the check running. An empty source means the index.
-          const checkTree = (source, paths = [], changesOnly = [], keepsEdits = false) => {
+          // `mayLeave`: a branch without any of them may come in, because the copy in the git folder goes on checking there.
+          const checkTree = (source, paths = [], changesOnly = [], keepsEdits = false, mayLeave = false) => {
             const folder = top();
             if (!folder) return uncertain();
             const root = resolveRealPathBestEffort(folder);
+            if (IS_COPY && keepsEdits === true) return checkReturn(root, source);
             const files = ownFiles().filter((rel) => {
               if (!CORE_OWN_RE.test(rel) || !/(?:^|\/)(?:GUARDS\.md|guards\.lock|deny-paths-hook\.mjs|custom-detectors\.json|settings(?:\.local)?\.json|hooks\.json|PreToolUse|guards-md\.json|guards-md-deny-paths\.js)$/.test(rel)) return false;
               const abs = hPath.join(repoRootReal, rel);
@@ -8943,8 +8982,7 @@ function runHookRuntime(deps) {
               const unknown = source.includes(UNKNOWN); // git switch "$branch"
               const changed = unknown ? ask('ls-files', '--cached', '-z', '--', ...specs) : ask(...differences, 'HEAD', source, '--', ...specs);
               if (!changed) return uncertain();
-              // A branch that is older than the check holds none of these files, and the copy in the git folder goes on checking there.
-              if (changed.length && !unknown && goesOnFromGit(repoRootReal) && ask('ls-tree', '-r', '--full-tree', '--name-only', '-z', source, '--', ...files)?.length === 0) return;
+              if (changed.length && mayLeave && !unknown && goesOnFromGit(repoRootReal) && ask('ls-tree', '-r', '--full-tree', '--name-only', '-z', source, '--', ...files)?.length === 0) return keepAllPolicies(repoRootReal);
               if (unknown && changed.length) refuseChange(`git ${sub} to a branch that is not written out could change "${changed[0]}". Write its name out`);
               if (changed.length) refuseChange(`git ${sub} would remove or change "${changed[0]}" ${HUMAN}${sub === 'bisect' ? '. Do it in a folder of its own: git worktree add ../x' : ''}`);
               return;
@@ -9011,7 +9049,9 @@ function runHookRuntime(deps) {
           }
           // These put another commit's files in place: what git bisect is told to go between, and what git rebase --onto starts from.
           if (sub === 'bisect' && /^(?:start|good|bad|old|new)$/.test(plain[0] || '')) for (const ref of plain.slice(1).filter((one) => resolveCommit(one)?.length)) {
-            checkTree(ref, [], [], true);
+            // What lies between may hold other versions: only where the check came in once and has not changed since.
+            const since = git('rev-list', `${ref}..HEAD`, '--', ...ownFiles().filter((rel) => CORE_OWN_RE.test(rel)).map((rel) => ':(top,literal)' + hPath.relative(resolveRealPathBestEffort(top() || dir), hPath.join(repoRootReal, rel)).replace(/\\/g, '/')));
+            checkTree(ref, [], [], true, since?.join('').trim().split('\n').length === 1);
             checkHeld(['HEAD', ref]);
           }
           const onto = sub === 'rebase' ? rest.map((w, i) => (/^--onto$/.test(w.text) ? rest[i + 1]?.text : /^--onto=(.+)$/.exec(w.text)?.[1])).find(Boolean) : undefined;
@@ -9156,7 +9196,7 @@ function runHookRuntime(deps) {
             const isNamed = flags.length < words.length || flags.some((w) => /^--follow$/.test(w)) || plain.some((one) => !one.includes(UNKNOWN) && exists(dir, one));
             const tooLong = gitSlow && (sub === 'show' || (/^(?:log|whatchanged)$/.test(sub) && !isNamed && !words.some((w) => /^(?:-n.*|-\d+|--max-count.*)$|\.\./.test(w))));
             gitSlow = wasSlow || gitSlow;
-            const secret = shows && !names && wanted.find((t) => hasPattern(t) && SECRET_NAME_RE.test(t) && !isTemplate(t, ''));
+            const secret = shows && !names && wanted.find((t) => hasPattern(t) && (deniedByName(t) || (SECRET_NAME_RE.test(t) && !isShownFile(t, ''))));
             if (secret) refuseRead(`${toolName}: git ${sub} of "${secret}" would print what such files held`);
             if (prints) {
               const root = top();
@@ -9223,12 +9263,12 @@ function runHookRuntime(deps) {
                 if (!remotes) return uncertain();
                 const matches = remotes[0]?.trim().split('\n') || [];
                 for (const target of matches) {
-                  checkTree(target, [], [], !force);
+                  checkTree(target, [], [], !force, true);
                   checkHeld(['HEAD', target]);
                 }
                 if (matches.length) return;
               }
-              if (commit) checkTree(commit, [], [], !force);
+              if (commit) checkTree(commit, [], [], !force, !on(/^(?:-[BC]|--force-create)$/)); // -B main old takes the check out of main
               if (commit) checkHeld(['HEAD', commit]);
               else if (units.some((v) => v.head === 'git' && v.c.n < c.n && v.own.some((w) => w.text === 'fetch'))) {
                 const own = isHere && checkTree(UNKNOWN, [], [], 'list');
@@ -9532,7 +9572,7 @@ function runHookRuntime(deps) {
           const spares = has(/^(?:-(?!-)[A-Za-z]*n[A-Za-z]*|--no-clobber|--update=none|--ignore-existing)$/) && (head === 'rsync' || (/^(?:cp|mv)$/.test(head) && !has(/^(?:-(?!-)[A-Za-z]*[fi][A-Za-z]*|--force|--interactive(?:=.*)?)$/))); // what is there stays. Of -n, -f and -i the last one counts
           const flat = has(/^(?:-(?!-)[A-Za-z]*T[A-Za-z]*|--no-target-directory)$/);
           // cp .env.example .env: a file that is not there yet, made from one that is meant to be shown.
-          const fresh = Boolean(target) && COPIER_RE.test(head) && sources.length === 1 && TEMPLATE_RE.test(sources[0].text) && !target.text.includes(UNKNOWN) && !exists(cwd, target.text) && !hasPattern(target.glob || target.text) && linked.size === 0 && units.every((v) => v.c.n >= c.n || v.own.length === 0 || /^(?:cd|pushd|mkdir|echo|test|\[)$/.test(v.head)); // nothing before it in this line can have made the file
+          const fresh = Boolean(target) && COPIER_RE.test(head) && sources.length === 1 && isShownFile(sources[0].text, '') && !deniedByName(sources[0].text) && !target.text.includes(UNKNOWN) && !exists(cwd, target.text) && !hasPattern(target.glob || target.text) && linked.size === 0 && units.every((v) => v.c.n >= c.n || v.own.length === 0 || /^(?:cd|pushd|mkdir|echo|test|\[)$/.test(v.head)); // nothing before it in this line can have made the file
           const isThere = isFolder(hPath.resolve(cwd, to || '.')) || /[\\/]$/.test(to || '');
           const remote = /^(?:[\w.-]+@)?[\w.-]+:(?!\\)/.test(to || '') && !exists(cwd, to); // deploy@host:/srv/app
           const away = remote || (to || '').includes(UNKNOWN);
@@ -9832,7 +9872,7 @@ function runHookRuntime(deps) {
   );
   const repoRootReal = resolveRealPathBestEffort(repoRootRaw);
   const rootPolicy = collectPolicyForTarget(repoRootReal, '');
-  if (event === 'pre' && !/^(?:git-|aider)/.test(agent)) keepCheckInGit(repoRootReal);
+  keepCheck(repoRootReal);
 
   // Mode 1: UNIX streaming redaction (--event stream-redact)
   if (event === 'stream-redact') {
@@ -9946,7 +9986,7 @@ function runHookRuntime(deps) {
     // Named from the top of the repository, and from the project's own folder where that is another.
     const below = hPath.relative(resolveRealPathBestEffort(gitTop), repoRootReal).replace(/\\/g, '/');
     const isDenied = (file, pol) => [file, ...(below && file.startsWith(`${below}/`) ? [file.slice(below.length + 1)] : [])]
-      .some((one) => pol.piiRedaction.denyPaths.some((pat) => matchDenyPath(one, [pat]) && !isTemplate(one, pat)));
+      .some((one) => pol.piiRedaction.denyPaths.some((pat) => matchDenyPath(one, [pat])));
     // A command line has an end: a long list of files is asked about in parts.
     const inParts = [[]];
     let size = 0;
@@ -10196,7 +10236,7 @@ function runHookRuntime(deps) {
       }
       const isMutating = WRITE_TOOL_RE.test(toolName) && !(toolInput && toolInput.command === 'view' && /^(?:str_replace_editor|str_replace_based_edit_tool|editor)$/.test(toolName));
       for (const rawPath of candidates) {
-        checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutating, true);
+        checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutating);
       }
       if (isMutating && !(edited && !edited.file_path)) checkToolCall(repoRootReal, baseCwd, toolName, edited || toolInput, candidates);
     } else if (SHELL_TOOL_RE.test(toolName)) {
@@ -10242,14 +10282,14 @@ function runHookRuntime(deps) {
       };
       readArgs(toolInput, '', 0);
       for (const rawPath of maybePaths) {
-        checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutatingOther, true);
+        checkResolvedPath(repoRootRaw, repoRootReal, baseCwd, rawPath, toolName, isMutatingOther);
       }
       if (isMutatingOther) checkToolCall(repoRootReal, baseCwd, toolName, toolInput, maybePaths);
       checkSearch(repoRootReal, baseCwd, toolName, toolInput);
     }
 
     const tcAction = rootPolicy.boundaries.toolCall;
-    if ((tcAction === 'block_secrets' || tcAction === 'block') && rootPolicy.piiRedaction.enabled) {
+    if (['block_secrets', 'block', 'flag'].includes(tcAction) && rootPolicy.piiRedaction.enabled) {
       const allowedKeys = rootPolicy.piiRedaction.vaultEnabled
         && Array.isArray(rootPolicy.piiRedaction.vaultAllowTools?.[toolName])
         ? new Set(rootPolicy.piiRedaction.vaultAllowTools[toolName])
@@ -10276,8 +10316,8 @@ function runHookRuntime(deps) {
       scan(secretOnlyStrings, true);
       if (hits.length > 0) {
         const cats = Array.from(new Set(hits.map((h) => h.category))).join(', ');
-        if (rootPolicy.mode === 'dry-run') {
-          process.stderr.write(`[dry-run] GUARDS.md boundaries.tool_call flagged ${toolName} (${cats})\n`);
+        if (rootPolicy.mode === 'dry-run' || tcAction === 'flag') {
+          process.stderr.write(`[${rootPolicy.mode === 'dry-run' ? 'dry-run' : 'flag'}] GUARDS.md boundaries.tool_call flagged ${toolName} (${cats})\n`);
         } else {
           emitProtocolDeny(`GUARDS.md boundaries.tool_call (${tcAction}) blocked ${toolName} (${cats})`);
         }

@@ -51,6 +51,9 @@ jobs:
           node-version: 22
       - name: Whole output for a slow reader
         run: node scripts/test-output.mjs
+      - name: The program in front of an MCP server
+        if: ${{ !cancelled() }}
+        run: node scripts/test-mcp-wrap.mjs
       - name: Keep project files intact
         if: ${{ !cancelled() }}
         run: node scripts/test-own-files.mjs
@@ -142,7 +145,7 @@ jobs:
           fi
           OUT="$(node packages/guards-cli/guards-md.mjs verify-conformance)"
           echo "$OUT"
-          echo "$OUT" | grep -q "CONFORMANCE PASS: 134 checks"
+          echo "$OUT" | grep -q "CONFORMANCE PASS: 163 checks"
           node packages/guards-cli/guards-md.mjs check . --json
           node packages/guards-cli/guards-md.mjs catalog --json | node -e '
             const cat = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -410,6 +413,9 @@ jobs:
         run: node scripts/test-stream.mjs
       - name: Whole output for a slow reader
         run: node scripts/test-output.mjs
+      - name: The program in front of an MCP server
+        if: ${{ !cancelled() }}
+        run: node scripts/test-mcp-wrap.mjs
       - name: Order, numbers and placeholder styles of streamed answers
         run: node scripts/test-stream-events.mjs
       - name: The website's reader gives the library's answers

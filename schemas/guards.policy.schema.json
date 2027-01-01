@@ -83,7 +83,7 @@
     },
     "deny_paths": {
       "type": "array",
-      "description": "File names count in every folder. End a folder name with /. An empty list closes nothing.",
+      "description": "A matching folder closes everything inside it. End a pattern with / to match folders only. An empty list closes nothing.",
       "default": [".env", ".env.*", "*.pem", "*.key", "*id_rsa*", "*id_ed25519*", "*id_ecdsa*"],
       "items": {
         "type": "string",

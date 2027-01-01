@@ -8,6 +8,7 @@ on:
     paths:
       - 'site/**'
       - 'scripts/site/**'
+      - 'SPEC.md'
       - 'packages/*/README.md'
       - 'packages/guards-rs/crates/guards/README.md'
       - 'doc.go'
@@ -35,6 +36,7 @@ jobs:
       - name: One header and footer, no dead links, tested examples, and the text for AI tools is current
         run: |
           node scripts/site/shared-parts.mjs --check
+          node scripts/site/spec.mjs --check
           node scripts/site/llms-full.mjs --check
           node scripts/site/packages.mjs --check
       - name: Every page in a browser

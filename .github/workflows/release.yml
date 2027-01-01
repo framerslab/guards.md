@@ -13,11 +13,6 @@ on:
         required: false
         default: true
         type: boolean
-      publish_pypi_aliases:
-        description: "Publish the PyPI package under its further names as well"
-        required: false
-        default: true
-        type: boolean
       publish_containers:
         description: "Publish GHCR container images and GitHub Packages Maven artifacts"
         required: false
@@ -141,31 +136,24 @@ jobs:
           fi
           mkdir -p ~/.m2
           echo '<settings><servers><server><id>github</id><username>${env.GITHUB_ACTOR}</username><password>${env.GH_TOKEN}</password></server></servers></settings>' > ~/.m2/settings.xml
-          for artifact_id in guards-md guards.md guardrails-md guardrails.md mcp-guards mcp.guards mcp-guardrails mcp.guardrails guardsmd guardrailsmd; do
-            log=/dev/null
-            if [ "$artifact_id" = guards-md ]; then log="$RUNNER_TEMP/mvn-deploy.log"; fi
-            set +e
-            mvn -B -ntp deploy:deploy-file \
-              -DgroupId=md.guards \
-              -DartifactId="${artifact_id}" \
-              -Dversion="${POM_VER}" \
-              -Dpackaging=jar \
-              -Dfile="target/${JAR}" \
-              -Dsources="target/${SRC_JAR}" \
-              -Djavadoc="target/${DOC_JAR}" \
-              -DrepositoryId=github \
-              -Durl="https://maven.pkg.github.com/framerslab/guards.md" > "$log" 2>&1
-            MVN_RC=$?
-            set -e
-            if [ "$artifact_id" = guards-md ] && [ "$MVN_RC" -ne 0 ]; then
-              if grep -qiE "409|Conflict" "$log"; then
-                echo "Notice: GitHub Packages Maven md.guards:${artifact_id}:${POM_VER} already exists (409 Conflict)."
-              else
-                cat "$log" >&2
-                exit "$MVN_RC"
-              fi
+          LOG="$RUNNER_TEMP/mvn-deploy.log"
+          if ! mvn -B -ntp deploy:deploy-file \
+            -DgroupId=md.guards \
+            -DartifactId=guards-md \
+            -Dversion="${POM_VER}" \
+            -Dpackaging=jar \
+            -Dfile="target/${JAR}" \
+            -Dsources="target/${SRC_JAR}" \
+            -Djavadoc="target/${DOC_JAR}" \
+            -DrepositoryId=github \
+            -Durl="https://maven.pkg.github.com/framerslab/guards.md" > "$LOG" 2>&1; then
+            if grep -qiE "409|Conflict" "$LOG"; then
+              echo "Notice: md.guards:guards-md:${POM_VER} is already on GitHub Packages (409 Conflict)."
+            else
+              cat "$LOG" >&2
+              exit 1
             fi
-          done
+          fi
 
   attach-rust-binaries:
     name: Attach the Rust programs to the release
@@ -228,7 +216,7 @@ jobs:
           fi
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
           missing=()
-          for img in guards-md guardrails-md mcp-guards mcp-guardrails; do
+          for img in guards-md mcp-guards; do
             image="ghcr.io/framerslab/$img"
             if ! docker build --build-arg ENTRY_BIN="$img" -t "$image:$VER" .; then
               missing+=("$img:$VER")
@@ -256,18 +244,6 @@ jobs:
                 missing+=("$img:latest")
               fi
             fi
-            case "$img" in
-              guards-md) aliases="guards.md guardsmd" ;;
-              guardrails-md) aliases="guardrails.md guardrailsmd" ;;
-              mcp-guards) aliases="mcp.guards mcp.guards.md" ;;
-              mcp-guardrails) aliases="mcp.guardrails mcp.guardrails.md" ;;
-            esac
-            for alias_img in $aliases; do
-              for tag in "$VER" latest; do
-                dest="ghcr.io/framerslab/$alias_img:$tag"
-                (docker tag "$image:$VER" "$dest" && docker push "$dest") >/dev/null 2>&1 || true
-              done
-            done
           done
           if [ "${#missing[@]}" -gt 0 ]; then
             echo "::error::Missing container images: ${missing[*]}"
@@ -327,8 +303,6 @@ jobs:
         id: npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          # Further names that lead to the same packages; the list is kept in the repository's settings.
-          EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then
             if [ "$GITHUB_EVENT_NAME" = release ]; then
@@ -341,7 +315,7 @@ jobs:
           echo "configured=true" >> "$GITHUB_OUTPUT"
           RESULTS_FILE="$RUNNER_TEMP/guards-publish-results.tsv"
           : > "$RESULTS_FILE"
-          REQUIRED_FAILURES=0
+          FAILURES=0
 
           verify_owned_on_npm() {
             local pkg_only="$1"
@@ -366,24 +340,14 @@ jobs:
             ' "$pkg_only"
           }
 
-          publish_pkg_as() {
+          publish_pkg() {
             local dir="$1"
-            local pkg_name="$2"
-            local bin_json="$3"
-            local required="$4"
+            local pkg_name
+            pkg_name="$(node -p "require('./${dir}/package.json').name")"
             set +e
             (
               set -e
               cd "$dir"
-              cp package.json package.json.orig
-              trap 'if [ -f package.json.orig ]; then mv package.json.orig package.json; fi' EXIT
-              node -e '
-                const fs = require("fs");
-                const pkg = JSON.parse(fs.readFileSync("package.json.orig", "utf8"));
-                pkg.name = process.argv[1];
-                if (process.argv[2]) pkg.bin = JSON.parse(process.argv[2]);
-                fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-              ' "$pkg_name" "$bin_json"
               VER="$(node -p "require('./package.json').version")"
 
               set +e
@@ -412,43 +376,16 @@ jobs:
             )
             local rc=$?
             set -e
-            if [ "$required" != required ]; then return 0; fi
             if [ "$rc" -ne 0 ]; then
               VER_FALLBACK="$(node -p "require('./${dir}/package.json').version")"
               printf "%s\t%s\tfailed(exit=%s)\n" "$pkg_name" "$VER_FALLBACK" "$rc" >> "$RESULTS_FILE"
-              REQUIRED_FAILURES=$((REQUIRED_FAILURES + 1))
+              FAILURES=$((FAILURES + 1))
             fi
           }
 
-          publish_pkg_as "packages/guards-cli" "guards-md" "" required
-          publish_pkg_as "packages/create-guards" "create-guards" "" required
-          publish_pkg_as "packages/guards-core" "guards-core" "" required
-          publish_pkg_as "packages/guards-sdk" "guards-sdk" "" required
-          publish_pkg_as "packages/mcp-guards" "mcp-guards" "" required
-          publish_pkg_as "packages/guards-cli" "guards-cli" '{"guards-cli":"./guards-md.mjs"}' required
-          publish_pkg_as "packages/create-guards" "create-guards-md" '{"create-guards-md":"./create-guards.mjs"}' required
-
-          # A scoped command includes its scope so it cannot replace the unscoped command.
-          while IFS=$'\t' read -r dir name bin; do
-            # A release brings a further name up to date. It never makes a new one.
-            curl -fsS -o /dev/null --retry 3 "https://registry.npmjs.org/${name/\//%2F}" </dev/null 2>/dev/null || continue
-            RESULTS_FILE=/dev/null npm_config_logs_max=0 publish_pkg_as "$dir" "$name" "$bin" optional </dev/null >/dev/null 2>&1
-          done < <(node -e '
-            const names = JSON.parse(process.env.EXTRA_PACKAGE_NAMES || "{}").npm || {};
-            const files = {
-              "guards-cli": "guards-md.mjs",
-              "create-guards": "create-guards.mjs",
-              "mcp-guards": "mcp-guards.mjs",
-            };
-            for (const [dir, list] of Object.entries(names)) {
-              if (!Object.hasOwn(files, dir) && !["guards-core", "guards-sdk"].includes(dir)) continue;
-              for (const name of list) {
-                const command = name.replace(/^@/, "").replace("/", "-");
-                const bin = files[dir] ? JSON.stringify({ [command]: "./" + files[dir] }) : "";
-                console.log(["packages/" + dir, name, bin].join("\t"));
-              }
-            }
-          ' 2>/dev/null)
+          for dir in guards-cli create-guards guards-core guards-sdk mcp-guards; do
+            publish_pkg "packages/$dir"
+          done
 
           echo "npm publish results"
           printf "%-32s %-10s %s\n" "Package" "Version" "Status"
@@ -457,7 +394,7 @@ jobs:
             printf "%-32s %-10s %s\n" "$p" "$v" "$s"
           done < "$RESULTS_FILE"
 
-          if [ "$REQUIRED_FAILURES" -gt 0 ]; then
+          if [ "$FAILURES" -gt 0 ]; then
             echo "::error::The npm packages marked failed above were not published."
             exit 1
           fi
@@ -543,25 +480,6 @@ jobs:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
         run: twine upload --non-interactive packages/guards-md-py/dist/*
-      - name: Publish the Python package under its other names
-        if: ${{ (github.event_name == 'release' || inputs.publish_pypi_aliases) && steps.auth.outputs.method == 'token' }}
-        continue-on-error: true
-        env:
-          TWINE_USERNAME: __token__
-          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
-          EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
-        run: |
-          while IFS= read -r name; do
-            # A release brings a further name up to date. It never makes a new one.
-            curl -fsS -o /dev/null --retry 3 "https://pypi.org/pypi/$name/json" </dev/null 2>/dev/null || continue
-            work="$(mktemp -d)"
-            (python scripts/release/python-names.py "$name" "$work/project" &&
-             python -m build --outdir "$work/dist" "$work/project" &&
-             twine upload --non-interactive "$work/dist/"*) </dev/null >/dev/null 2>&1 || true
-            rm -rf "$work"
-          done < <(python -c 'import json, os
-          for name in json.loads(os.environ.get("EXTRA_PACKAGE_NAMES") or "{}").get("pypi", []):
-              print(name)' 2>/dev/null)
       - name: Check the exact PyPI version if the upload failed
         if: ${{ steps.token.outcome == 'failure' || steps.trusted.outcome == 'failure' }}
         env:
@@ -587,7 +505,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Publish the library before the Rust commands
         env:
-          EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
           VER: ${{ needs.ready.outputs.version }}
         run: |
@@ -621,39 +538,6 @@ jobs:
             fi
           done
 
-          publish_other_crate() {
-            local source="$1" name="$2" dir
-            dir="$(mktemp -d)" || return 1
-            cp -R "crates/$source/." "$dir/" || return 1
-            python3 - "$dir" "$name" "$source" "$VER" <<'PYTHON' || return 1
-          import json, pathlib, re, sys, tomllib
-          directory, name, source, version = sys.argv[1:]
-          directory = pathlib.Path(directory)
-          manifest = directory / "Cargo.toml"
-          text = manifest.read_text()
-          workspace = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]["package"]
-          for key, value in workspace.items():
-              text = re.sub(r"^" + re.escape(key) + r"\.workspace = true$", key + " = " + json.dumps(value), text, flags=re.M)
-          text = text.replace('name = "' + source + '"', "name = " + json.dumps(name))
-          if source == "guards":
-              (directory / "src/lib.rs").write_text("pub use guards::*;\n")
-              text = text.split("[dependencies]")[0] + "[dependencies]\n"
-          else:
-              text = re.sub(r"^guards = .*", "", text, flags=re.M)
-          manifest.write_text(text + '\nguards = "' + version + '"\n')
-          PYTHON
-            (cd "$dir" && cargo publish)
-          }
-          for source in guards-md mcp-guards guards; do
-            while IFS= read -r name; do
-              # A release brings a further name up to date. It never makes a new one.
-              curl -fsS -o /dev/null --retry 3 -A 'guards.md release' "https://crates.io/api/v1/crates/$name" </dev/null 2>/dev/null || continue
-              publish_other_crate "$source" "$name" </dev/null >/dev/null 2>&1 || true
-              sleep 3
-            done < <(node -e '
-              for (const name of JSON.parse(process.env.EXTRA_PACKAGE_NAMES || "{}").crates?.[process.argv[1]] || []) console.log(name);
-            ' "$source" 2>/dev/null)
-          done
           if [ "${#missing[@]}" -gt 0 ]; then
             echo "::error::Missing on crates.io at $VER: ${missing[*]}"
             exit 1
@@ -671,7 +555,6 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Build and publish Guards.Md
         env:
-          EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
           NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
           VER: ${{ needs.ready.outputs.version }}
         run: |
@@ -680,14 +563,10 @@ jobs:
             exit 0
           fi
           dotnet run --project packages/guards-dotnet/Guards.Md.Tests/Guards.Md.Tests.csproj -c Release
-          publish_package() {
-            local out
-            out="$(mktemp -d)" || return 1
-            dotnet pack packages/guards-dotnet/Guards.Md/Guards.Md.csproj -c Release -p:PackageId="$1" -o "$out" &&
-              dotnet nuget push "$out/"*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
-          }
+          out="$(mktemp -d)"
           missing=false
-          if ! publish_package Guards.Md; then
+          if ! { dotnet pack packages/guards-dotnet/Guards.Md/Guards.Md.csproj -c Release -o "$out" &&
+                 dotnet nuget push "$out/"*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json; }; then
             if curl -fsS "https://api.nuget.org/v3-flatcontainer/guards.md/index.json" |
               python3 -c 'import json, sys; sys.exit(0 if sys.argv[1] in json.load(sys.stdin)["versions"] else 1)' "$VER"; then
               echo "Guards.Md $VER already there"
@@ -695,11 +574,6 @@ jobs:
               missing=true
             fi
           fi
-          while IFS= read -r name; do
-            # A release brings a further name up to date. It never makes a new one.
-            curl -fsS -o /dev/null --retry 3 "https://api.nuget.org/v3-flatcontainer/${name,,}/index.json" </dev/null 2>/dev/null || continue
-            publish_package "$name" </dev/null >/dev/null 2>&1 || true
-          done < <(node -e 'for (const name of JSON.parse(process.env.EXTRA_PACKAGE_NAMES || "{}").nuget || []) console.log(name)' 2>/dev/null)
           if [ "$missing" = true ]; then
             echo "::error::Missing on NuGet: Guards.Md $VER"
             exit 1
@@ -717,7 +591,6 @@ jobs:
           ruby-version: "3.2"
       - name: Build and publish the guards-md gem
         env:
-          EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
           GEM_HOST_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
           VER: ${{ needs.ready.outputs.version }}
         run: |
@@ -739,14 +612,6 @@ jobs:
               missing=true
             fi
           fi
-          while IFS= read -r name; do
-            # A release brings a further name up to date. It never makes a new one.
-            curl -fsS -o /dev/null --retry 3 "https://rubygems.org/api/v1/gems/$name.json" </dev/null 2>/dev/null || continue
-            (ruby -e '
-              src = File.read("guards-md.gemspec")
-              File.write("other.gemspec", src.sub(/spec\.name\s*=\s*"guards-md"/, "spec.name = " + ARGV[0].dump))
-            ' "$name" && gem build other.gemspec && gem push "$name-$VER.gem") </dev/null >/dev/null 2>&1 || true
-          done < <(node -e 'for (const name of JSON.parse(process.env.EXTRA_PACKAGE_NAMES || "{}").gems || []) console.log(name)' 2>/dev/null)
           if [ "$missing" = true ]; then
             echo "::error::Missing on RubyGems: guards-md $VER"
             exit 1

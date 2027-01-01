@@ -79,8 +79,6 @@
     {
       "id": "guards-md-cli",
       "package_name": "guards-md",
-      "alias_package_name": "guards-cli",
-      "mirror_package_name": "@framers/guards-md",
       "tier": "reference",
       "version": "1.5.0",
       "runtime": "Node.js >= 18 CLI, hook and ignore-file manager for 13 coding agents, offline prompt compiler, and Web Streams runtime (zero dependencies)",
@@ -125,8 +123,6 @@
     {
       "id": "create-guards-initializer",
       "package_name": "create-guards",
-      "alias_package_name": "create-guards-md",
-      "mirror_package_name": "@framers/create-guards",
       "tier": "reference",
       "version": "1.5.0",
       "runtime": "Node.js >= 18 repo initializer for npm, pnpm, and bun create (zero dependencies)",
@@ -154,7 +150,6 @@
     {
       "id": "guards-core-edge",
       "package_name": "guards-core",
-      "mirror_package_name": "@framers/guards",
       "tier": "reference",
       "version": "1.5.0",
       "runtime": "Cloudflare Workers, Vercel Edge, Deno, Bun, Browser, and Node.js >= 18 (zero node:* imports)",
@@ -195,7 +190,6 @@
     {
       "id": "guards-sdk-pipeline",
       "package_name": "guards-sdk",
-      "mirror_package_name": "@framers/guardrails",
       "tier": "reference",
       "version": "1.5.0",
       "runtime": "Edge, Browser, and Node.js >= 18 five-boundary pipeline, BYOG customGuards, and SSE fetch wrapper",
@@ -234,7 +228,6 @@
     {
       "id": "mcp-guards-proxy",
       "package_name": "mcp-guards",
-      "mirror_package_name": "@framers/mcp-guards",
       "tier": "reference",
       "version": "1.5.0",
       "runtime": "Node.js >= 18 stdio JSON-RPC 2.0 MCP policy proxy and 5-tool local MCP server (zero dependencies)",

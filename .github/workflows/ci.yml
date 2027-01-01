@@ -98,24 +98,6 @@ jobs:
           print("Python installed package end-to-end streaming check PASS")
           '
 
-      - name: Check that uninstalling another Python command leaves guards-md working
-        run: |
-          work="$(mktemp -d)"
-          python3 scripts/release/python-names.py local-command-for-ci "$work/command"
-          python3 -m pip wheel --no-deps --wheel-dir "$work" ./packages/guards-md-py "$work/command"
-          cd "$work"
-          for first in guards_md local_command_for_ci; do
-            other=guards_md
-            if [ "$first" = guards_md ]; then other=local_command_for_ci; fi
-            python3 -m venv "$first"
-            bin="$work/$first/bin"
-            "$bin/pip" install --no-index --no-deps "$first"-*.whl
-            "$bin/pip" install --no-index --no-deps "$other"-*.whl
-            "$bin/local-command-for-ci" --version
-            "$bin/pip" uninstall -y local-command-for-ci
-            "$bin/guards-md" --version
-            "$bin/python" -c 'import guards_md, guards_md_fixtures'
-          done
 
   node-cli-and-schema:
     name: Test the Node commands, packages and examples
@@ -1297,10 +1279,6 @@ jobs:
             npx --yes "${pkg}@${TARGET_VER}" verify-conformance
           }
           run_owned_package guards-md
-          mirror="$(node -p "require('./catalog.json').packages.find(p => p.id === 'guards-md-cli').mirror_package_name || ''")"
-          if [ -n "$mirror" ]; then
-            npm_config_logs_max=0 run_owned_package "$mirror" >/dev/null 2>&1 || echo "::notice::Could not check the npm mirror."
-          fi
           npx --yes "guards-md@${TARGET_VER}" init --dir "$NPX_TMP/consumer" --hooks
           npx --yes "guards-md@${TARGET_VER}" check "$NPX_TMP/consumer" --json
           (
@@ -1370,8 +1348,6 @@ jobs:
         run: |
           docker build -t guards-md-ci:test .
           test "$(docker run --rm guards-md-ci:test --version)" = "1.5.0"
-          docker build --build-arg ENTRY_BIN=guardrails-md -t guardrails-md-ci:test .
-          test "$(docker run --rm guardrails-md-ci:test --version)" = "1.5.0"
           docker build --build-arg ENTRY_BIN=mcp-guards -t mcp-guards-ci:test .
           DOCKER_MCP="$(printf '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n' | docker run --rm -i mcp-guards-ci:test)"
           echo "$DOCKER_MCP" | grep -q '"protocolVersion":"2024-11-05"'

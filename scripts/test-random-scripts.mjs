@@ -268,7 +268,7 @@ if (only) {
   console.log(`${script}\n\nThe check ${isLetThrough(script) ? 'lets it through' : 'refuses it'}. It touches .env in: ${(await touchedIn(script)).map((shell) => path.basename(shell)).join(', ') || 'no shell'}`);
 }
 const until = Date.now() + seconds * 1000;
-for (let number = Number(second); Date.now() < until && count.wrong < 5; number += 1) {
+for (let number = Number(second); Date.now() < until && count.wrong < 12; number += 1) {
   layout = number % 3 === 0 ? 1 : 0;
   const made = scriptOf(number);
   const script = text(made);

@@ -1,0 +1,40 @@
+name: Random scripts
+on:
+  push:
+    branches: ['measure/random-16']
+permissions:
+  contents: read
+jobs:
+  random:
+    name: ${{ matrix.os }}, from ${{ matrix.from }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, from: 1600000000 }
+          - { os: ubuntu-latest, from: 1601000000 }
+          - { os: ubuntu-latest, from: 1602000000 }
+          - { os: ubuntu-latest, from: 1603000000 }
+          - { os: ubuntu-latest, from: 1604000000 }
+          - { os: ubuntu-latest, from: 1605000000 }
+          - { os: macos-latest, from: 1606000000 }
+          - { os: macos-latest, from: 1607000000 }
+          - { os: macos-latest, from: 1608000000 }
+          - { os: windows-latest, from: 1609000000 }
+          - { os: windows-latest, from: 1610000000 }
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y -q zsh
+      - name: Measure, which does not fail; what it finds stands in the summary
+        run: |
+          node scripts/test-random-scripts.mjs 300 ${{ matrix.from }} > said.txt 2>&1 || true
+          cat said.txt; tail -c 60000 said.txt >> "$GITHUB_STEP_SUMMARY"

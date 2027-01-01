@@ -235,6 +235,7 @@ function ensureGuardsDirGitignore(guardsDir, dryRun = false, includeSessions = f
 function appendGuardReceipt(dir, receipt) {
   try {
     const guardsDir = path.join(dir, '.guards');
+    for (const name of ['.gitignore', 'receipts.jsonl']) refuseElsewhere(dir, path.join(guardsDir, name));
     ensureGuardsDirGitignore(guardsDir, false);
     const entry = {
       timestamp: new Date().toISOString(),
@@ -246,7 +247,7 @@ function appendGuardReceipt(dir, receipt) {
     };
     fs.appendFileSync(path.join(guardsDir, 'receipts.jsonl'), `${JSON.stringify(entry)}\n`, 'utf8');
   } catch {
-    // non-fatal if filesystem is read-only
+    // the files cannot be written, or are links out of the project
   }
 }
 
@@ -6463,7 +6464,7 @@ function isOwnFile(dir, name) {
 function ownHookOrExit(dir) {
   const hookPath = path.join(dir, HOOK_FILE);
   try {
-    refuseElsewhere(dir, hookPath);
+    for (const name of ['deny-paths-hook.mjs', '.gitignore', 'managed.json']) refuseElsewhere(dir, path.join(dir, '.guards', name));
     refuseUnwritable(hookPath);
     const now = readOwnText(hookPath);
     const name = now === null ? 'managed.json' : 'deny-paths-hook.mjs';
@@ -11167,7 +11168,7 @@ function sessionApply({ dir, name, prompt, minutes, tell, stop }) {
   const record = { version: '1.0', sessionId: name, createdAt: held?.createdAt || new Date(now).toISOString(), ...(expiresAt ? { expiresAt } : {}), ...rules };
 
   refuseHomeFolder(dir);
-  refuseElsewhere(dir, file);
+  for (const one of [file, path.join(dir, '.guards', '.gitignore')]) refuseElsewhere(dir, one);
   fs.mkdirSync(folder, { recursive: true });
   ensureGuardsDirGitignore(path.dirname(folder), false, true);
   const half = `${file}.${process.pid}.new`; // a check that runs at this moment finds the old file or the new one, never half of one

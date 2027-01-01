@@ -591,6 +591,37 @@ group(() => {
 });
 
 group(() => {
+  const p = place('files of .guards that are links out of the project');
+  p.cli('init', '--hooks', '--agent', 'claude');
+  const kept = 'dist\n';
+  const linked = (name, text) => {
+    p.put(`../${name}`, text);
+    fs.rmSync(p.file(`.guards/${name}`), { force: true });
+    p.link(`../${name}`, `.guards/${name}`);
+  };
+  const back = (name, text) => {
+    fs.unlinkSync(p.file(`.guards/${name}`));
+    p.put(`.guards/${name}`, text);
+  };
+  const [ignore, noted] = [p.text('.guards/.gitignore'), p.text(note)];
+  linked('.gitignore', kept);
+  for (const args of [['init', '--hooks', '--agent', 'claude'], ['sync'], ['session', 'apply', '--prompt', 'do not deploy']]) {
+    const r = p.cli(...args);
+    is(`${args[0]} ${args[1] || ''} writes nothing through .guards/.gitignore and says why`, r.exit === 1 && p.same('../.gitignore', kept) && r.err.includes('.gitignore') && /outside this project/.test(r.err), r.out);
+  }
+  is('no session was begun', !p.has('.guards/sessions'));
+  back('.gitignore', ignore);
+  linked('managed.json', noted);
+  const r = p.cli('init', '--hooks', '--agent', 'gemini');
+  is('the note of another project stays as it is', r.exit === 1 && p.same('../managed.json', noted) && /managed\.json.*outside this project/.test(r.err), r.out);
+  back('managed.json', noted);
+  linked('receipts.jsonl', kept);
+  p.put('message.txt', `key: ghp_${'a1B2c3D4'.repeat(5).slice(0, 36)}\n`);
+  const commit = p.cli('commit-msg', 'message.txt');
+  is('a refused commit message writes no receipt through a link', commit.exit === 1 && /blocked/.test(commit.err) && p.same('../receipts.jsonl', kept), commit.out + p.text('../receipts.jsonl'));
+});
+
+group(() => {
   const p = place('home settings pointing back into the project');
   p.mkdir('.claude');
   p.link('.claude', '../.claude');

@@ -14,10 +14,12 @@ pii_redaction:
     - "**/.ssh/**"
     - "**/.aws/**"
     - "**/.config/gcloud/**"
+    - "**/.config/gh/**"
     - "**/.kube/config"
     - "**/.docker/config.json"
     - "**/.npmrc"
     - "**/.netrc"
+    - "**/.git-credentials"
     - "**/.pypirc"
     - "**/*.tfstate"
 ---

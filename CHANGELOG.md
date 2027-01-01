@@ -36,6 +36,14 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 
 **Every reader gives the same answer.** For a file written loosely, one language refused what another read: `deny_paths:[]` without a blank, a no-break space behind an entry, two quoted entries without a comma. Each such point has one answer now. The shared test cases went from 69 to 226, and with every change the readers of eight languages also answer the same [45,041 made-up lines](./conformance/agree/README.md) on Linux, macOS and Windows, and a program compares the answers. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text run the cases for running answers. The two converter cases test the tool alone. Programs test the calls they cover separately.
 
+**Your own text stays when the tool writes beside it.**
+
+- A line that you add under our heading in `AGENTS.md` or `llms.txt` goes below the block at the next `init`, `sync` or `uninstall`, and the command names it. It used to be deleted. The block says in its first line whose it is.
+- `init --force` writes a new `GUARDS.md` and keeps the old one, byte for byte, as `GUARDS.md.bak`. In Python and Ruby it used to be replaced with no copy.
+- `init --link-llms-txt` leaves an `llms.txt` alone that leads out of the project, is not UTF-8 or holds one of our marks without the other. It says why and ends with exit code 1.
+- `convert-guardrails` refuses an option it does not know and a header that never ends, and names the files that your text closes and `deny_paths` does not.
+- The check is marked as generated in `.guards/.gitattributes`, so that GitHub folds it in a pull request and does not count it among your languages.
+
 ## 1.4.0, 31 December 2026
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.

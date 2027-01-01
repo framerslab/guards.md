@@ -2479,6 +2479,9 @@ function runHookRuntime(deps) {
     const endCommand = (mark = '') => {
       endWord();
       const some = cmd.words.length + cmd.from.length + cmd.to.length > 0 || Boolean(cmd.something);
+      // ( … ) 2>&1 | this, ( … ) 2>/dev/null | this: what the group prints goes on all the same.
+      const isBehind = Boolean(cmd.group) && cmd.words.length + cmd.from.length === 0 && cmd.to.every((w) => w.fd === 2);
+      const flows = some && !isBehind;
       let lead = 0;
       while (lead < cmd.words.length && !cmd.words[lead].quoted && RESERVED_RE.test(cmd.words[lead].text)) lead += 1;
       const front = cmd.words.slice(0, lead).map((w) => w.text);
@@ -2497,17 +2500,15 @@ function runHookRuntime(deps) {
       cmd.then = mark;
       cmd.joined = joined;
       cmd.inCase = cases > 0;
-      if (some) joined = mark;
-      if (some) maybe = mark === '&&' || mark === '||';
-      if (some) {
-        out.push(cmd);
-        lastPipe = cmd.pipe;
-      }
-      const waits = !some && mark === '\n' && cmd.piped; // the line ended on a |
+      if (flows) joined = mark;
+      if (flows) maybe = mark === '&&' || mark === '||';
+      if (some) out.push(cmd);
+      if (flows) lastPipe = cmd.pipe;
+      const waits = !flows && mark === '\n' && cmd.piped; // the line ended on a |
       const piped = mark === '|' || waits;
-      pipe = mark === '|' ? (some ? cmd.pipe : lastPipe) : waits ? cmd.pipe : (run.ids += 1);
-      const shut = some ? '' : cmd.group;
-      if (shut) run.closed.set(shut, mark); // ( … ) && this
+      pipe = mark === '|' ? (flows ? cmd.pipe : lastPipe) : waits ? cmd.pipe : (run.ids += 1);
+      const shut = flows ? '' : cmd.group;
+      if (shut && !some) run.closed.set(shut, mark); // ( … ) && this
       begin();
       cmd.piped = piped;
       if (piped && shut) cmd.fed = shut; // ( … ) | this
@@ -4842,12 +4843,12 @@ function runHookRuntime(deps) {
     // rm -rf node_modules && npm ci: what a build makes again may go, also when the list closes it.
     const MADE_AGAIN_RE = /(?:^|[\\/])(?:node_modules|dist|build|out|target|coverage|\.next|\.nuxt|\.svelte-kit|\.turbo|\.cache|\.parcel-cache|__pycache__|\.pytest_cache|\.mypy_cache|\.?venv)[\\/]*$/i;
     // rm -rf node_modules/.cache: what stands in such a folder may go as well, when the folder's own pattern is what closes it.
+    // Every pattern that closes it has to be such a folder's: build/secrets is closed by secrets/ as well.
+    const isOtherThanBuilt = (pat) => !MADE_AGAIN_RE.test(pat.replace(/\/\*\*$/, ''));
     const isInMadeAgain = (cwd, file) => {
       const abs = hPath.resolve(cwd, file);
       const at = { abs, real: resolveRealPathBestEffort(abs) };
-      // Every pattern that closes it has to be such a folder's: build/secrets is closed by secrets/ as well.
-      const isOther = (pat) => !MADE_AGAIN_RE.test(pat.replace(/\/\*\*$/, ''));
-      return Boolean(deniedAt(at)) && !deniedAt(at, isOther) && !closesFolder(repoRootRaw, repoRootReal, abs, isOther) && !isOwn(cwd, file);
+      return Boolean(deniedAt(at)) && !deniedAt(at, isOtherThanBuilt) && !closesFolder(repoRootRaw, repoRootReal, abs, isOtherThanBuilt) && !isOwn(cwd, file);
     };
     const isMadeAgain = (cwd, file) => MADE_AGAIN_RE.test(file) || isInMadeAgain(cwd, file);
     const refuseClosed = (cwd, file, goes = false) => {
@@ -6598,20 +6599,39 @@ function runHookRuntime(deps) {
             const only = letters.includes('X');
             const whole = letters.includes('d') || paths.length > 0;
             const written = patterns.filter((pattern) => pattern !== '' && !pattern.includes(UNKNOWN));
-            const asked = ['ls-files', '-z', '--others', ...(whole ? [] : ['--directory']), ...(only ? ['--ignored'] : []), ...(only || !letters.includes('x') ? ['--exclude-standard'] : []), ...written.map((pattern) => `--exclude=${pattern}`), '--', ...paths];
-            const inner = /f.*f/.test(letters) && whole;
-            const files = (paths.some((path) => path.includes(UNKNOWN)) ? [] : askGit(dir, asked) || [])
+            if (paths.some((path) => path.includes(UNKNOWN))) return { files: [], only };
+            const rules = [...(only || !letters.includes('x') ? ['--exclude-standard'] : []), ...written.map((pattern) => `--exclude=${pattern}`)];
+            const list = (flags, which) => askGit(dir, ['ls-files', '-z', '--others', ...flags, '--', ...which]) || [];
+            // A folder that a build makes again may go, unless the list closes it for another reason as well.
+            const kept = new Map();
+            const isBuilt = (folder) => {
+              if (!kept.has(folder)) kept.set(folder, Boolean(closesFolder(repoRootRaw, repoRootReal, hPath.resolve(dir, folder), isOtherThanBuilt)));
+              return !kept.get(folder);
+            };
+            const goesFreely = (rel, entry) => {
+              const parts = rel.split('/');
+              const at = parts.slice(0, -1).findIndex((part) => MADE_AGAIN_RE.test(part));
+              const folder = at === -1 ? '' : `${parts.slice(0, at + 1).join('/')}/`;
+              return folder !== '' && folder.startsWith(entry) && isBuilt(folder);
+            };
+            // What git deletes is a file, or a folder in which it knows nothing. That goes as a whole, but for what is ignored in it and fits the paths:
+            // with ':!*.env' the .env in such a folder goes, ignored or not.
+            const entries = list([...(only ? ['--ignored'] : []), ...rules, '--directory'], paths).filter((rel) => !goesFreely(rel, rel.endsWith('/') ? rel : ''));
+            const folders = whole ? entries.filter((rel) => rel.endsWith('/')) : [];
+            const stays = new Set(folders.length === 0 || only || rules.length === 0 ? [] : list(['--ignored', ...rules], paths));
+            const inside = folders.length === 0 ? [] : list([], folders.length > 300 ? [':/'] : folders.map((rel) => `:(literal)${rel}`)).filter((rel) => !stays.has(rel));
+            const inner = /f.*f/.test(letters);
+            const files = [...entries.filter((rel) => !rel.endsWith('/')), ...inside.filter((rel) => folders.some((entry) => rel.startsWith(entry) && !goesFreely(rel, entry)))]
               .flatMap((rel) => (!rel.endsWith('/') ? [rel] : inner ? (listedByGit(hPath.join(dir, rel), ['--cached', '--others']) || []).map((file) => rel + file) : []));
             return { files, only };
           };
           if (sub === 'clean') {
             const { files, only } = wouldClean() || { files: [] };
-            const gone = files.find((rel) => !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json)$/.test(rel) && isOwn(dir, rel));
+            const gone = files.find((rel) => OWN_HINT_RE.test(`/${rel}`) && !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json)$/.test(rel) && isOwn(dir, rel));
             if (gone) refuseChange(`git clean: "${gone}" is not committed yet and would be deleted. Commit GUARDS.md, .guards and the agent settings first`);
-            // git clean -fdx takes .env along, and git has no copy of it. What stands in a folder that a build makes again may go.
+            // git clean -fdx takes .env along, and git has no copy of it.
             const hits = [];
-            for (const rel of files.slice(0, 50000)) {
-              if (rel.split('/').slice(0, -1).some((part) => MADE_AGAIN_RE.test(part))) continue;
+            for (const rel of files) {
               const hit = deniedAt({ abs: hPath.resolve(dir, rel) });
               if (hit && !hits.some((one) => one.pat === hit.pat)) hits.push(hit);
             }

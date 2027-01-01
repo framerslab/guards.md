@@ -995,7 +995,15 @@
       "git diff --no-index .env README.md --",
       "{ [ -f nope ] || cat .env; } | cat",
       "less -- -p .env",
-      "vim -- -t .env"
+      "vim -- -t .env",
+      "(ls -a) 2>&1 | xargs cat",
+      "(find . -name '.env') 2>&1 | xargs cat",
+      "(find . -name '.env') 2>/dev/null | xargs cat",
+      "((find . -name '.env') 2>&1) | xargs cat",
+      "ls && (find . -name '.env') 2>&1 | sort | xargs cat",
+      "(git ls-files -o) 2>&1 | xargs cat",
+      "(printf '.env\\n') 2>&1 | while read f; do cat \"$f\"; done",
+      "(echo 'print(open(\".env\").read())') 2>&1 | python3"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -2683,7 +2691,10 @@
       "git add -A",
       "git add -Av",
       "git log -pw",
-      "git log -pU5"
+      "git log -pU5",
+      "(cd src && ls) 2>&1 | tail -3",
+      "(npm run build) 2>&1 | grep error",
+      "(npm test) 2>/dev/null | tail -20"
     ],
     "asks about a denied file without reading it": [
       "ls -la .env",

@@ -676,9 +676,9 @@ A command or a tool is shown with at most 120 characters, and keys and passwords
 
 ## What we have checked in the programs themselves
 
-The flags and words of these were read in the installed program on 31 December 2026: npm 12.2.2, pnpm 10.27, bun 1.3.13, deno 2.9.8, uv 0.12.13, gh 2.83.2, wrangler 4.177.0, docker, terraform 1.15.8, aws 2.35.14, gcloud 555.0.0, gsutil, redis-cli 8.4.0 and gem.
+On 31 December 2026 we compared the rows we had then with the installed program for these: npm 12.2.2, pnpm 10.27, bun 1.3.13, deno 2.9.8, uv 0.12.13, gh 2.83.2, wrangler 4.177.0, docker, terraform 1.15.8, aws 2.35.14, gcloud 555.0.0, gsutil, redis-cli 8.4.0 and gem.
 
-The check reads every other program on this page as its table says, but we have not compared those rows, or the web addresses, with the programs and services themselves. These come from memory, and we are least sure of them:
+The check reads every other program on this page as its table says, but we have not compared those rows, or the web addresses, with the programs and services themselves. We are least sure of these:
 
 - what the dry run of helm, kubectl, cargo, poetry, jsr, semantic-release, release-it, np (`--preview`), firebase and gradle does, and `fly launch --no-deploy`
 - `gh discussion`, which gh 2.83.2 does not have

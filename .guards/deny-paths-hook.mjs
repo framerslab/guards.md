@@ -1348,10 +1348,11 @@ const IMMUNE_PATTERNS = [
 ];
 
 // An address without a user, or with a driver in front, is mostly written with a value that is filled in later: redis://:${REDIS_PASSWORD}@redis.
+const FILLED_IN_LATER_RE = /[{}]|^(?:\$[A-Za-z_(]|<|%)|change.?me|^(?:(?:your|my|the|some|new|default|example|sample|test|dummy|database|db|redis|postgres|postgresql|mysql|mariadb|mongo|rabbitmq|user|username|root|admin|app|password|passwd|passphrase|pass|pwd|secret|token|key|auth|credentials?|placeholder|redacted|hidden|masked|value|string|goes|insert|enter|replace|here|me|with)[_-]?)+$|^[*.x]+$/i;
 function isDatabaseSecret(value) {
   const parts = /^[a-z]+(\+\w+)?:\/\/([^:]*):([^@]*)@/i.exec(value);
   if (!parts || (parts[2] !== '' && (!parts[1] || /^\+srv$/i.test(parts[1])))) return true;
-  return !/[{}]|^(?:\$[A-Za-z_(]|<|%)|change.?me|^[a-z_-]+$|^[*.]+$/i.test(parts[3]);
+  return parts[2] !== parts[3] && !FILLED_IN_LATER_RE.test(parts[3]);
 }
 
 // A text may speak of the first line of a private key. The key itself starts only where more of it follows: key text, after a line break also a
@@ -1359,12 +1360,61 @@ function isDatabaseSecret(value) {
 // line numbers, quotes or + in front of each line counts too.
 const PEM_BREAK = '(?:[\\r\\n]|\\\\[nr]|%0[AaDd]|<br ?/?>)';
 const PEM_GAP = '(?:\\\\[nrt]|%0[AaDd]|<br ?/?>|\\d{1,6}[ \\t:|\\u2192]|[\\s"\'`+>|#*,\\\\/-]){0,80}';
-const PEM_FOLLOWS = `(?:${PEM_GAP}(?:[A-Za-z0-9+/]{40}|(?=[A-Za-z/]{0,23}[0-9+])[A-Za-z0-9+/]{24})`
-  + `|[ \\t]*${PEM_BREAK}(?:${PEM_GAP}(?:(?:[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+|Comment|Subject|Version):|(?:[A-Za-z0-9+/]{16,}|(?=[A-Za-z]*[0-9+/])[A-Za-z0-9+/]{8,})={0,2}(?=[\\s\\\\"'\`,%<-]|$))`
-  + `|[^]{0,80}?(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40}|[^]{0,512}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----))`;
+const NO_PATH = '(?!(?!M[A-Z]|b3Bl)(?:[A-Za-z0-9+]{0,20}/){4})'; // a path has many /, and a key starts with M or b3Bl
+const PEM_FOLLOWS = `(?:${PEM_GAP}${NO_PATH}(?:[A-Za-z0-9+/]{40}|(?=[A-Za-z/]{0,23}[0-9+])[A-Za-z0-9+/]{24})`
+  + `|[ \\t]*${PEM_BREAK}(?:${PEM_GAP}(?:(?:[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+|Comment|Subject|Version):|${NO_PATH}(?:[A-Za-z0-9+/]{16,}|(?=[A-Za-z]*[0-9+/])[A-Za-z0-9+/]{8,})={0,2}(?=[\\s\\\\"'\`,%<-]|$))`
+  + `|[^]{0,512}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----))`;
+
+const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
+const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
+const PEM_FOLLOWS_RE = new RegExp(PEM_FOLLOWS, 'y');
+const PEM_BREAK_RE = new RegExp(PEM_BREAK);
+// Between the first line and the key text there can be more: tags, colours, code, or what a log puts in front of each line. So this many characters
+// are searched for key text. Where a sentence goes on behind the first line, fewer do, and a stream is not held up for long.
+const PEM_REACH = 1536;
+const PEM_REACH_IN_SENTENCE = 400;
+const PEM_SENTENCE_RE = /["'`)\]]{0,3}[.,]?[ \t]{1,4}[A-Za-z]{1,20}(?![A-Za-z0-9+/])/y;
+// Key text has small letters, capitals and digits. The body of a public key starts with AAAA.
+const keyText = (length) => `(?<![A-Za-z0-9+/])(?!AAAA(?:[BC]3Nz|E2Vj))${NO_PATH}(?=[a-z0-9+/]*[A-Z])(?=[A-Z0-9+/]*[a-z])(?=[A-Za-z/]*[0-9+])[A-Za-z0-9+/]{${length}}`;
+const KEY_BEFORE_LAST_LINE_RE = new RegExp(`${keyText(24)}|[A-Za-z0-9+/]{40}`);
+const KEY_LINE_RE = new RegExp(keyText(60));
+const KEY_PART_RE = new RegExp(`${keyText(32)}[A-Za-z0-9+/]*`, 'g');
+const OTHER_LONG_TEXT_RE = /(?<![\w-])eyJ[\w.-]*|\bsha(?:256|384|512)-[A-Za-z0-9+/=]*/g;
+
+/** Whether a key goes on behind its first line. null: too little text has come to tell. */
+function keyFollows(text, after) {
+  PEM_FOLLOWS_RE.lastIndex = after;
+  if (PEM_FOLLOWS_RE.test(text)) return true;
+  PEM_SENTENCE_RE.lastIndex = after;
+  const isSentence = PEM_SENTENCE_RE.test(text);
+  const reach = isSentence ? PEM_REACH_IN_SENTENCE : PEM_REACH;
+  let near = text.slice(after, after + reach);
+  const other = near.search(/-----BEGIN /); // a certificate, or the next key
+  if (other >= 0) near = near.slice(0, other);
+  const last = near.search(PEM_END_RE);
+  const body = (last >= 0 ? near.slice(0, last) : near).replace(OTHER_LONG_TEXT_RE, ' ');
+  if (last >= 0 && KEY_BEFORE_LAST_LINE_RE.test(body)) return true;
+  if (KEY_LINE_RE.test(body)) return true;
+  if (!isSentence) {
+    if ((body.match(KEY_PART_RE) || []).length >= 3) return true;
+    // A key that was broken into short lines.
+    const lines = body.split(PEM_BREAK_RE).slice(1, -1).map((line) => line.replace(/^[\s"'`+>|#*,\\/-]+|[\s"'`+,\\]+$/g, '')).filter(Boolean).slice(0, 4);
+    if (lines.length === 4 && lines.every((line) => /^[A-Za-z0-9+/]{8,}$/.test(line)) && /\d/.test(lines.join('')) && /[a-z][A-Z]/.test(lines.join(''))) return true;
+  }
+  return last < 0 && other < 0 && text.length - after < reach ? null : false;
+}
+
+// The whole key, from its first line to its last or to the end of the text.
+function pemSpan(match, text) {
+  const after = match.index + match[0].length;
+  if (!keyFollows(text, after)) return null;
+  const last = PEM_END_RE.exec(text.slice(after));
+  const end = last ? after + last.index + last[0].length : text.length;
+  return { start: match.index, end, value: text.slice(match.index, end), next: end };
+}
 
 const STREAM_RULES = [
-  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: new RegExp(`-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----(?=${PEM_FOLLOWS})[^]*?(?:-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|$)`, 'g') },
+  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: new RegExp(PEM_BEGIN_RE), extractSpan: pemSpan },
   { category: 'ANTHROPIC_KEY', isSecret: true, stage: 'pre', re: /\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b/g },
   { category: 'OPENAI_KEY', isSecret: true, stage: 'pre', re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b/g, validate: (m) => !SYNTHETIC_PLACEHOLDER_RE.test(m) },
   { category: 'GITHUB_PAT', isSecret: true, stage: 'pre', re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b/g },
@@ -1382,7 +1432,7 @@ const STREAM_RULES = [
   { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|https?)(?:\+[a-z0-9_]{1,20})?:\/\/[^\s:'"/@]{0,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{1,200}/gi, validate: isDatabaseSecret },
   { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,}/g },
   { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:sk-or-v1-[A-Za-z0-9]{32,128}|glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b/g },
-  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9._~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
+  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}(?:=[A-Za-z0-9_~+/=-]*)?)/g, valueGroup: 1, validate: (m) => isValidEnvSecretValue(m) && !/^[a-z_-]+=[^=]/.test(m) },
   {
     category: 'ENV_SECRET_ASSIGNMENT', isSecret: true, stage: 'pre',
     re: /["']?\b[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,})["']?/g,
@@ -1555,6 +1605,7 @@ function scanDeterministic(text, opts = {}) {
         start = extracted.start;
         end = extracted.end;
         value = extracted.value;
+        if (extracted.next) re.lastIndex = extracted.next;
       } else if (rule.category === 'IBAN') {
         const ibanEnd = extractValidIbanEnd(text, start);
         if (ibanEnd === null) continue;
@@ -1569,7 +1620,7 @@ function scanDeterministic(text, opts = {}) {
           value = inner;
         }
       }
-      if (allowSet && (allowSet.has(value) || allowSet.has(m[0]))) continue;
+      if (allowSet && (allowSet.has(value) || (rule.extractSpan !== pemSpan && allowSet.has(m[0])))) continue;
       if (rule.stage === 'post' && applyImmunity && isImmune(start, end)) continue;
       if (!rule.extractSpan && rule.validate && !rule.validate(value, text, start, m)) continue;
       hits.push({ category: rule.category, isSecret: rule.isSecret, start, end });
@@ -1651,25 +1702,28 @@ function withoutOverlaps(hits) {
 const SECRET_FIELD_RE = /pass(?:word|wd|phrase)|pwd|key|token|secret|twilio/i;
 const PASSWORD_FIELD_RE = /pass(?:word|wd|phrase)|pwd/i;
 
-// What stands under such a name and is no secret: a placeholder, a sentence about it, the name of a variable or a path to the file.
-function saysNoSecret(name, value) {
+// What stands under such a name and is no secret: a placeholder, a sentence about it, the name of a variable or a path to the file. In a list stand
+// often several short messages or names, { errors: { password: ['is invalid'] } }, so there only a word with a number or a sign in it counts.
+function saysNoSecret(name, value, isInList) {
   if (value.length < 8 || (value.length <= 256 && !isValidPasswordValue(value, true, false, true))) return true;
-  if (/\S\s+\S+\s+\S/.test(value) && /\b(?:is|are|be|must|should|your|enter|please|invalid|required|too|at least)\b/i.test(value)) return true;
+  if (isInList && (/\s/.test(value) || !/\d|[^\w.:/-]/.test(value))) return true;
+  if (/\s/.test(value) && /\b(?:password|passphrase|characters?|at least|invalid|valid|required|please|enter|already|blank|empty|incorrect|wrong|does not|do not|(?:too|not) \w+)\b/i.test(value)) return true;
   if (PASSWORD_FIELD_RE.test(name)) return false;
   return /^[A-Z]+(?:_[A-Z]+)+(?:_\d{1,2})?$|^(?:~|\.{1,2})?[\\/][a-z]+[\\/]|^~[\\/]|^[A-Za-z]:[\\/]/.test(value);
 }
 
-/** Like scanDeterministic, for a text that stands in an object under a name. */
-function scanNamedText(name, text, opts = {}) {
+/** Like scanDeterministic, for a text that stands in an object under a name, or in a list under it. */
+function scanNamedText(name, text, opts = {}, isInList = false) {
   const hits = scanDeterministic(text, opts);
   if (!text || typeof name !== 'string' || opts.enabled === false) return hits;
   if (!SECRET_FIELD_RE.test(name) && !(Array.isArray(opts.customDetectors) && opts.customDetectors.length > 0)) return hits;
   const value = text.trim().replace(/^(["'`])([^]*)\1$/, '$2');
-  if (saysNoSecret(name, value)) return hits;
+  if (saysNoSecret(name, value, isInList)) return hits;
   const lead = text.indexOf(value);
   const quote = value.includes('"') && !value.includes("'") ? "'" : '"';
   const before = `${name.slice(-64)}=${quote}`;
-  const named = scanDeterministic(`${before}${quote === '"' ? value.replaceAll('"', "'") : value}${quote}`, { ...opts, onlySecrets: true })
+  const onOneLine = (quote === '"' ? value.replaceAll('"', "'") : value).replace(/[\r\n\t]/g, '\x01'); // a value goes on behind a line break
+  const named = scanDeterministic(`${before}${onOneLine}${quote}`, { ...opts, onlySecrets: true })
     .filter((h) => h.start >= before.length && h.end <= before.length + value.length)
     .map((h) => ({ ...h, start: h.start - before.length + lead, end: h.end - before.length + lead }))
     .filter((h) => !(Array.isArray(opts.allowlist) && opts.allowlist.includes(text.slice(h.start, h.end))));
@@ -1748,14 +1802,9 @@ function redactHits(normalized, hits, opts = {}) {
   return out + normalized.slice(cur);
 }
 
-const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
-const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
 // A sign-in token cannot be recognised until its third part has 16 characters.
 // Hold its possible prefix across cuts, up to the detector's own limits.
 const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?$/;
-
-const PEM_FOLLOWS_RE = new RegExp(PEM_FOLLOWS, 'y');
-const PEM_BREAK_RE = new RegExp(`[ \\t]*${PEM_BREAK}`, 'y');
 
 // Once a block starts, another header inside it is just part of the block. A first line counts as open, too, until enough text
 // has come to see whether a key follows. Gives its place, and whether it is a key for sure.
@@ -1764,12 +1813,9 @@ function findOpenPem(text, from) {
   let begin;
   while ((begin = PEM_BEGIN_RE.exec(text))) {
     const after = PEM_BEGIN_RE.lastIndex;
-    PEM_FOLLOWS_RE.lastIndex = after;
-    PEM_BREAK_RE.lastIndex = after;
-    if (!PEM_FOLLOWS_RE.test(text)) {
-      if (text.length - after < (PEM_BREAK_RE.test(text) ? 640 : 200)) return [begin.index, false];
-      continue;
-    }
+    const isKey = keyFollows(text, after);
+    if (isKey === null) return [begin.index, false];
+    if (!isKey) continue;
     const end = PEM_END_RE.exec(text.slice(PEM_BEGIN_RE.lastIndex));
     if (!end) return [begin.index, true];
     PEM_BEGIN_RE.lastIndex += end.index + end[0].length;
@@ -1783,7 +1829,9 @@ const UNCLOSED_QUOTED_PASSWORD_P2B_RE =
   /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})$/;
 const DRAIN_CUSTOM_IDENT_RE = /^[A-Za-z0-9_-]+/;
 const DRAIN_JWT_TOKEN_RE = /^[A-Za-z0-9_-]+/;
-const DRAIN_BEARER_RE = /^[A-Za-z0-9._~+/=-]+/;
+// Behind the first = a full stop ends the value: "Basic dXNlcjpw==. Then".
+const DRAIN_BEARER_RE = /^[A-Za-z0-9._~+/-]*(?:=[A-Za-z0-9_~+/=-]*)?/;
+const DRAIN_BEARER_END_RE = /^[A-Za-z0-9_~+/=-]+/;
 const AFTER_BEARER_RE = /(?:Bearer|Basic)[ \t]{1,8}$/;
 const DRAIN_AWS_RE = /^[A-Za-z0-9+/=_-]+/;
 // A value behind such a name ends at a space, a quote, a comma or a semicolon, whatever it starts like.
@@ -1800,7 +1848,7 @@ function getOversizedTokenDrainRe(hit, winText) {
   if (hit.category === 'CUSTOM_DENYLIST') return DRAIN_CUSTOM_IDENT_RE;
   const left = winText.slice(Math.max(0, hit.start - 72), hit.start);
   if (hit.category === 'JWT_BEARER' || hit.category === 'API_KEY') {
-    if (AFTER_BEARER_RE.test(left)) return DRAIN_BEARER_RE;
+    if (AFTER_BEARER_RE.test(left)) return winText.includes('=', hit.start) ? DRAIN_BEARER_END_RE : DRAIN_BEARER_RE;
     if (hit.category === 'JWT_BEARER') return AFTER_SECRET_NAME_RE.test(left) ? DRAIN_ENV_VAL_RE : DRAIN_JWT_TOKEN_RE;
   }
   if (hit.category === 'AWS_KEY') return AFTER_SECRET_NAME_RE.test(left) ? DRAIN_ENV_VAL_RE : DRAIN_AWS_RE;
@@ -1958,6 +2006,7 @@ function createStreamProcessor(options = {}) {
         if (dm) {
           const drainedText = drainingObserveOnly ? dm[0] : '';
           if (dm[0].length === incoming.length) {
+            if (drainingTokenRe === DRAIN_BEARER_RE && incoming.includes('=')) drainingTokenRe = DRAIN_BEARER_END_RE;
             return drainedText;
           }
           emitted += drainedText;
@@ -2138,7 +2187,7 @@ function createGuardTransformStream(options = {}) {
 // SSE Multi-Provider Demultiplexer & Drop-In Guarded Fetch Wrapper
 // ---------------------------------------------------------------------------
 
-function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, name = '') {
+function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, name = '', isInList = false) {
   const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
     stats.redactionCount += hits.length;
@@ -2154,13 +2203,13 @@ function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, nam
     if (val.length > 4096 && !val.includes('PRIVATE KEY-----') && (/^data:[^;]{1,128};base64,/i.test(val) || /^[A-Za-z0-9+/=\r\n]+$/.test(val))) {
       return val;
     }
-    const hits = scanNamedText(name, val, scanOpts);
+    const hits = scanNamedText(name, val, scanOpts, isInList);
     if (hits.length === 0) return val;
     found(hits);
     return observeOnly ? val : redactHits(val, hits, scanOpts);
   }
   if (Array.isArray(val)) {
-    return val.map((item) => scrubAssembledValue(item, scanOpts, shouldBlock, observeOnly, stats, name));
+    return val.map((item) => scrubAssembledValue(item, scanOpts, shouldBlock, observeOnly, stats, name, true));
   }
   if (val && typeof val === 'object') {
     if (val.type === 'thinking' && typeof val.signature === 'string' && !shouldBlock) return val;
@@ -2659,7 +2708,7 @@ function isLargeBase64Payload(str) {
   return !/\s/.test(str) && /^[A-Za-z0-9+/=_-]+$/.test(str);
 }
 
-function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, state) {
+function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, state, isInList = false) {
   if (node === null || node === undefined) return node;
   const found = (hits) => {
     for (const h of hits) state.categories.add(h.category);
@@ -2676,7 +2725,7 @@ function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, 
   if (typeof node === 'string') {
     if (parentKey && SKIP_OUTBOUND_KEYS.has(parentKey)) return node;
     if (isLargeBase64Payload(node)) return node;
-    const hits = scanNamedText(parentKey, node, scanOpts);
+    const hits = scanNamedText(parentKey, node, scanOpts, isInList);
     if (hits.length === 0) return node;
     found(hits);
     return observeOnly ? node : redactHits(node, hits, scanOpts);
@@ -2684,7 +2733,7 @@ function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, 
   if (Array.isArray(node)) {
     let arrChanged = false;
     const nextArr = node.map((item) => {
-      const scrubbed = scrubOutboundNode(item, parentKey, scanOpts, shouldBlock, observeOnly, state);
+      const scrubbed = scrubOutboundNode(item, parentKey, scanOpts, shouldBlock, observeOnly, state, true);
       if (scrubbed !== item) arrChanged = true;
       return scrubbed;
     });
@@ -2900,7 +2949,7 @@ const MUTATING_TOOL_HINT_RE = /^(?:Edit|MultiEdit|Write|NotebookEdit|edit|write|
 
 // Which files a tool call names. A tool may call its arguments anything, so the names are compared without case, `_` and `-`.
 // What a field with such a name holds is text: to write, to look for, to say. It is never the name of a file.
-const TEXT_FIELD_RE = /^(?:body|title|subject|summary|header|caption|notes?|reason|question|answer|q|search|instructions?|comment|glob|includes?|needle|repl|replacement|keywords?|terms?|phrase|code|old|new|\w*(?:exclude|ignore|skip|omit)\w*)$|(?:contents?|text|string|str|messages?|query|pattern|regexp?|prompt|description)$/;
+const TEXT_FIELD_RE = /^(?:body|title|subject|summary|header|caption|notes?|reason|question|answer|q|search|instructions?|comment|glob|includes?|needle|repl|replacement|keywords?|terms?|phrase|code|old|new|\w*(?:exclude|ignore|skip|omit)\w*)$|(?:contents?|text|string|str|messages?|query|pattern|regexp?|prompt|description|ext|extensions?|globs?|filters?|terms?|selector|thoughts?|observations?)$|^filetypes?$/;
 // What a field with such a name holds is a file, a folder or an address.
 const FILE_FIELD_RE = /^(?:path|file)|(?:paths?|files?|filenames?|dirs?|directory|directories|folders?|uris?|urls?|href|location)$|^(?:sources?|src|targets?|destinations?|dest|dst)$/;
 // These count inside a list of files, { files: [{ name: '.env' }] }, or when the tool works on files and a file of that name is there.
@@ -2963,6 +3012,27 @@ function pathSpellings(raw) {
   return Array.from(found);
 }
 
+// .en{v,x} names two files, and .en{v..x} three. The three signs stand for { , } that are not in quotes.
+const BRACE = { '{': '\uE000', ',': '\uE001', '}': '\uE002' };
+function eachOfBraces(word) {
+  let room = 1000;
+  const each = (one) => {
+    const held = room > 0 && /\uE000([^\uE000\uE002]*)\uE002/.exec(one);
+    if (!held) return [one.replaceAll(BRACE['{'], '{').replaceAll(BRACE[','], ',').replaceAll(BRACE['}'], '}')];
+    const range = /^(.)\.\.(.)$/.exec(held[1]);
+    const from = range && range[1].charCodeAt(0);
+    const choices = range ? Array.from({ length: Math.abs(range[2].charCodeAt(0) - from) + 1 }, (_, i) => String.fromCharCode(from + (range[2] > range[1] ? i : -i))).slice(0, 100) : held[1].split(BRACE[',']);
+    room -= choices.length;
+    return choices.flatMap((choice) => each(one.slice(0, held.index) + choice + one.slice(held.index + held[0].length)));
+  };
+  return word.includes(BRACE['{']) ? each(word) : [word];
+}
+
+// What $'...' holds: \x2e and \056 are a full stop.
+function withoutEscapes(text) {
+  return text.replace(/\\(?:x([0-9a-f]{1,2})|u([0-9a-f]{1,4})|([0-7]{1,3})|([^]))/gi, (_all, hex, wide, octal, sign) => (sign ? { n: '\n', t: '\t', r: '\r' }[sign] ?? sign : String.fromCharCode(parseInt(hex ?? wide ?? octal, octal ? 8 : 16))));
+}
+
 // The words of a command as a shell would take them apart, one list for each command in it. What stands behind < or > is kept by itself.
 function shellCommands(text, keepBackslash) {
   const commands = [];
@@ -2970,10 +3040,12 @@ function shellCommands(text, keepBackslash) {
   let word = null;
   let quote = '';
   let toFile = false;
+  let braces = 0;
   const end = () => {
-    if (word !== null) words.push({ word, toFile });
+    if (word !== null) for (const one of eachOfBraces(word)) words.push({ word: one, toFile });
     if (word !== null) toFile = false;
     word = null;
+    braces = 0;
   };
   const endCommand = () => {
     end();
@@ -2987,6 +3059,10 @@ function shellCommands(text, keepBackslash) {
       if (ch === quote) quote = '';
       else if (ch === '\\' && quote === '"' && !keepBackslash && /["\\$`]/.test(text[i + 1] || '')) word += text[i += 1];
       else word += ch;
+    } else if (ch === '$' && /["']/.test(text[i + 1] || '')) { // $'...' and $"..." are quotes too
+      const held = /^\$'((?:[^'\\]|\\[^])*)'/.exec(text.slice(i, i + 4096));
+      word = (word ?? '') + (held ? withoutEscapes(held[1]) : '');
+      if (held) i += held[0].length - 1;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       word ??= '';
@@ -2996,7 +3072,13 @@ function shellCommands(text, keepBackslash) {
     } else if (ch === '#' && word === null) {
       while (i + 1 < text.length && text[i + 1] !== '\n') i += 1;
     } else if (ch === ' ' || ch === '\t' || ch === '\r') end();
-    else if (/[\n;|&()`{}]/.test(ch)) {
+    else if (ch === '{' && /,|\.\./.exec(/^\{(?:[^\s{};|&()<>]|\{[^\s{};|&()<>]*\})*\}/.exec(text.slice(i, i + 1024))?.[0] || '')) {
+      word = (word ?? '') + BRACE[ch];
+      braces += 1;
+    } else if (braces > 0 && /[,}]/.test(ch)) {
+      word += BRACE[ch];
+      if (ch === '}') braces -= 1;
+    } else if (/[\n;|&()`{}]/.test(ch)) {
       if (ch === '&' && /[<>]/.test(text[i - 1] || '')) continue; // 2>&1
       if (/[{}]/.test(ch)) end();
       else endCommand();
@@ -3009,11 +3091,25 @@ function shellCommands(text, keepBackslash) {
   return commands;
 }
 
+// An option of these programs that says what is left out or what is written somewhere. Its value is a name or a text, no file that is opened.
+const LEFT_OUT_RE = /^(?:(?:g?tar|bsdtar|rsync|[efrz]?grep|ag|ack|du|tree|diff|git|zip|fd|eslint|prettier|cloc|ctags) --?(?:exclude(?:-dir)?|ignore(?:-dir|-pattern|-glob)?)|tree -I|fd -E|diff -x|(?:gh|glab|hub|tea|git|svn|hg) --(?:body|title|message|subject|description|notes|search|grep|author)|gh -[bt]|(?:git|svn|hg) commit (?:-[a-z]*m|--message))$/;
+// These take a whole command as one word.
+const RUNS_TEXT_RE = /^(?:watch|ssh|su|doas|tmux|screen|script|parallel|nodemon|concurrently|entr|flock)$/;
+const SMALL_PROGRAM_RE = /^(?:[gmn]?awk|python[\d.]*|node|deno|bun|ruby|perl|php|osascript)$/;
+const quotedIn = (program) => Array.from(program.matchAll(/"([^"\s]{1,1024})"|'([^'\s]{1,1024})'/g), (held) => held[1] ?? held[2]);
+
 // The words of a command that can be a file: not what echo prints, what grep looks for or what sed puts in the place of something.
-function commandFiles(text, found = [], depth = 0) {
-  // What is written with <<EOF is text, except when a shell reads it.
-  const shown = text.replace(/^([^\n]*)<<-?[ \t]*(["']?)(\w+)\2([^\n]*)\n[^]*?\n[ \t]*\3[ \t]*(?=\n|$)/gm, (all, before, _quote, _word, after) => (/(?:^|[\s;|&/])(?:(?:ba|z|da|k)?sh|xargs)\b/.test(`${before} ${after}`) ? all : `${before} ${after}`));
+// `isHandedOn`: another command gets what this one finds.
+function commandFiles(text, found = [], depth = 0, isHandedOn = false) {
+  // What is written with <<EOF is text, except when a shell reads it, or a language whose programs name their files in quotes.
+  const shown = text.replace(/^([^\n]*)<<-?[ \t]*(["']?)(\w+)\2([^\n]*)\n([^]*?)\n[ \t]*\3[ \t]*(?=\n|$)/gm, (all, before, _quote, _word, after, held) => {
+    if (/(?:^|[\s;|&/])(?:(?:ba|z|da|k|s)?sh|xargs)\b/.test(`${before} ${after}`)) return all;
+    if (`${before} ${after}`.split(/[\s;|&]+/).some((word) => SMALL_PROGRAM_RE.test(word.replace(/^.*\//, '')))) for (const one of quotedIn(held)) found.push({ named: one, paths: pathSpellings(one), inCommand: true, pattern: false });
+    return `${before} ${after}`;
+  });
   const passesOn = /\bxargs\b|\|\s*(?:ba|z|da|k)?sh\b/.test(shown); // what echo prints is then read as a command
+  // find only shows names, unless it runs something itself or anything but these gets the names.
+  isHandedOn ||= /\$\(|`|<\(|\s-(?:exec|ok|delete|fprint)|(?<!\|)\|(?!\||&?\s*(?:head|tail|sort|uniq|wc|[ef]?grep|nl|cut|column|less|more)\b)/.test(shown);
   for (const keepBackslash of shown.includes('\\') ? [false, true] : [false]) {
     let folder = '';
     for (const words of shellCommands(shown, keepBackslash)) {
@@ -3021,25 +3117,30 @@ function commandFiles(text, found = [], depth = 0) {
       while (at < words.length && (/^\w+=/.test(words[at].word) || /^(?:sudo|env|time|nohup|command|exec|then|do|else|if|while|!)$/.test(words[at].word))) at += 1;
       const name = (words[at]?.word || '').replace(/^.*[\\/]/, '').toLowerCase();
       const sub = name === 'git' ? words[at + 1]?.word : '';
+      const optionsEnd = words.findIndex(({ word }, i) => i > at && word === '--');
+      const isText = (option, i) => (optionsEnd < 0 || i < optionsEnd) && (LEFT_OUT_RE.test(`${name} ${option}`) || LEFT_OUT_RE.test(`${name} ${words[at + 1]?.word} ${option}`));
       const says = (name === 'echo' || name === 'printf') && !passesOn;
       let looksFor = /^(?:[efrz]?grep|rg|ag|ack|jq|yq)$/.test(name) || sub === 'grep';
       if (looksFor && words.some(({ word }) => /^(?:-[a-z]*[ef]|--(?:regexp|file|files|from-file))(?:=|$)/.test(word))) looksFor = false;
       words.forEach(({ word, toFile }, i) => {
-        if (word === '' || i < at && !/^\w+=/.test(word)) return;
-        const before = words[i - 1]?.word || '';
-        for (const inner of word.matchAll(/\$\(([^]*?)\)|`([^`]*)`/g)) if (depth < 4) commandFiles(inner[1] ?? inner[2], found, depth + 1);
-        if (/\s/.test(word) && depth < 4 && (SHELL_NAME_RE.test(name) || /^(?:-[a-z]*c|--?command|\/c)$/i.test(before) && !/^(?:git|grep|rg)$/.test(name))) commandFiles(word, found, depth + 1);
-        if (i > at && /^(?:[gmn]?awk|python[\d.]*|node|deno|bun|ruby|perl|php|osascript)$/.test(name)) { // a small program names its file in quotes
-          for (const held of word.matchAll(/"([^"\s]{1,1024})"|'([^'\s]{1,1024})'/g)) found.push({ named: held[1] ?? held[2], paths: pathSpellings(held[1] ?? held[2]), inCommand: true, pattern: false });
+        if (i < at && !/^\w+=/.test(word)) return;
+        if (word === '') { // grep "" .env shows every line: the empty word is what it looks for
+          if (i > at && !toFile && !(sub && i === at + 1)) looksFor = false;
+          return;
         }
+        const before = words[i - 1]?.word || '';
+        for (const inner of word.matchAll(/\$\(([^]*?)\)|`([^`]*)`/g)) if (depth < 4) commandFiles(inner[1] ?? inner[2], found, depth + 1, true);
+        if (/\s/.test(word) && depth < 4 && (SHELL_NAME_RE.test(name) || RUNS_TEXT_RE.test(name) || /^(?:-[a-z]*c|--?command|\/c)$/i.test(before) && !/^(?:git|grep|rg)$/.test(name))) commandFiles(word, found, depth + 1, isHandedOn);
+        if (i > at && SMALL_PROGRAM_RE.test(name)) for (const one of quotedIn(word)) found.push({ named: one, paths: pathSpellings(one), inCommand: true, pattern: false });
         if (!toFile && i > at) {
-          if (says) return;
+          if (says || isText(before, i - 1) || isText(word.replace(/=[^]*$/, ''), i)) return;
+          if (/^(?:find|-.*)$/.test(name) && !isHandedOn && /^-i?(?:name|path|wholename|lname|regex)$/.test(before)) return;
+          if (looksFor && /^-[ABCm]$/.test(before)) return; // a number of lines
           if (looksFor && !word.startsWith('-') && !(sub && i === at + 1)) {
             looksFor = false;
             return;
           }
           if (/^(?:sed|perl)$/.test(name) && /^(?:\d+|\$)?[sy]([^\w\s\\])[^]*\1/.test(word)) return;
-          if (sub === 'commit' && /^(?:-[a-z]*m|--message)$/.test(before)) return;
         }
         const bare = word.replace(/^--?[\w-]+=|^\w+=/, '');
         const paths = [word, ...(bare !== word ? [bare] : []), ...(/^-[a-zA-Z]\S/.test(word) ? [word.slice(2)] : [])].flatMap(pathSpellings);
@@ -3145,7 +3246,7 @@ function extractCorePatchTargets(rawPatch) {
   return Array.from(new Set(targets));
 }
 
-function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues, name = '') {
+function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues, name = '', isInList = false) {
   if (value === null || value === undefined) return value;
   const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
@@ -3156,13 +3257,13 @@ function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, 
       allowedKeys && currentPath && (allowedKeys.has(currentPath) || allowedKeys.has(currentPath.split('.').pop())),
     );
     const effectiveOpts = isVaultExempt ? { ...scanOpts, onlySecrets: true } : scanOpts;
-    const hits = scanNamedText(name, value, effectiveOpts);
+    const hits = scanNamedText(name, value, effectiveOpts, isInList);
     if (hits.length === 0) return value;
     found(hits);
     return redactValues ? redactHits(value, hits, effectiveOpts) : value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubStructuredValue(item, scanOpts, allowedKeys, currentPath, stats, redactValues, name));
+    return value.map((item) => scrubStructuredValue(item, scanOpts, allowedKeys, currentPath, stats, redactValues, name, true));
   }
   if (typeof value === 'object') {
     const next = {};

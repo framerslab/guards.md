@@ -95,6 +95,19 @@ const makers = [
   () => [some(hex, 8), some(hex, 4), one('149') + some(hex, 3), one('8ac') + some(hex, 3), some(hex, 12)].join('-'),
   () => `${one(['commit ', 'index ', 'bank '])}${some(hex, 39, 41)}`,
   () => `-----BEGIN ${one(['', 'RSA '])}PRIVATE KEY-----\n${some(`${plain}+/`, 64)}\n-----END ${one(['', 'RSA '])}PRIVATE KEY-----`,
+  () => `${one(['postgres', 'postgresql', 'redis', 'amqp', 'mongodb', 'HTTPS'])}${one(['', '', '+psycopg2', '+srv', '+SRV', '+a.b'])}://${one(['', '', 'app', 'postgres'])}:${one([
+    some(plain, 6, 20), '${REDIS_PASSWORD}', '$PASSWORD', '$1$abcdefgh', '<password>', '%DB_PASS%', 'changeme', 'change-me-now', 'postgres', 'your_password', 'my-secret-token', 'passwordpassword1', '********', 'xxxx.xxxx'])}@${one([
+    'db', 'localhost', 'redis:6379/0', 'a.io', '\u6f22\u5b57'])}`,
+  () => `sk-or-v1-${some(hex, 30, 66)}`,
+  () => `${one(['Basic', 'Bearer'])} ${some(`${plain}+/`, 14, 40)}${one(['=', '==', '', '==='])}${one(['. Then', '.x', '.', ' .'])}`,
+  () => `${one(['', 'call ', 'Phone: ', 'my cell is ', 'text ', 'number # ', 'sizes ', 'context ', 'telephones, all day, '])}${some('23456789', 3)}${one([' ', '\t', '-'])}${some('23456789', 3)}${one([' ', '\t'])}${some(digits, 4)}`,
+  () => `${one(['2026-12-', '1999-', '12026-12-', '2126-01-', 'at '])}${Array.from({ length: one([6, 7]) }, () => some(digits, 2)).join('-')}`,
+  () => `${number(1, 9999)} ${one(['files in Google', 'GB Flash', 'Mb Hard', 'Cherry Tree', 'Long', 'things on the', 'USB'])} ${one(['Drive', 'Dr', 'Way', 'Court', 'Lane', 'Trail', 'Circle'])}${one(['', '.', ', Unit 4'])}`,
+  () => `${one(['src/', 'https://reddit.com/', 'old.reddit.com/', '/', ' /', './', 'a_/', 'a-/', '(/'])}u/${some(url, 1, 26)}`,
+  () => `${number(0, 30)}.${number(0, 30)}.${number(0, 300)}${one(['', '-rc.1', '-'])}${one('+_')}${one([some(`${plain}.-`, 1, 34), '415-555-0123', '10.0.0.12', 'call.415.555.0123'])}`,
+  () => `${one(['git+ssh://', 'ssh://', 'SSH://', '', 'x://'])}git@${some(small, 2, 9)}.com${one(['/a/b.git', ':a/b.git', ' ', '/'])}`,
+  () => `${some(small, 1, 6)}@${number(1, 5)}x.${one(['png', 'avif', 'heic', 'ico', 'bmp', 'tif', 'tiff', 'tiffs', 'webm'])}`,
+  () => `${one(['aws_session_token', 'aws_secret_access_key', 'AWS_SECRET_ACCESS_KEY'])}${one(['=', ' = ', ': '])}${some(`${plain}+/=`, 20, 700)}${one(['', '.x', ',y'])}`,
 ];
 const edges = ['', '', ' ', ' ', '\n', '\t', ',', '.', ';', ':', '=', '"', "'", '`', '(', ')', '[', ']', '{', '}', '<', '>', '/', '\\', '@', '#',
   '&', '?', '|', '+', '*', '%', '$', '~', '^', '!', '_', '-', 'a', 'Z', '\u00e9', '\u6f22', '\u00a0', '\u2028', '\u2022'];

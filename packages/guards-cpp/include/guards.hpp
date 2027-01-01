@@ -1002,7 +1002,7 @@ enum class Kind : std::uint8_t {
 // What the code checks after a pattern has fitted.
 enum class Check : std::uint8_t {
   nothing, sample, aws_sample, stripe_sample, twilio, setting, password_setting, password_flag, password_mysql,
-  password_url, card, iban, routing, tax_number, npi, ssn, email, four_digits, wallet,
+  password_url, card, iban, routing, tax_number, npi, ssn, email, four_digits, wallet, login, phone, hardware, street, handle,
 };
 
 // A quick look around a trigger before the pattern is tried. It never refuses a place where the pattern could fit.
@@ -1064,8 +1064,9 @@ inline constexpr RuleText rule_texts[] = {
      Check::nothing, "index |commit ", no_digits, Look::nothing, 0, ""},
     {"", Kind::spared, R"~(@@ -\d{1,7}(?:,\d{1,7})? \+\d{1,7}(?:,\d{1,7})? @@)~", false, 0, Check::nothing, "@@ -",
      no_digits, Look::nothing, 0, ""},
-    {"", Kind::spared, R"~((?<![.\d])(?:v|\^|~|@)?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[A-Za-z0-9.-]{1,32})?(?![.\d]))~", false, 0,
-     Check::nothing, "", up_to_four_and_dot, Look::nothing, 1, "[v^~@]"},
+    {"", Kind::spared, R"~((?<![.\d])(?:v|\^|~|@)?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[A-Za-z0-9.-]{1,32})?)~"
+     R"~((?:\+[A-Za-z0-9.-]{1,32})?(?![.\d]))~",
+     false, 0, Check::nothing, "", up_to_four_and_dot, Look::nothing, 1, "[v^~@]"},
     {"", Kind::spared,
      R"~(\b(?:127\.<octet>\.<octet>\.<octet>|0\.0\.0\.0|192\.0\.2\.<octet>|198\.51\.100\.<octet>|203\.0\.113\.<octet>)\b)~",
      false, 0, Check::nothing, "", up_to_three_and_dot, Look::nothing, 0, ""},
@@ -1085,7 +1086,7 @@ inline constexpr RuleText rule_texts[] = {
      "akia|asia|abia|acca", no_digits, Look::nothing, 0, ""},
     {"AWS_KEY", Kind::secret,
      R"~(["']?\b(?:aws_secret_access_key|aws_session_token|SecretAccessKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16})~"
-     R"~(["']?([A-Za-z0-9+/=_-]{24,512})["']?)~",
+     R"~(["']?([A-Za-z0-9+/=_-]{24,})["']?)~",
      true, 1, Check::setting, "aws_secret_|aws_session_|secretaccess", no_digits, Look::nothing, 1, R"~(["'])~"},
     {"GCP_API_KEY", Kind::secret, R"~(\bAIza[0-9A-Za-z_-]{35}\b)~", false, 0, Check::nothing, "aiza", no_digits,
      Look::nothing, 0, ""},
@@ -1108,17 +1109,18 @@ inline constexpr RuleText rule_texts[] = {
     {"TWILIO_KEY", Kind::secret, R"~(\bSK[0-9a-f]{32}\b)~", false, 0, Check::twilio,
      "sk0|sk1|sk2|sk3|sk4|sk5|sk6|sk7|sk8|sk9|ska|skb|skc|skd|ske|skf", no_digits, Look::nothing, 0, ""},
     {"DATABASE_URI", Kind::secret,
-     R"~(\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|https?):\/\/[^\s:'"/@]{1,64}:)~"
-     R"~([^\s'"/@]{8,128}@[^\s"'`<>]{3,200})~",
-     true, 0, Check::nothing, "://", no_digits, Look::login, 11, "[A-Za-z+]"},
+     R"~(\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|https?)(?:\+[a-z0-9_]{1,20})?:\/\/[^\s:'"/@]{0,64}:)~"
+     R"~([^\s'"/@]{8,128}@[^\s"'`<>]{1,200})~",
+     true, 0, Check::login, "://", no_digits, Look::login, 31, "[A-Za-z0-9_+]"},
     {"JWT_BEARER", Kind::secret,
      R"~((?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,})~",
      false, 0, Check::nothing, "eyj", no_digits, Look::nothing, 0, ""},
     {"API_KEY", Kind::secret,
-     R"~(\b(?:glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b)~",
-     false, 0, Check::nothing, "glpat-|gocspx-|xai-|gsk_", no_digits, Look::nothing, 0, ""},
+     R"~(\b(?:sk-or-v1-[A-Za-z0-9]{32,128}|glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|)~"
+     R"~(xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b)~",
+     false, 0, Check::nothing, "sk-or-v1-|glpat-|gocspx-|xai-|gsk_", no_digits, Look::nothing, 0, ""},
     {"API_KEY", Kind::secret,
-     R"~(\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9._~+/=-]))~", false, 1, Check::setting,
+     R"~(\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9_~+/=-]))~", false, 1, Check::setting,
      "bearer |bearer\t|basic |basic\t", no_digits, Look::nothing, 0, ""},
     {"ENV_SECRET_ASSIGNMENT", Kind::secret,
      R"~(["']?\b[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|)~"
@@ -1167,11 +1169,11 @@ inline constexpr RuleText rule_texts[] = {
      R"~(\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,16}\b)~", false, 0,
      Check::email, "@", no_digits, Look::mail, 64, "[A-Za-z0-9._%+-]"},
     {"PHONE", Kind::personal,
-     R"~((?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-.\s][2-9]\d{2}[-.\s]\d{4}(?!\d))~", false, 0, Check::nothing,
+     R"~((?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-. \t][2-9]\d{2}[-. \t]\d{4}(?!\d))~", false, 0, Check::phone,
      "", phone_digits, Look::nothing, 1, "[+(]"},
     {"IP_ADDRESS", Kind::personal, R"~((?<![.\dA-Za-z])<octet>(?:\.<octet>){3}(?![.\dA-Za-z]))~", false, 0, Check::nothing,
      "", up_to_three_and_dot, Look::nothing, 0, ""},
-    {"MAC_ADDRESS", Kind::personal, R"~(\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b)~", false, 0, Check::nothing, ":|-",
+    {"MAC_ADDRESS", Kind::personal, R"~(\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b)~", false, 0, Check::hardware, ":|-",
      no_digits, Look::hardware, 2, "[0-9A-Fa-f]"},
     {"DATE_OF_BIRTH", Kind::personal,
      R"~(\b(?:dob|date[ \t]{1,4}of[ \t]{1,4}birth|born(?:[ \t]{1,4}on)?)[ \t]{0,4}[:=-]?[ \t]{0,8})~"
@@ -1188,11 +1190,11 @@ inline constexpr RuleText rule_texts[] = {
      R"~(\b\d{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|)~"
      R"~(Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\.?)~"
      R"~((?:[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?\b)~",
-     false, 0, Check::nothing, "", house_number, Look::nothing, 0, ""},
+     false, 0, Check::street, "", house_number, Look::nothing, 0, ""},
     {"SOCIAL_HANDLE", Kind::personal,
      R"~(\b(?:https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|tiktok\.com|linkedin\.com\/in)\/)~"
      R"~([A-Za-z0-9_.-]{2,40}|u\/[A-Za-z0-9_-]{3,24})\b)~",
-     false, 0, Check::nothing, "x.com/|twitter.com|instagram.com|tiktok.com|linkedin.com|u/", no_digits, Look::nothing, 12,
+     false, 0, Check::handle, "x.com/|twitter.com|instagram.com|tiktok.com|linkedin.com|u/", no_digits, Look::nothing, 12,
      "[htpsw:/.]"},
     {"CRYPTO_ADDRESS", Kind::personal,
      R"~(\b(?:bc1[ac-hj-np-z02-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40})\b)~", false, 0, Check::wallet,
@@ -1277,7 +1279,21 @@ struct Library {
       "^(?:db|database|mysql|postgres|pg|redis|mongo|smtp|ldap|bind|auth|user|admin|root|svc|api)Pwd$"};
   Pattern setting_name{"^[A-Z][A-Z0-9_]*$"};
   Pattern example_mail{R"~(@(?:example\.(?:com|org|net)|localhost|test\.local)$)~", true};
-  Pattern picture_name{R"~(@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)$)~", true};
+  Pattern picture_name{R"~(@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif|avif|heic|ico|bmp|tiff?)$)~", true};
+  Pattern filled_in_later{
+      R"~([{}]|^(?:\$[A-Za-z_(]|<|%)|change[^\s]?me|^(?:(?:your|my|the|some|new|default|example|sample|test|dummy|database|db|)~"
+      R"~(redis|postgres|postgresql|mysql|mariadb|mongo|rabbitmq|user|username|root|admin|app|password|passwd|passphrase|)~"
+      R"~(pass|pwd|secret|token|key|auth|credentials?|placeholder|redacted|hidden|masked|value|string|goes|insert|enter|)~"
+      R"~(replace|here|me|with)[_-]?)+$|^[*.x]+$)~",
+      true};
+  Pattern near_phone{
+      R"~(\b(?:(?:tele|cell)?phones?|tel|call|calling|mobile|cell|fax|contact|sms|whatsapp)\b[^\n]{0,24}$|)~"
+      R"~(\b(?:text|number)\b[ \t:#.]{0,3}$)~",
+      true};
+  Pattern often_no_street{"\\b(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)\\b"};
+  Pattern no_street{
+      R"~([ \t][a-z]|^\d+[ \t]+[KMGTPkmgtp][Ii]?[Bb]\b|)~"
+      R"~(\b(?:Google|Hard|USB|Flash|External|Shared|Network)[ \t]+Drive\b)~"};
   Pattern digits4{R"~(\d{4})~"};
   Pattern near_mysql{"(?:^|[^A-Za-z0-9_])(?:mysql|mysqldump|mysqladmin|mariadb)(?:$|[^A-Za-z0-9_])", true};
   Pattern near_twilio{R"~(\btwilio\b)~", true};
@@ -1502,6 +1518,7 @@ class Scanner {
   std::size_t open_jwt = none;
   Hit open_value;  // the part after Bearer, Basic or a setting name
   bool valid_value = false;
+  bool open_setting = false;  // it stands behind a name such as API_KEY=, and so it goes on to a blank or a quote
   // Where a key of a known kind may begin that is not all here yet. Each of them has an upper limit, so none stays for ever.
   std::vector<std::size_t> started;
   std::size_t open_word = none;
@@ -1523,7 +1540,7 @@ class Scanner {
     no_card_ = 0;
     undecided = open_block = pending_jwt = open_jwt = open_word = none;
     open_value.start = none;
-    valid_value = false;
+    valid_value = open_setting = false;
     token_room = 0;
     if (!plan.enabled || from >= text.size()) return;
     second_ = false;
@@ -1697,14 +1714,15 @@ class Scanner {
           } else {
             hold_jwt(here);
           }
-        } else if (fits && rule.text->check == Check::setting && matcher_.group[3] == text_.size() &&
-                   (std::string_view(rule.text->category) == "API_KEY" || index == rule_named("ENV_SECRET_ASSIGNMENT"))) {
+        } else if (fits && rule.text->check == Check::setting && matcher_.group[3] == text_.size()) {
           const std::size_t value = matcher_.group[2];
           const std::string_view token = text_.substr(value);
           if (value < open_value.start && !plan_->allows(token) && !plan_->allows(text_.substr(here))) {
             open_value = {value, text_.size(), index, weigh(token), {here, text_.size()}};
             valid_value = holds(Check::setting, token, value, here, false);
+            open_setting = false;
           }
+          if (value == open_value.start && index == rule_named("ENV_SECRET_ASSIGNMENT")) open_setting = true;
         }
         if (rule.text->kind == Kind::secret && rule.text->group == 0 && index != jwt_) started.push_back(here);
         undecided = (std::min)(undecided, here);
@@ -1746,7 +1764,10 @@ class Scanner {
     if ((rule.text->kind == Kind::personal && is_spared(value)) ||
         !holds(rule.text->check, text, value.start, start, way < 2)) {
       if (index == card_) cards_beside_numbers(start, end);
-      return false;
+      const Check check = rule.text->check;
+      if (check != Check::phone && check != Check::hardware && check != Check::street) return false;
+      tried = end;  // what starts in the middle of a time or of three numbers is no address and no phone number either
+      return true;
     }
     hits.push_back({value.start, value.end, index, weigh(text), {start, end}});
     tried = end;
@@ -1937,11 +1958,52 @@ class Scanner {
       case Check::ssn: return social_security(value, at);
       case Check::email:
         if (side_.find(lib.example_mail, value) || side_.find(lib.picture_name, value)) return false;
-        return !(starts_with(to_lower(value.substr(0, 4)), "git@") && peek(at + value.size()) == ':');
+        if (!starts_with(to_lower(value.substr(0, 4)), "git@")) return true;  // git@host:path and ssh://git@host/path
+        return peek(at + value.size()) != ':' &&
+               !(peek(at + value.size()) == '/' && at >= 6 && to_lower(text_.substr(at - 6, 6)) == "ssh://");
       case Check::four_digits: return side_.find(lib.digits4, value);
       case Check::wallet: return !starts_with(value, "0x") || close_by(lib.near_wallet, at, 48, 48);
+      case Check::login: return is_login(value);
+      case Check::phone: return !is_three_groups(value) || close_by(lib.near_phone, at, 40, 0);
+      case Check::hardware: return !behind_a_year(at);
+      case Check::street: return !side_.find(lib.often_no_street, value) || !side_.find(lib.no_street, value);
+      case Check::handle: return value.front() != 'u' || !behind_a_folder(at);
     }
     return true;
+  }
+
+  // An address without a user, with a driver in front or with a host as short as db is mostly written with a value that is
+  // filled in later, or with the default of a database on the same machine: redis://:${REDIS_PASSWORD}@redis.
+  bool is_login(std::string_view value) {
+    const std::size_t scheme = value.find("://");
+    const std::size_t driver = value.substr(0, scheme).find('+');
+    const bool is_plain = driver == std::string_view::npos || to_lower(value.substr(driver, scheme - driver)) == "+srv";
+    const std::size_t user = scheme + 3;
+    const std::size_t colon = value.find(':', user);
+    const std::size_t host = value.find('@', colon) + 1;
+    if (colon > user && is_plain && count_chars(value.substr(host)) > 2) return true;
+    const std::string_view password = value.substr(colon + 1, host - colon - 2);
+    return value.substr(user, colon - user) != password && !side_.find(library().filled_in_later, password);
+  }
+
+  // 256 512 1024: three numbers, or a phone number when a word such as "call" stands in front.
+  static bool is_three_groups(std::string_view value) {
+    const auto gap = [&](std::size_t n) { return value[n] == ' ' || value[n] == '\t'; };
+    return value.size() == 12 && gap(3) && gap(7);
+  }
+
+  // 2026-12-31-23-59-59-01 is a time.
+  bool behind_a_year(std::size_t at) const noexcept {
+    if (at < 5 || text_[at - 1] != '-' || !is_digit(byte_at(text_, at - 2)) || !is_digit(byte_at(text_, at - 3))) return false;
+    const std::string_view century = text_.substr(at - 5, 2);
+    return (century == "19" || century == "20") && (at == 5 || !is_digit(byte_at(text_, at - 6)));
+  }
+
+  // src/u/name is a folder, reddit.com/u/name a person.
+  bool behind_a_folder(std::size_t at) const noexcept {
+    if (at < 2 || text_[at - 1] != '/') return false;
+    const unsigned char before = byte_at(text_, at - 2);
+    return (is_word(before) || before == '.' || before == '-') && !ends_with(text_.substr(0, at), "reddit.com/");
   }
 
   // Whether one of some words stands close by.
@@ -2293,7 +2355,7 @@ inline std::string redact_all(std::string_view text, const Plan& plan) {
 // So it does not matter where the pieces were cut. Three things have no end of their own, and are cut out as they come when
 // they get too long: a private key without a last line, a JWT, and a word of the denylist that takes a name with it.
 struct StreamRedactor::State {
-  enum class Dropping { nothing, block, word, bearer, assignment };
+  enum class Dropping { nothing, block, word, bearer, aws, assignment };
 
   StreamOptions options;
   detail::Plan plan;
@@ -2312,6 +2374,7 @@ struct StreamRedactor::State {
   std::string colour;    // the start of a colour code
   std::string bytes;     // the start of a character
   Dropping dropping = Dropping::nothing;
+  bool behind_equals = false;  // in a Basic value, where a full stop is no part of it any more
 
   explicit State(StreamOptions given) : options(std::move(given)), plan(options.scan_options) {
     holdback = (std::max)(options.holdback_chars, std::size_t{64});
@@ -2485,7 +2548,8 @@ struct StreamRedactor::State {
       const std::vector<std::size_t>& started = scanner.started;
       if (std::find(started.begin(), started.end(), scanner.open_value.start) != started.end()) return false;
       hit = scanner.open_value;
-      dropping = hit.category() == "API_KEY" ? Dropping::bearer : Dropping::assignment;
+      dropping = scanner.open_setting ? Dropping::assignment : hit.category() == "API_KEY" ? Dropping::bearer : Dropping::aws;
+      behind_equals = text.find('=', hit.start) != std::string::npos;
       if (scanner.open_jwt == hit.start) hit.rule = detail::rule_named("JWT_BEARER");
     } else if (length(scanner.open_jwt) > longest) {
       hit.start = scanner.open_jwt;
@@ -2498,7 +2562,7 @@ struct StreamRedactor::State {
     } else {
       return false;
     }
-    if (dropping != Dropping::bearer && dropping != Dropping::assignment) hit.match = {hit.start, hit.end};
+    if (dropping == Dropping::block || dropping == Dropping::word) hit.match = {hit.start, hit.end};
     hit.weight = detail::weigh(std::string_view(text).substr(hit.start));
     std::vector<detail::Hit>& hits = scanner.hits;
     hits.push_back(hit);
@@ -2539,7 +2603,9 @@ struct StreamRedactor::State {
         if (dropping == Dropping::assignment) {
           if (detail::is_blank(all, end, length) || std::string_view("'\"`,;").find(all[end]) != std::string_view::npos) break;
         } else if (!detail::is_word(b) && b != '-') {
-          if (dropping != Dropping::bearer || std::string_view(".~+/=").find(all[end]) == std::string_view::npos) break;
+          const std::string_view more = dropping == Dropping::aws ? "+/=" : dropping == Dropping::bearer ? "+/=~." : "";
+          if (more.find(all[end]) == std::string_view::npos || (b == '.' && behind_equals)) break;
+          behind_equals = behind_equals || b == '=';
         }
         end += length;
       }

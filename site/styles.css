@@ -3525,10 +3525,12 @@ input[type="radio"] {
   }
 }
 
-/* A flag and a long sentence have the whole row of a phone, and the label stands above them. */
+/* A flag and a long sentence have the whole row of a phone, and the label stands above them. So does a cell that starts
+   with a name too long for the place beside its label. */
 
 @media (max-width: 35em) {
   .stack-table tbody td:has(> code),
+  .stack-table tbody td.label-above,
   .labels-above tbody td {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;

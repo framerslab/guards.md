@@ -20,20 +20,20 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101a" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101b" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101a" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101b" />
   <meta property="og:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
   <meta property="og:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta name="twitter:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
   <meta name="twitter:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20270101a"></script>
-  <link rel="modulepreload" href="/ui.js?v=20270101a" />
-  <link rel="stylesheet" href="/styles.css?v=20270101a" />
+  <script src="/theme-init.js?v=20270101b"></script>
+  <link rel="modulepreload" href="/ui.js?v=20270101b" />
+  <link rel="stylesheet" href="/styles.css?v=20270101b" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -368,7 +368,7 @@ boundaries:
           <div><dt>A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.</dt><dd>The command names no closed file, so the check has nothing to refuse. The lock stops all three.</dd></div>
           <div><dt><code class="nb">git add .</code> when <code>.gitignore</code> does not list a closed file that is not an env file.</dt><dd>It is refused when it would take a <code>.env</code> file. List the other files there, or set up with <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--git</span></code>, which also refuses the commit.</dd></div>
           <div><dt>Secrets that are already in environment variables, shell history or logs.</dt><dd>Keep them out of the shell that starts the agent.</dd></div>
-          <div><dt>Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.</dt><dd>If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps its <code>.env</code> closed there too.</dd></div>
+          <div><dt>Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.</dt><dd>If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps <code>.env</code>, private keys and other <code>deny_paths</code> files closed there too.</dd></div>
         </dl>
       </div>
     </section>
@@ -448,7 +448,7 @@ boundaries:
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/agents/#gemini-cli">Gemini CLI</a> <span class="version">0.74.1</span></th>
                 <td role="cell" data-label="Started with"><code class="nb">--yolo</code></td>
-                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
+                <td role="cell" data-label="Opening .env"><span><span class="result-refused">Refused by shell command.</span> We can't judge its file tool, because it didn't open the file without the check either</span></td>
                 <td role="cell" data-label="Before the first run"><span class="cell">Add it with <code><span class="nb">--agent</span> gemini</code> and trust the folder.</span></td>
               </tr>
             </tbody>
@@ -475,7 +475,7 @@ boundaries:
           <div><h3>What stops the agent from editing GUARDS.md?</h3><p>The check itself. An edit of the list, the check or the settings that start it is refused, and so is a command that names them. You can change all of them. A script it runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them.</p></div>
           <div><h3>I found a way past it. Where do I report it?</h3><p><a href="/contact/">Tell us</a>, and we add it to the commands we test on every change.</p></div>
         </div>
-        <p class="prose"><a href="/faq/">More questions and answers</a> · <a href="/guardrails/">What AI agent guardrails are, and which kinds there are</a></p>
+        <p class="prose"><a href="/faq/">More questions and answers</a> · <a href="/guardrails/">Types of AI agent guardrails</a> · <a href="/ignore-files/">Which ignore file each agent reads</a></p>
       </div>
     </section>
   </main>
@@ -510,7 +510,7 @@ boundaries:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101a"></script>
-  <script type="module" src="/beam.js?v=20270101a"></script>
+  <script type="module" src="/app.js?v=20270101b"></script>
+  <script type="module" src="/beam.js?v=20270101b"></script>
 </body>
 </html>

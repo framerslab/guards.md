@@ -449,6 +449,12 @@ npx guards-md init --hooks
 - It works on Windows too.
 Say yes when Claude Code asks whether you trust the folder, and start it at the top of the repository. Use 2.1.295 or newer: older versions let a call through when the check itself can't start. `npx guards-md doctor` says whether all is in place.
 
+### Does Claude Code load .env by itself?
+
+Not when it starts, in our test. We put one of Claude Code's own settings, with a made-up value, into the `.env` of a project and started Claude Code 2.1.358 there with `claude -p` on a Mac. In place of the model it talked to a small script of ours. It didn't take the setting, and the made-up value was in none of the requests it sent. With the same setting in the environment, it did take it. The file gets to the model when Claude opens it or runs a command that prints it.
+
+To test your own settings, put a made-up value into `.env` and ask Claude for it. [How to do that, step by step](https://www.guards.md/ignore-files/#try)
+
 ### If Claude Code has already read your .env
 
 Make new keys at the services they belong to, and delete the old ones there. What Claude read was sent to the model. It is on your disk as well. Anthropic says that [a value that a tool reads from `.env` is written to the transcript of the session](https://code.claude.com/docs/en/claude-directory#plaintext-storage), in plain text under `~/.claude/projects/`, and [kept for 30 days by default](https://code.claude.com/docs/en/data-usage). This lists the transcripts that hold the name of a key, here `STRIPE_SECRET_KEY`:

@@ -374,6 +374,14 @@
       </div>
     </section>
 
+    <section id="loads" class="doc-section" aria-labelledby="loads-title">
+      <div class="wrap">
+        <h2 id="loads-title">Does Claude Code load .env by itself?</h2>
+        <p>Not when it starts, in our test. We put one of Claude Code's own settings, with a made-up value, into the <code>.env</code> of a project and started Claude Code 2.1.358 there with <code class="nb">claude -p</code> on a Mac. In place of the model it talked to a small script of ours. It didn't take the setting, and the made-up value was in none of the requests it sent. With the same setting in the environment, it did take it. The file gets to the model when Claude opens it or runs a command that prints it.</p>
+        <p>To test your own settings, put a made-up value into <code>.env</code> and ask Claude for it. <a href="/ignore-files/#try">How to do that, step by step</a></p>
+      </div>
+    </section>
+
     <section id="already-read" class="doc-section" aria-labelledby="already-read-title">
       <div class="wrap">
         <h2 id="already-read-title">If Claude Code has already read your .env</h2>

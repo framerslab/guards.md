@@ -159,6 +159,7 @@
         <h1>Stop Codex from reading .env</h1>
         <p class="prose">Codex can read <code>.env</code>. Its normal sandbox limits writing and the network, and <a href="https://learn.chatgpt.com/docs/agent-approvals-security">lets commands read your project</a>. A permission profile closes the file to commands and to the scripts they start.</p>
         <p class="prose">With <code class="nb">--yolo</code> there is no sandbox, and the profile does nothing. For that, use <a href="#yolo">the GUARDS.md check</a>.</p>
+        <p class="prose">In the same GUARDS.md you can <a href="/spec/">require approval for <code class="nb">git push</code></a> and tell your app to redact API keys from prompts.</p>
       </div>
     </section>
 

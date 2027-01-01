@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-**Open guardrails for AI coding agents, MCP servers, and streaming LLM apps.** One `GUARDS.md` file at the root of your repository declares which files stay closed (such as `.env`, private keys, cloud credentials, and database dumps), which irreversible actions (`publish_package`, `deploy`, `delete_data`, `delete_files`, `push_code`) are blocked or require confirmation, and how secrets and personal data are redacted. Deterministic host hooks, OS sandboxes, and zero-dependency libraries enforce the rules outside the model, even when permission prompts are turned off (YOLO mode).
+**GUARDS.md is an open format for AI agent guardrails.** In one file at the root of your repository, you can block `npm publish`, require approval for `git push` and keep private files such as `.env` closed. A hook checks each call before the coding agent runs it, even in YOLO mode. Your app can use the same file to redact API keys, passwords and personal data from prompts and answers. The MCP wrapper does the same for server replies.
 
 ## Quick start
 
@@ -78,6 +78,10 @@ GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, d
 
 - **Built-in action classes (9):** `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email`, and `send_message`, plus custom named rules matching `commands` or `tools` patterns ([docs/actions.md](./docs/actions.md), [SPEC.md section 10](./SPEC.md#10-rules-for-actions-11)).
 - **Decisions:** `deny` refuses immediately; `ask` requires per-call confirmation (and refuses when unattended). Dry runs and read-only commands (`npm publish --dry-run`, `terraform plan`) pass through. Run `npx guards-md@latest sync` before adding `1.1` rules to older hook installs.
+- **Who applies the rules:** the check that `npx guards-md init --hooks` sets up, `mcp-guards`, and `guardToolCall` in `guards-sdk`. The libraries for the other languages follow. In 1.6.0 they read `"1.0"` only and refuse a file that says `"1.1"`.
+- **Who can be asked:** Claude Code, GitHub Copilot, Gemini CLI and Antigravity show the question. In Codex, OpenCode and every other agent `ask` refuses.
+- **Scripts are read:** `npm run release`, `make deploy` and `./release.sh` are refused when a command in them is covered. A script in JavaScript or Python is not opened.
+- **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents`, or `git reset --hard` while there are changes that are not committed. Folders that `.gitignore` names count as build output and can go. If one holds your data, put it under `deny_paths`.
 
 ---
 
@@ -224,6 +228,6 @@ repos:
 
 ## Governance and specification stewardship
 
-Framers Lab, Inc. stewards `GUARDS.md` 1.0 under Apache-2.0 while the format is young. Every specification change is proposed in public GitHub issues and verified against the shared conformance suite (`1.0` stays frozen except for errata; additive capabilities ship as `1.x`). Once at least three independent implementations (from coding-agent maintainers, MCP runtimes, or independent security libraries) pass the conformance suite, specification decisions move to a multi-party steering group of authorized maintainer entities and transfer to a neutral standards body ([About](https://www.guards.md/about/), [CONTRIBUTING.md](./CONTRIBUTING.md), [SPEC.md](./SPEC.md#9-changes)).
+Framers Lab, Inc. stewards `GUARDS.md` under Apache-2.0 while the format is young. Every specification change is proposed in public GitHub issues and verified against the shared conformance suite (`1.0` stays frozen except for errata; additive capabilities ship as `1.x`). Once at least three independent implementations (from coding-agent maintainers, MCP runtimes, or independent security libraries) pass the conformance suite, specification decisions move to a multi-party steering group of authorized maintainer entities and transfer to a neutral standards body ([About](https://www.guards.md/about/), [CONTRIBUTING.md](./CONTRIBUTING.md), [SPEC.md](./SPEC.md#9-changes)).
 
 Apache-2.0. Built by [Framers Lab](https://frame.dev) in Los Angeles.

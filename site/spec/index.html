@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GUARDS.md 1.0 spec: the file format, line by line</title>
+  <title>GUARDS.md 1.1 spec: the file format, line by line</title>
   <meta name="description" content="The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do." />
   <link rel="canonical" href="https://www.guards.md/spec/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/spec/" />
@@ -11,9 +11,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="GUARDS.md 1.0 spec: the file format, line by line" />
+  <meta property="og:title" content="GUARDS.md 1.1 spec: the file format, line by line" />
   <meta property="og:description" content="The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do." />
-  <meta name="twitter:title" content="GUARDS.md 1.0 spec: the file format, line by line" />
+  <meta name="twitter:title" content="GUARDS.md 1.1 spec: the file format, line by line" />
   <meta name="twitter:description" content="The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do." />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://www.guards.md/spec/" />
@@ -37,13 +37,13 @@
     "@graph": [
       {
         "@type": "TechArticle",
-        "headline": "GUARDS.md 1.0 Specification",
+        "headline": "GUARDS.md 1.1 Specification",
         "description": "The exact definition of GUARDS.md: which settings exist, what each one does, how files in subfolders combine, and what a program that reads it has to do.",
-        "version": "1.0",
+        "version": "1.1",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://www.guards.md/spec/",
         "datePublished": "2026-12-27",
-        "dateModified": "2026-12-29",
+        "dateModified": "2027-01-01",
         "image": "https://www.guards.md/og-image.png?v=20270101h",
         "author": {
           "@type": "Organization",
@@ -60,7 +60,7 @@
         "@type": "BreadcrumbList",
         "itemListElement": [
           { "@type": "ListItem", "position": 1, "name": "GUARDS.md", "item": "https://www.guards.md/" },
-          { "@type": "ListItem", "position": 2, "name": "Specification 1.0", "item": "https://www.guards.md/spec/" }
+          { "@type": "ListItem", "position": 2, "name": "Specification 1.1", "item": "https://www.guards.md/spec/" }
         ]
       }
     ]
@@ -134,16 +134,20 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>GUARDS.md <span class="nb">1.0 specification</span></h1>
+        <h1>GUARDS.md <span class="nb">1.1 specification</span></h1>
         <p><code class="nb">GUARDS.md</code> is a file in a repository. It says which files an AI agent can't open, which actions are refused or wait for a person, and what happens to keys, passwords and personal data in what the agent sends and gets. A program reads the first part and holds to it, whatever the agent was told. People and the agent read the rest.</p>
+        <p>This is version 1.1. It adds rules for actions, and a file that says <code class="nb">"1.0"</code> keeps working as it is.</p>
         <div class="code-frame">
           <div class="code-head">
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#spec-file-1" aria-label="Copy: GUARDS.md, example 1">Copy</button>
           </div>
           <pre role="group" id="spec-file-1" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, example 1">---
-guards_spec: "1.0"
+guards_spec: "1.1"
 mode: enforce
+actions:
+  publish_package: deny
+  push_code: ask
 deny_paths:
   - ".env"
   - ".env.*"
@@ -158,14 +162,14 @@ deny_paths:
 
 These files stay closed to agents. Ask a person if you need something from one.</pre>
         </div>
-        <p>The smallest file does the same, because this list is the default:</p>
+        <p>The smallest file closes the same files, because this list is the default. Rules for actions have no default:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#spec-file-2" aria-label="Copy: GUARDS.md, example 2">Copy</button>
           </div>
           <pre role="group" id="spec-file-2" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, example 2">---
-guards_spec: "1.0"
+guards_spec: "1.1"
 ---</pre>
         </div>
         <p>The words <strong>MUST</strong>, <strong>MUST NOT</strong>, <strong>SHOULD</strong> and <strong>MAY</strong> are used as in RFC 2119. "The program" is whatever stands between the agent and its tools, files or readers: a hook of a coding agent, an MCP proxy, a library in an app.</p>

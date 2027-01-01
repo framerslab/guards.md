@@ -75,7 +75,7 @@ actions:
     tools: ["*run_migration"]
 ```
 
-The specification says [how a pattern is compared](../SPEC.md#patterns-1). Where nobody watches the agent, don't give it a token that can publish or deploy in the first place.
+The specification says [how a pattern is compared](../SPEC.md#patterns-1). Flags count as words there, so `git push` doesn't fit `git -C web push`. Where nobody watches the agent, don't give it a token that can publish or deploy in the first place.
 
 ## How a command is read
 
@@ -450,7 +450,7 @@ Agents delete files all day, and git can bring most of them back. So this name c
 These go through:
 
 - files that are committed and unchanged
-- one file in the project that is deleted by its own name, such as `rm notes.txt`
+- a file in the project that is deleted by its own name, such as `rm notes.txt`, also when git has no copy of it or of its last changes
 - what a build makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
 - a temporary folder, such as `/tmp/example`
 - what other commands take away: `> notes.txt` and `truncate` empty a file, `mv` moves it, `rsync --delete` and `git branch -D` delete

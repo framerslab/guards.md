@@ -394,3 +394,31 @@ test('A long value behind the name of a secret is taken out to its end', () => {
   }
   for (const size of [1, 64, 0]) assert.equal([...guardStreamSync(inPieces(`ACCESS_TOKEN=${signInToken(3000)}.x:y, next`, size))].join(''), 'ACCESS_TOKEN=[JWT_BEARER_REDACTED], next');
 });
+
+// Made-up key text. The first line is written in two parts, like the keys above.
+const FIRST = `-----BEGIN ${'RSA PRIVATE KEY-----'}`;
+const LAST = FIRST.replace('BEGIN', 'END');
+const keyText = (lines) => Array.from({ length: lines }, (_, i) => 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQD1+/9x'.slice(i % 9).padEnd(64, 'aB3d')).join('\n');
+const sameInPieces = (text, expected) => {
+  assert.equal(redactOnePass(text), expected);
+  for (const size of [1, 16, 64, 0]) assert.equal([...guardStreamSync(inPieces(text, size))].join(''), expected, `in pieces of ${size || 'many sizes'}`);
+};
+test('A text that only speaks of the first line of a private key keeps what follows', () => {
+  const rest = `Then run step two: npm start. ${'Here is the rest of the long answer. '.repeat(40)}`;
+  for (const text of [
+    `Your file has to begin with ${FIRST} on a line of its own. ${rest}`,
+    `It starts with ${FIRST} and ends with ${LAST}. ${rest}`,
+    `if (text.includes('${FIRST}')) {\n  return true;\n}\nexport const isReady = checkTheCertificateOfTheServer();\n${rest}`,
+    `Look for\n${FIRST}\nin the file. ${rest}`, `The file is missing its ${FIRST}`, `grep -l "${FIRST}" /etc/ssl/private/server.key\n${rest}`,
+  ]) sameInPieces(text, text);
+});
+test('A private key is taken out in every form it is written in, also without its last line', () => {
+  const key = `${FIRST}\n${keyText(25)}\n${LAST}`;
+  const gone = '[PEM_PRIVATE_KEY_REDACTED]';
+  for (const [text, expected] of [
+    [`a ${key} b`, `a ${gone} b`], [JSON.stringify({ key }), `{"key":"${gone}"}`], [`> ${key.replaceAll('\n', '\n> ')}\nb`, `> ${gone}\nb`], [key.replaceAll('\n', ' '), gone], [key.replaceAll('\n', ''), gone],
+    [key.split('\n').map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join('\n'), `     1\t${gone}`], [key.replace('\n', '\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n'), gone], [key.replaceAll('\n', '\r\n'), gone],
+    [`'${key.split('\n').join("\\n' +\n  '")}'`, `'${gone}'`], [`${FIRST}\nabc\n${LAST} b`, `${gone} b`], [`${FIRST}\n${keyText(3)}\n${'log line number\n'.repeat(1200)}`, gone],
+    [`First comes ${FIRST} alone. ${'word '.repeat(60)}${key} b`, `First comes ${FIRST} alone. ${'word '.repeat(60)}${gone} b`],
+  ]) sameInPieces(text, expected);
+});

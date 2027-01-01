@@ -1328,8 +1328,17 @@ const IMMUNE_PATTERNS = [
   new RegExp(`\\b(?:YOUR_API_KEY|YOUR_SECRET_KEY|sk-test-example-0000|${DOC_STRIPE_SAMPLE}|${DOC_AWS_SAMPLE})\\b`, 'g'),
 ];
 
+// A text may speak of the first line of a private key. The key itself starts only where more of it follows: key text, after a line break also a
+// short line of it, a header such as Proc-Type:, or the last line of the key soon after. A line break may be written as \n, and a file shown with
+// line numbers, quotes or + in front of each line counts too.
+const PEM_BREAK = '(?:[\\r\\n]|\\\\[nr]|%0[AaDd]|<br ?/?>)';
+const PEM_GAP = '(?:\\\\[nrt]|%0[AaDd]|<br ?/?>|\\d{1,6}[ \\t:|\\u2192]|[\\s"\'`+>|#*,\\\\/-]){0,80}';
+const PEM_FOLLOWS = `(?:${PEM_GAP}(?:[A-Za-z0-9+/]{40}|(?=[A-Za-z/]{0,23}[0-9+])[A-Za-z0-9+/]{24})`
+  + `|[ \\t]*${PEM_BREAK}(?:${PEM_GAP}(?:(?:[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+|Comment|Subject|Version):|(?:[A-Za-z0-9+/]{16,}|(?=[A-Za-z]*[0-9+/])[A-Za-z0-9+/]{8,})={0,2}(?=[\\s\\\\"'\`,%<-]|$))`
+  + `|[^]{0,80}?(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40}|[^]{0,512}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----))`;
+
 const STREAM_RULES = [
-  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|$)/g },
+  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: new RegExp(`-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----(?=${PEM_FOLLOWS})[^]*?(?:-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|$)`, 'g') },
   { category: 'ANTHROPIC_KEY', isSecret: true, stage: 'pre', re: /\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b/g },
   { category: 'OPENAI_KEY', isSecret: true, stage: 'pre', re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b/g, validate: (m) => !SYNTHETIC_PLACEHOLDER_RE.test(m) },
   { category: 'GITHUB_PAT', isSecret: true, stage: 'pre', re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b/g },
@@ -1701,16 +1710,27 @@ const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
 // Hold its possible prefix across cuts, up to the detector's own limits.
 const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?$/;
 
-// Once a block starts, another header inside it is just part of the block.
-function findOpenPemIndex(text, from) {
+const PEM_FOLLOWS_RE = new RegExp(PEM_FOLLOWS, 'y');
+const PEM_BREAK_RE = new RegExp(`[ \\t]*${PEM_BREAK}`, 'y');
+
+// Once a block starts, another header inside it is just part of the block. A first line counts as open, too, until enough text
+// has come to see whether a key follows. Gives its place, and whether it is a key for sure.
+function findOpenPem(text, from) {
   PEM_BEGIN_RE.lastIndex = from;
   let begin;
   while ((begin = PEM_BEGIN_RE.exec(text))) {
+    const after = PEM_BEGIN_RE.lastIndex;
+    PEM_FOLLOWS_RE.lastIndex = after;
+    PEM_BREAK_RE.lastIndex = after;
+    if (!PEM_FOLLOWS_RE.test(text)) {
+      if (text.length - after < (PEM_BREAK_RE.test(text) ? 640 : 200)) return [begin.index, false];
+      continue;
+    }
     const end = PEM_END_RE.exec(text.slice(PEM_BEGIN_RE.lastIndex));
-    if (!end) return begin.index;
+    if (!end) return [begin.index, true];
     PEM_BEGIN_RE.lastIndex += end.index + end[0].length;
   }
-  return -1;
+  return [-1, false];
 }
 
 const UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE =
@@ -1911,8 +1931,8 @@ export function createStreamProcessor(options = {}) {
       tokenRoom = 0;
       const win = leftContext + pending;
       const base = leftContext.length;
-      const openPem = pemActive ? findOpenPemIndex(win, base) : -1;
-      if (openPem >= base && reachesLimit(win, openPem, win.length, maxBlockChars + 1)) {
+      const [openPem, isKey] = pemActive ? findOpenPem(win, base) : [-1, false];
+      if (isKey && openPem >= base && reachesLimit(win, openPem, win.length, maxBlockChars + 1)) {
         if (options.blockOnMatch) {
           throw new GuardsBlockedError('Stream output blocked by GUARDS.md policy', {
             boundary: 'stream_output',

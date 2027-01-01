@@ -619,7 +619,7 @@ group(() => {
   const own = 'read:\n  - CONVENTIONS.md\n';
   p.put(aider, own);
   p.cli('init', '--hooks');
-  is('the existing configuration stays as written', p.same(aider, own)); // C3
+  is('the existing configuration stays as written, and the key it does not set is ours', p.same(aider, `${own}# guards-md:start\nlint-cmd: "${lint}"\n# guards-md:end\n`), p.text(aider)); // C3
   p.put('GUARDS.md', policy(['**/.env', 'config/prod.yml']));
   const s = p.cli('sync');
   is('sync still updates the Aider ignore file', s.exit === 0 && p.text('.aiderignore').includes('config/prod.yml'), s.out); // C3
@@ -1593,11 +1593,40 @@ group(() => {
 });
 
 group(() => {
+  // Each key that a person sets is theirs, the other one stays ours, and what is missing then is said each time.
+  const p = place('a key of a person\'s own in the Aider settings');
+  const conf = 'model: local\n';
+  const read = 'read:\n  - GUARDS.md\n';
+  const command = `lint-cmd: "${lint}"\n`;
+  for (const [what, own, ours, missing] of [
+    ['a read', 'read:\n  - TEAM.md\n', command, 'put GUARDS.md under read.'],
+    ['a read that only a comment names GUARDS.md in', 'read: TEAM.md # not GUARDS.md\n', command, 'put GUARDS.md under read.'],
+    ['a read with GUARDS.md in it', 'read:\n- TEAM.md\n- GUARDS.md\n', command, ''],
+    ['a lint-cmd', 'lint-cmd:\n  - "python: ruff"\n', read, `set lint-cmd to "${lint}" or call that from your own lint command.`],
+    ['a lint-cmd that starts the check', `lint-cmd: "ruff && ${lint}"\n`, read, ''],
+  ]) for (const end of ['\n', '\r\n']) {
+    const inLines = (text) => text.replaceAll('\n', end);
+    p.put(aider, inLines(conf));
+    p.cli('init', '--agent', 'aider');
+    p.put(aider, p.text(aider) + inLines(own));
+    const first = p.cli('sync');
+    is(`${what}: sync leaves that key to the person and keeps the other one`, first.exit === 0 && p.same(aider, inLines(`${conf}# guards-md:start\n${ours}# guards-md:end\n${own}`)), first.out + p.text(aider));
+    for (const args of [['sync'], ['sync', '--check'], ['doctor']]) {
+      const r = p.cli(...args);
+      is(`${what}: ${args.join(' ')} ${missing ? 'says what to add by hand' : 'has nothing to add'}, and it is no failure`, r.exit === 0 && (missing ? r.out.includes(`To add the check by hand: ${missing}`) : !/by hand/.test(r.out)), r.out);
+    }
+    is(`${what}: and so does the JSON`, p.cli('sync', '--check', '--json').json?.warnings.length === (missing ? 1 : 0));
+    p.cli('uninstall');
+    is(`${what}: uninstall leaves the rest byte for byte`, p.same(aider, inLines(conf + own)), p.text(aider));
+  }
+});
+
+group(() => {
   const p = place('quoted keys in the Aider settings');
   const own = '"read": [TEAM.md]\n\'lint-cmd\': eslint\n';
   p.put('.aider.conf.yml', own);
   const r = p.cli('init', '--agent', 'aider');
-  is('no key comes in twice, and the line to add is printed', p.same('.aider.conf.yml', own) && r.out.includes('already sets read or lint-cmd'), r.out);
+  is('no key comes in twice, and the line to add is printed', p.same('.aider.conf.yml', own) && r.out.includes('already sets read and lint-cmd'), r.out);
 });
 
 if (process.platform !== 'win32') group(() => { // links and modes work otherwise there

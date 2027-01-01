@@ -9802,8 +9802,13 @@ const ourPlugin = (dir, text) => sameLines(text, pluginFor(dir))
   || createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex') === '47bfb68df49360f6e99ddce7c90a7c6a9ba0d9be0f82d702bc3deba75c402498';
 
 const AIDER_COMMAND = `node ${HOOK_FILE} --agent aider-lint`;
-const AIDER_BLOCK = `${IGNORE_START}\nread:\n  - GUARDS.md\nlint-cmd: "${AIDER_COMMAND}"\n${IGNORE_END}\n`;
-const AIDER_LINES = AIDER_BLOCK.split('\n');
+// The two keys we set there, how each one is known to hold what is ours, and what to say and to do where it does not.
+const AIDER_KEYS = [
+  { key: 'read', lines: 'read:\n  - GUARDS.md\n', has: /GUARDS\.md/, lack: 'no GUARDS.md under read', todo: 'put GUARDS.md under read' },
+  { key: 'lint-cmd', lines: `lint-cmd: "${AIDER_COMMAND}"\n`, has: /deny-paths-hook\.mjs\W+agent\W+aider-lint/, lack: 'no lint-cmd that starts the check', todo: `set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command` },
+];
+const aiderBlock = (keys) => `${IGNORE_START}\n${keys.map((k) => k.lines).join('')}${IGNORE_END}\n`;
+const AIDER_LINES = aiderBlock(AIDER_KEYS).split('\n');
 // What a person put between our marks there. An own entry belongs under our read:, since a second read: would replace the first.
 const isOwnAiderLine = (line) => line.trim() !== '' && !AIDER_LINES.some((l) => l.trim() === line.trim().replaceAll("'", '"'));
 const aiderLines = (text, at) => (at ? text.slice(at.from, at.to).split(/(?<=\n)/) : []);
@@ -9813,22 +9818,34 @@ function withoutAiderBlock(text, at) {
   const entryFollows = (i) => /^\s*- /.test(lines.slice(i + 1).find((l) => isOwnAiderLine(l) && !l.trim().startsWith('#')) || '');
   return text.slice(0, at.from) + lines.filter((l, i) => isOwnAiderLine(l) || (l.trim() === 'read:' && entryFollows(i))).join('') + text.slice(at.to);
 }
-// A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
-const setsAiderKeys = (text) => /^["']?(?:read|lint-cmd)["']?\s*:/m.test(text);
-// What is gone from the Aider settings of what we put there, and what to do: null where nothing is, and where the person was told at the start what
-// to add to settings of their own.
-function aiderLacks(text) {
+const withoutComments = (text) => text.replace(/(^|\s)#.*$/gm, '$1');
+// What a key says at the top level of a text, with the lines that belong to it, or null. Of two the last one counts.
+const aiderValue = (text, key) => [...text.matchAll(new RegExp(`^["']?${key}["']?[ \\t]*:.*(?:\\r?\\n(?:[ \\t#-].*)?)*`, 'gm'))].map((m) => withoutComments(m[0])).pop() ?? null;
+// Which of our keys a person sets outside our block. A second one would replace the first when Aider reads the file, so that key is theirs, and
+// the other one stays ours. Where lines of their own stand in the block it is left as it is, and only what follows it can replace it.
+function aiderKeys(text) {
   const at = findBlock(text, IGNORE_START, IGNORE_END);
-  const block = aiderLines(text, at);
+  const hasOwn = aiderLines(text, at).some(isOwnAiderLine);
   const theirs = withoutAddedLines(text, at);
-  const hasOwn = block.some(isOwnAiderLine);
-  if (!hasOwn && (theirs.includes('deny-paths-hook.mjs') || setsAiderKeys(theirs))) return null;
-  const lacks = [['GUARDS.md', 'no GUARDS.md under read', 'put GUARDS.md under read'], [AIDER_COMMAND, 'no lint-cmd that starts the check', `set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command`]]
-    .filter(([entry]) => !block.some((l) => !l.trim().startsWith('#') && l.includes(entry)));
+  const outside = hasOwn ? text.slice(at.to) : theirs;
+  return { at, hasOwn, theirs, outside, ours: AIDER_KEYS.filter((k) => aiderValue(outside, k.key) === null) };
+}
+// What a person has to add by hand to a key of their own, or ''. It is no fault, since they decided it, and it is said each time.
+function aiderByHand(text) {
+  const { outside, ours } = aiderKeys(text);
+  const open = AIDER_KEYS.filter((k) => !ours.includes(k) && !k.has.test(aiderValue(outside, k.key)));
+  if (open.length === 0) return '';
+  return `${AGENT_FILES.aider[0]} already sets ${inWords(open.map((k) => k.key))}, so that is left as it is. To add the check by hand: ${open.map((k) => k.todo).join(', and ')}.`;
+}
+// What is gone from the Aider settings of what we put there, and what to do: null where nothing is.
+function aiderLacks(text) {
+  const { at, hasOwn, ours } = aiderKeys(text);
+  const block = withoutComments(aiderLines(text, at).join(''));
+  const lacks = ours.filter((k) => !k.has.test(block));
   if (lacks.length === 0) return null;
   return {
-    reason: `${AGENT_FILES.aider[0]} has ${lacks.map(([, what]) => what).join(' and ')}`,
-    todo: hasOwn ? `There are lines of your own between the marks of guards-md, so do this by hand: ${lacks.map(([, , todo]) => todo).join(', and ')}` : PUT_BACK,
+    reason: `${AGENT_FILES.aider[0]} has ${lacks.map((k) => k.lack).join(' and ')}`,
+    todo: hasOwn ? `There are lines of your own between the marks of guards-md, so do this by hand: ${lacks.map((k) => k.todo).join(', and ')}` : PUT_BACK,
   };
 }
 const GOOSE_LINE = '<!-- guards-md:managed --> Follow deterministic policy rules in GUARDS.md.';
@@ -10012,16 +10029,13 @@ const PLANS = {
   aider(ctx) {
     const file = path.join(ctx.dir, AGENT_FILES.aider[0]);
     const text = readOwnText(file) || '';
-    const at = findBlock(text, IGNORE_START, IGNORE_END);
-    if (aiderLines(text, at).some(isOwnAiderLine)) return { writes: [], lacks: aiderLacks(text) };
-    const theirs = withoutAddedLines(text, at);
-    if (theirs.includes('deny-paths-hook.mjs')) return { writes: at ? [[file, theirs]] : [] };
-    if (setsAiderKeys(theirs)) {
-      return { writes: at ? [[file, theirs]] : [], byHand: [`${ctx.here(file)} already sets read or lint-cmd, so it is left as it is. To add the check by hand: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
-    }
-    const ours = withLineEndsOf(text, AIDER_BLOCK);
-    const next = at && at.to < text.length ? text.slice(0, at.from) + ours + text.slice(at.to) : appendLines(theirs, ours);
-    return { writes: [[file, next]] };
+    const { at, hasOwn, theirs, ours } = aiderKeys(text);
+    const byHand = [aiderByHand(text)].filter(Boolean);
+    if (hasOwn) return { writes: [], lacks: aiderLacks(text), byHand };
+    if (ours.length === 0) return { writes: at ? [[file, theirs]] : [], byHand };
+    const block = withLineEndsOf(text, aiderBlock(ours));
+    const next = at && at.to < text.length ? text.slice(0, at.from) + block + text.slice(at.to) : appendLines(theirs, block);
+    return { writes: [[file, next]], byHand };
   },
   goose(ctx) {
     const file = path.join(ctx.dir, AGENT_FILES.goose[0]);
@@ -10731,7 +10745,7 @@ function applyHooksInstallation(args, opts = {}) {
   if (off) inPart.push({ agent: 'claude', file: off, reason: `"disableAllHooks" is true in ${off}, so it runs no hook here` });
   if (skipped.length > 0 || gitSkipped.length > 0 || inPart.length > 0) process.exitCode = 1;
 
-  return { touched, done, hooked, inPart, skipped: [...skipped, ...gitSkipped.map((reason) => ({ agent: 'git', file: '', reason }))], gitDone, gone, guessed: note.guessed };
+  return { touched, done, hooked, inPart, skipped: [...skipped, ...gitSkipped.map((reason) => ({ agent: 'git', file: '', reason }))], gitDone, gone, byHand, guessed: note.guessed };
 }
 
 // A checkout that has the settings and not the check they start, or the other way round, comes about when git keeps only one of them.
@@ -10861,7 +10875,7 @@ function cmdSync(args) {
       ok: (checkOnly ? inSync : isWhole) && lockFollows,
       inSync: inSync && lockFollows,
       dryRun: effectiveDry,
-      warnings,
+      warnings: [...warnings, ...result.byHand],
       syncedAgents: result.done,
       skipped: result.skipped,
       unchecked: unchecked.map(({ agent, file, reason }) => ({ agent, file, reason })),
@@ -11507,7 +11521,8 @@ function cmdDoctor(args) {
     const present = relFiles.filter((f) => fs.existsSync(path.join(dir, f)));
     let configured = checkOfAgent(agent, dir, below) !== '';
     let note = '';
-    const lost = configured || [...noted.agents, ...noted.notSetUp].includes(agent) ? lostCheck(agent, dir, below) : null;
+    const isWanted = configured || [...noted.agents, ...noted.notSetUp].includes(agent);
+    const lost = isWanted ? lostCheck(agent, dir, below) : null;
     if (agent === 'claude' && off) configured = false;
     if (AGENTS_WITHOUT_HOOK.includes(agent)) configured = configured && !lost && present.length === relFiles.length;
     if (agent === 'aider' && configured) configured = fs.readFileSync(path.join(dir, relFiles[0]), 'utf8').includes('deny-paths-hook.mjs');
@@ -11519,6 +11534,7 @@ function cmdDoctor(args) {
           : approval === 'changed' ? 'NOT APPROVED any more on this computer: the hook has changed since, and Codex skips it. Open /hooks in codex and approve it again.'
             : `NOT APPROVED yet on this computer, so nothing is checked in Codex. ${CODEX_APPROVAL}`;
     }
+    if (agent === 'aider' && isWanted && !lost) note = aiderByHand(readOwnText(path.join(dir, relFiles[0])));
     if (lost) note = `${lost.inPart ? 'CHECKED IN PART ONLY' : 'NO CHECK'}: ${inFull(lost)}`;
     // Nobody asked for this agent here as far as the note knows, and a person who works with it should know all the same.
     else if (!configured && hookVersion && (HOOK_EVENTS[agent] || agent === 'antigravity') && present.includes(relFiles[0])) {

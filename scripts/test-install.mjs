@@ -311,7 +311,7 @@ await group(async () => {
   const own = 'model: sonnet\nread:\n  - CONVENTIONS.md\nlint-cmd: "npx eslint --fix"\n';
   p.put('.aider.conf.yml', own);
   const r = p.cli(p.dir, 'init', '--hooks');
-  is('an Aider file with its own read and lint-cmd is left as it is, and the note says what to add', fs.readFileSync(path.join(p.dir, '.aider.conf.yml'), 'utf8') === own && /already sets read or lint-cmd/.test(r.out), r.out.slice(-400));
+  is('an Aider file with its own read and lint-cmd is left as it is, and the note says what to add', fs.readFileSync(path.join(p.dir, '.aider.conf.yml'), 'utf8') === own && /already sets read and lint-cmd/.test(r.out), r.out.slice(-400));
 });
 
 await group(async () => {

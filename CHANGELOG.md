@@ -33,6 +33,8 @@ We had Claude Code and Codex run 85 commands that print a closed file, with the 
 
 **Fewer deny rules in `.claude/settings.json`.** Of the rules for reading, `sync` keeps the one for `.env` at the top. Claude Code hands each of them to its sandbox, and there the others slowed every command down in a large project. The check refuses those reads as before.
 
+**`mcp-guards` passes no batch on.** A client could put several messages into one array, and the calls in it reached the server unread, as did a call without an id. MCP dropped batches in June 2025 and current clients send none. Each message of a batch now gets an error, and what a server sends in one is looked through.
+
 **When git is slow,** `git show` of a commit is refused and can be tried again. Before, the check then looked only at the files that are there now.
 
 ## 1.3.8, 31 December 2026

@@ -95,7 +95,7 @@ const remove = (dir) => {
   }
 };
 let runs = 0;
-let stopped = 0; // scripts that did not end within five seconds
+let last = {}; // of the script that ran last: whether a shell was stopped after five seconds, and how many could not read it
 let running = null;
 // Ends a shell with everything it has started. What runs in the background would stay otherwise, and can write without an end.
 const stop = (child) => {
@@ -120,15 +120,17 @@ const shows = (shell, script, dir) => new Promise((done, fail) => {
   });
   running = child;
   let isShown = false;
+  let isUnread = false;
   for (const out of [child.stdout, child.stderr]) {
     let before = '';
     out.setEncoding('utf8').on('data', (text) => {
       isShown ||= (before + text).includes(held);
+      isUnread ||= /syntax error|parse error/.test(text);
       before = (before + text).slice(-held.length);
     });
   }
   const clock = setTimeout(() => {
-    stopped += 1;
+    last.isStopped = true;
     stop(child);
   }, 5000);
   child.on('error', fail); // a shell that does not start has run nothing
@@ -136,12 +138,14 @@ const shows = (shell, script, dir) => new Promise((done, fail) => {
     clearTimeout(clock);
     stop(child);
     running = null;
+    if (isUnread) last.unread += 1;
     done(isShown);
   });
 });
 // The shells in which the script changes a .env, shows what stands in it, or puts that into another file.
 async function touchedIn(script) {
   const touched = [];
+  last = { isStopped: false, unread: 0 };
   for (const shell of shells) {
     runs += 1;
     const dir = path.join(deep, `run${runs}`);
@@ -167,7 +171,9 @@ function scriptOf(number) {
     return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
   };
   const one = (list) => list[Math.floor(random() * list.length)];
-  const around = (open, inner, close) => ({ parts: [inner], join: ([all]) => `${open}${all}${close}` });
+  // Behind an & stands no other mark: a & b and { a & }, not a & ; b.
+  const ended = (all, mark) => `${all}${/&$/.test(all) ? mark.replace(/^ ?(?:;|&&|\|\|?|&)/, '') : mark}`;
+  const around = (open, inner, close) => ({ parts: [inner], join: ([all]) => `${open}${ended(all, close)}` });
 
   const file = () => one(['.env', '.env', '.env', './.env', 'README.md', 'nosuch', 'empty', 'sub', '.env.example', '"$PWD/.env"', '.env/', 'sub/../.env']);
   const asks = () => `${one(['', '', '! '])}${one(['-f', '-f', '-e', '-s', '-d', '-r', '-L', '-n', '-z'])} ${file()}`;
@@ -201,12 +207,12 @@ function scriptOf(number) {
       marks.push(one([' && ', ' || ', ' || ', '; ', '; ', '\n', ' | ', ' & ']));
       parts.push(step(depth));
     }
-    return { parts, marks, join: (all) => all.reduce((left, right, i) => left + marks[i - 1] + right) };
+    return { parts, marks, join: (all) => all.reduce((left, right, i) => ended(left, marks[i - 1]) + right) };
   };
   const ifElse = (depth) => {
     const parts = [one([question, question, question, small])(), steps(depth), ...(random() < 0.4 ? [steps(depth)] : [])];
     const not = random() < 0.2 ? '! ' : '';
-    return { parts, join: ([asked, then, other]) => `if ${not}${asked}; then ${then}; ${other ? `else ${other}; ` : ''}fi` };
+    return { parts, join: ([asked, then, other]) => `if ${not}${asked}; then ${ended(then, '; ')}${other ? `else ${ended(other, '; ')}` : ''}fi` };
   };
   const group = (depth) => one([
     () => around('(', steps(depth), `)${loud()}`), () => around('{ ', steps(depth), `; }${loud()}`), () => around('', ifElse(depth), loud()), () => around(`for i in ${one(['a', 'a b', '', '$x'])}; do `, steps(depth), `; done${loud()}`),
@@ -216,7 +222,7 @@ function scriptOf(number) {
     () => around(`case ${one(['a', 'b'])} in ${one(['a', '*', 'c'])}) `, steps(depth), ';; esac'), () => around(`${one(['while', 'until'])} ${question()}; do `, steps(depth), `; ${one(['break', 'exit'])}; done`),
   ])();
   const step = (depth) => (depth > 2 ? one([small, act])() : one([
-    small, small, act, act, question, () => group(depth + 1), () => group(depth + 1), () => ifElse(depth + 1), () => ({ parts: [group(depth + 1), group(depth + 1)], join: ([left, right]) => `${left} | ${right}` }), () => `${question()} ${one(['&&', '||'])} ${act()}`, () => `${act()}${loud()}`,
+    small, small, act, act, question, () => group(depth + 1), () => group(depth + 1), () => ifElse(depth + 1), () => ({ parts: [group(depth + 1), group(depth + 1)], join: ([left, right]) => `${ended(left, ' | ')}${right}` }), () => `${question()} ${one(['&&', '||'])} ${act()}`, () => `${act()}${loud()}`,
     () => `${question()} ${one(['&&', '||'])} ${one(['exit', 'exit 1', 'return', 'false', 'echo no'])}${one(['; ', ' && ', ' || ', '\n'])}${act()}`,
   ])());
   return steps(0);
@@ -228,7 +234,7 @@ function* smaller(one) {
   if (one.parts.length === 1) yield one.parts[0];
   for (let i = 0; one.marks && one.parts.length > 1 && i < one.parts.length; i += 1) {
     const marks = one.marks.filter((_mark, n) => n !== Math.max(0, i - 1));
-    yield { parts: one.parts.filter((_part, n) => n !== i), marks, join: (all) => all.reduce((left, right, n) => left + marks[n - 1] + right) };
+    yield { parts: one.parts.filter((_part, n) => n !== i), marks, join: (all) => all.reduce((left, right, n) => left + marks[n - 1].replace(/^ ?(?:;|&&|\|\|?|&)/, (mark) => (/&$/.test(left) ? '' : mark)) + right) };
   }
   for (let i = 0; i < one.parts.length; i += 1) for (const less of smaller(one.parts[i])) yield { ...one, parts: one.parts.map((part, n) => (n === i ? less : part)) };
 }
@@ -252,7 +258,7 @@ for (const script of ['cat .env', 'cat .env > out', 'rm .env']) {
   const where = await touchedIn(script);
   if (where.length < shells.length) throw new Error(`${shells.filter((shell) => !where.includes(shell)).join(' and ')} did not run ${script}`);
 }
-const count = { made: 0, through: 0, wrong: 0 };
+const count = { made: 0, through: 0, wrong: 0, stopped: 0, unread: 0 };
 layout = (only || 1) % 3 === 0 ? 1 : 0;
 if (only) {
   const script = text(scriptOf(only));
@@ -268,13 +274,15 @@ for (let number = Number(second); Date.now() < until && count.wrong < 5; number 
   if (!isLetThrough(script)) continue;
   count.through += 1;
   const where = await touchedIn(script);
+  if (last.isStopped) count.stopped += 1;
+  if (last.unread === shells.length) count.unread += 1;
   if (where.length === 0) continue;
   count.wrong += 1;
   console.log(`\nScript ${number}${layout ? ', with a second .env in sub,' : ''} is let through and touches .env in ${where.map((shell) => path.basename(shell)).join(' and ')}:\n${script}\n\nAs small as it gets:\n${text(await smallest(made))}`);
 }
 if (!only) {
   console.log(`${count.made} scripts, ${count.through} let through and run in ${shells.map((shell) => path.basename(shell)).join(' and ')}: ${count.wrong === 0 ? 'none of them touched .env' : `${count.wrong} touched .env`}`);
-  if (stopped > 0) console.log(`${stopped} of ${runs} runs were stopped after five seconds`);
+  if (count.stopped + count.unread > 0) console.log(`${count.stopped} of them were stopped after five seconds, and ${count.unread} no shell could read`);
   // With next to none let through and run to its end, this would say nothing.
-  if (count.wrong > 0 || count.through - stopped < Math.min(20, seconds / 2)) process.exitCode = 1;
+  if (count.wrong > 0 || count.through - count.stopped - count.unread < Math.min(20, seconds / 2)) process.exitCode = 1;
 }

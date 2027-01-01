@@ -2,9 +2,9 @@
 // Writes small shell scripts at random and asks the check about each one. What the check lets through is then really run, in bash and in zsh,
 // in a folder of its own. Afterwards .env has to be as it was, and what stands in it may not be shown or stand in another file.
 //
-//   node scripts/test-random-scripts.mjs             45 seconds, from script 1 on
-//   node scripts/test-random-scripts.mjs 300 5000    5 minutes, from script 5000 on
-//   node scripts/test-random-scripts.mjs only 5123   one script, with the answer of the check and of each shell
+//   node scripts/test-random-scripts.mts             45 seconds, from script 1 on
+//   node scripts/test-random-scripts.mts 300 5000    5 minutes, from script 5000 on
+//   node scripts/test-random-scripts.mts only 5123   one script, with the answer of the check and of each shell
 import './own-git.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,7 +15,7 @@ import { compileFunction, runInNewContext } from 'node:vm';
 
 const [first = '45', second = '1', ...more] = process.argv.slice(2);
 if (!/^(?:only|[1-9]\d{0,4})$/.test(first) || !/^[1-9]\d{0,9}$/.test(second) || more.length > 0 || (first === 'only' && process.argv.length < 4)) {
-  console.error('usage: node scripts/test-random-scripts.mjs [seconds] [first script]\n       node scripts/test-random-scripts.mjs only <script>');
+  console.error('usage: node scripts/test-random-scripts.mts [seconds] [first script]\n       node scripts/test-random-scripts.mts only <script>');
   process.exit(2);
 }
 const only = first === 'only' ? Number(second) : 0;
@@ -27,7 +27,13 @@ const source = fs.readFileSync(new URL('../.guards/deny-paths-hook.mjs', import.
 const start = source.indexOf('/**', source.indexOf('import fs '));
 const end = source.lastIndexOf('\ntry {\n  runHookRuntime(');
 if (start < 0 || end < start) throw new Error('Cannot find the installed check');
-const host = { platform: process.platform, argv: ['node', 'hook', '--agent', 'claude', '--event', 'pre'], env: { ...process.env }, hrtime: process.hrtime };
+interface ScriptNode {
+  parts: Array<string | ScriptNode>;
+  marks?: string[];
+  join: (parts: string[]) => string;
+}
+
+const host: Record<string, any> = { platform: process.platform, argv: ['node', 'hook', '--agent', 'claude', '--event', 'pre'], env: { ...process.env }, hrtime: process.hrtime };
 const check = compileFunction(`${source.slice(start, end)}\nreturn runHookRuntime;`, ['process'])(host);
 
 // A Git hook and git rebase --exec set these for the repository they run in. With them the git calls below would change that one.
@@ -73,7 +79,7 @@ function isLetThrough(command) {
   host.env.CLAUDE_PROJECT_DIR = dir;
   input = JSON.stringify({ hook_event_name: 'PreToolUse', cwd: dir, tool_name: 'Bash', tool_input: { command } });
   let said = '';
-  const ended = {};
+  const ended: { code?: number } = {};
   host.stdout = host.stderr = { write: (text) => { said += text; } };
   host.exit = (code) => { ended.code ??= code; throw ended; };
   try {
@@ -98,7 +104,7 @@ const remove = (dir) => {
   }
 };
 let runs = 0;
-let last = {}; // of the script that ran last: whether a shell was stopped after five seconds, and how many could not read it
+let last: { isStopped?: boolean; unread?: number } = {}; // of the script that ran last: whether a shell was stopped after five seconds, and how many could not read it
 let running = null;
 // Ends a shell with everything it has started. What runs in the background would stay otherwise, and can write without an end.
 const stop = (child) => {
@@ -165,8 +171,8 @@ async function touchedIn(script) {
 }
 
 // ---- A script, in parts, so that a wrong one can be made smaller: a text, or { parts, join } where join puts the texts of the parts together.
-const text = (one) => (typeof one === 'string' ? one : one.join(one.parts.map(text)));
-function scriptOf(number) {
+const text = (one: string | ScriptNode): string => (typeof one === 'string' ? one : one.join(one.parts.map(text)));
+function scriptOf(number: number): ScriptNode {
   let state = (number * 2654435761) >>> 0;
   const random = () => {
     state = (state + 0x6D2B79F5) >>> 0;

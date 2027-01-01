@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // On the website a visitor types a command, and the check itself answers it in the browser. This asks that build of the check here,
 // without a browser, and holds its answers against those of the installed one:
-//   - the commands of hook-calls.json that test-hook-calls.mjs asks in its plain project, in the same project;
+//   - the commands of hook-calls.json that test-hook-calls.mts asks in its plain project, in the same project;
 //   - the examples of the page, which the installed check is asked as well, in a folder with the files of the page's project.
 // There is no git in a browser, and no rg. Where the answer hangs on them the website has to say so, and not give one.
 import './own-git.mjs';
@@ -18,7 +18,7 @@ const [part, parts] = (process.env.PART || '1/1').split('/').map(Number);
 const mine = (list) => list.filter((_one, i) => i % parts === part - 1);
 
 let wrong = 0;
-const is = (what, ok, detail = '') => {
+const is = (what: string, ok: unknown, detail: string = ''): void => {
   if (ok) return;
   wrong += 1;
   console.error(`WRONG: ${what} ${detail}`.trim());
@@ -32,10 +32,15 @@ const askWorker = (question) => {
   return heard;
 };
 // The page starts a Worker. This one gives no answer to one command, and fails when it is told to.
-const workers = [];
+const workers: any[] = [];
 const stuck = 'sleep 1';
 globalThis.Worker = class {
-  constructor(address) {
+  declare address: string;
+  declare fails?: boolean;
+  declare ended?: boolean;
+  declare onerror?: () => void;
+  declare onmessage?: (ev: { data: any }) => void;
+  constructor(address: string) {
     this.address = String(address);
     workers.push(this);
   }
@@ -58,10 +63,10 @@ const [stamp] = /\?v=\w+/.exec(fs.readFileSync(path.join(root, 'site/shell-check
 const { runHookRuntime } = await import(`../site/shell-check.js${stamp}`);
 const host = await import(`../site/shell-check-host.js${stamp}`);
 const { askTheCheck, examples, project } = await import(`../site/try-command.js${stamp}`);
-await import('../site/shell-check-worker.js');
+await import('../site/shell-check-worker.js' as string);
 
 // Every file under a folder, by its name from there. A link is { link: where it leads }.
-function filesIn(folder, files = {}, above = '') {
+function filesIn(folder: string, files: Record<string, any> = {}, above: string = ''): Record<string, any> {
   for (const entry of fs.readdirSync(path.join(folder, above), { withFileTypes: true })) {
     const name = above + entry.name;
     const file = path.join(folder, name);
@@ -73,8 +78,8 @@ function filesIn(folder, files = {}, above = '') {
 
 function askList(scratch) {
   const list = path.join(scratch, 'calls.json');
-  const made = spawnSync(process.execPath, [path.join(root, 'scripts/test-hook-calls.mjs'), '--list', list], { encoding: 'utf8', env: { ...process.env, TMPDIR: scratch } });
-  if (made.status !== 0) throw new Error(`test-hook-calls.mjs gave no list: ${made.stderr}`);
+  const made = spawnSync(process.execPath, [path.join(root, 'scripts/test-hook-calls.mts'), '--list', list], { encoding: 'utf8', env: { ...process.env, TMPDIR: scratch } });
+  if (made.status !== 0) throw new Error(`test-hook-calls.mts gave no list: ${made.stderr}`);
   const { project: shop, cases } = JSON.parse(fs.readFileSync(list, 'utf8'));
   const disk = host.diskOf(filesIn(shop));
   const calls = mine(cases);
@@ -145,7 +150,7 @@ async function askAsThePage() {
 
   workers[3].fails = true;
   await askTheCheck('cat .env');
-  delete globalThis.Worker;
+  delete (globalThis as any).Worker;
   const without = await askTheCheck('cat .env');
   is('a browser without workers gives no answer', without.verdict === 'none', without.verdict);
 }

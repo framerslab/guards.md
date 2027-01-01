@@ -19,7 +19,9 @@ test('long blocks preserve the text on either side, including when the end is sp
   for (const split of ['full', '16-byte']) assert.equal(runAgentosGuardStream(text, split).guardedOutput, expected);
 });
 
-async function readEvents(events, ending = '\n\n') {
+type SseEventPayload = Record<string, any>;
+
+async function readEvents(events: SseEventPayload[], ending: string = '\n\n'): Promise<any[]> {
   const input = new ReadableStream({
     start(controller) {
       for (const [i, event] of events.entries()) {
@@ -75,7 +77,7 @@ test('Chat text parts are complete when the last event holds no text', async () 
   assert.equal(output.flatMap(e => e.choices[0].delta.content).map(p => p.text).join(''), 'Before ghp_abcdefghij');
 });
 
-const gemini = (parts, finishReason) => ({ candidates: [{ index: 0, content: { role: 'model', parts }, finishReason }] });
+const gemini = (parts: any[], finishReason?: string) => ({ candidates: [{ index: 0, content: { role: 'model', parts }, finishReason }] });
 const partsOf = (events) => events.flatMap(e => e.candidates[0].content.parts);
 test('What Gemini thinks aloud never ends up in its answer', async () => {
   const parts = partsOf(await readEvents([
@@ -153,7 +155,7 @@ for (const delta of ['short', 'some words '.repeat(80)]) {
   });
 }
 
-for (const style of ['placeholder', 'category-tag', 'indexed-placeholder', 'mask', 'hash']) {
+for (const style of ['placeholder', 'category-tag', 'indexed-placeholder', 'mask', 'hash'] as const) {
   test(`The site uses ${style} for a whole answer and across chunks`, async () => {
     const text = 'First pat@example.test ' + keyParts.join('') + ' more'.repeat(75) + ' last pat@example.test';
     const expected = redactOnePass(text, { style });
@@ -178,9 +180,9 @@ test('A key or a password is never hashed: a short hash can be guessed back', ()
 
 test('Text in place of an object is refused or looked at, never let through', async () => {
   const guard = createGuardPipeline();
-  assert.throws(() => guard.guardToolCall('read_file', { path: '.env' }), /takes an object/);
-  await assert.rejects(() => guard.guardMemoryWrite('bob@acme.com'), /takes an object/);
-  assert.equal(guard.guardToolOutput('ask bob@acme.com').text, 'ask [EMAIL]');
+  assert.throws(() => (guard as any).guardToolCall('read_file', { path: '.env' }), /takes an object/);
+  await assert.rejects(() => (guard as any).guardMemoryWrite('bob@acme.com'), /takes an object/);
+  assert.equal((guard as any).guardToolOutput('ask bob@acme.com').text, 'ask [EMAIL]');
 });
 
 // A made-up key cut in two, in every kind of text a provider streams. It may come out in no event, whole or in halves.
@@ -218,7 +220,7 @@ test('The end of block 1 leaves block 10 alone', async () => {
 });
 
 test('Detectors in a shape that cannot be read are an error', () => {
-  for (const given of ['{"detectors":[]}', { detectors: [] }]) assert.throws(() => createGuardPipeline({ customDetectors: given }), /customDetectors takes/);
+  for (const given of ['{"detectors":[]}', { detectors: [] }]) assert.throws(() => createGuardPipeline({ customDetectors: given as any }), /customDetectors takes/);
 });
 
 test('Old addresses of the site lead to the new ones', async () => {
@@ -265,7 +267,7 @@ test('A preview, a copy on another address and the MCP server answer where they 
 });
 
 // Made-up sign-in tokens, as long as real ones get: many groups in the payload, or a signature of a 4096-bit key.
-const inPieces = (text, size) => {
+const inPieces = (text: string, size: number): string[] => {
   const pieces = [];
   let seed = 7;
   for (let i = 0; i < text.length;) {
@@ -394,7 +396,7 @@ test('Every function that the library exports stands in its types', () => {
 
 test('guardToolCall takes the arguments as text or as an object, and finds the file under any name', () => {
   const guard = createGuardPipeline({ repoRoot: '/work/app' });
-  const decide = (args, toolName = 'read_file') => guard.guardToolCall({ toolName, args });
+  const decide = (args: any, toolName: string = 'read_file') => guard.guardToolCall({ toolName, args });
   for (const args of [
     { path: '.env' }, { file: '.env' }, { filename: '.env' }, { paths: ['a.txt', '.env'] }, { path: ['.env'] }, { source: '.env', destination: 'x' }, { files: [{ name: '.env' }] },
     { command: 'cat .env' }, { cmd: ['cat', '.env'] }, { uri: 'file:/a/.env' }, { url: 'file:///work/app/%2eenv' }, { absolute_path: '/work/app/.env' },
@@ -440,7 +442,7 @@ test('A long value behind the name of a secret is taken out to its end', () => {
 const FIRST = `-----BEGIN ${'RSA PRIVATE KEY-----'}`;
 const LAST = FIRST.replace('BEGIN', 'END');
 const keyText = (lines) => Array.from({ length: lines }, (_, i) => 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQD1+/9x'.slice(i % 9).padEnd(64, 'aB3d')).join('\n');
-const sameInPieces = (text, expected) => {
+const sameInPieces = (text: string, expected: string): void => {
   assert.equal(redactOnePass(text), expected);
   assert.equal(redactOnSite(text), expected);
   assert.equal(runAgentosGuardStream(text, '16-byte').guardedOutput, expected);

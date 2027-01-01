@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // What the rules for actions do with the calls in action-calls.json. The library is asked about every call without a project, the check that
 // `init --hooks` installs about those with "hook": true or a "project". Exit 1 on a wrong answer.
-//   node scripts/test-action-calls.mjs             both
-//   node scripts/test-action-calls.mjs --library   the library alone
-//   node scripts/test-action-calls.mjs --part 1/4  every fourth call of the check
+//   node scripts/test-action-calls.mts             both
+//   node scripts/test-action-calls.mts --library   the library alone
+//   node scripts/test-action-calls.mts --part 1/4  every fourth call of the check
 import './own-git.mjs';
 import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -17,10 +17,31 @@ const { actionAnswer, commandsOfProgram, coveringAction, createGuardPipeline, pa
 const { rules, projects = {}, calls } = JSON.parse(fs.readFileSync(process.env.GUARDS_ACTION_CALLS || path.join(repo, 'scripts/action-calls.json'), 'utf8'));
 delete process.env.GUARDS_NON_INTERACTIVE; // here somebody can be asked
 
+interface ActionCallRow {
+  rules: string;
+  want: string;
+  command?: string;
+  tool?: string;
+  args?: any;
+  project?: string;
+  host?: string;
+  server?: string;
+  hook?: boolean;
+  os?: string[];
+  within?: number;
+  says?: string | string[];
+  saysNot?: string | string[];
+}
+
+interface ActionVerdict {
+  got: string;
+  reason: string;
+}
+
 let total = 0;
-const wrong = [];
-const said = (value) => (value === undefined ? [] : [].concat(value));
-const judge = (row, where, { got, reason }) => {
+const wrong: string[] = [];
+const said = (value: string | string[] | undefined): string[] => (value === undefined ? [] : ([] as string[]).concat(value));
+const judge = (row: ActionCallRow, where: string, { got, reason }: ActionVerdict): void => {
   total += 1;
   const call = row.command ?? `${row.tool} ${JSON.stringify(row.args)}`;
   const missing = got === row.want ? said(row.says).filter((text) => !reason.includes(text)) : [];
@@ -123,7 +144,7 @@ const payloads = {
   copilot: ({ toolName, toolArgs }, cwd) => ({ cwd, toolName: toolName === 'Bash' ? 'bash' : toolName, toolArgs: JSON.stringify(toolArgs) }),
   cursor: ({ toolArgs }, cwd) => ({ hook_event_name: 'beforeShellExecution', cwd, command: toolArgs.command }),
 };
-const askCheck = (row) => new Promise((resolve) => {
+const askCheck = (row: ActionCallRow): Promise<ActionVerdict> => new Promise<ActionVerdict>((resolve) => {
   const { dir, home } = placeFor(row);
   const agent = row.host || 'claude';
   const call = callOf(row);

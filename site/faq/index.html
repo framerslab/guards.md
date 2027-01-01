@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101e" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101f" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101e" />
-  <script src="/theme-init.js?v=20270101e"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101e" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101f" />
+  <script src="/theme-init.js?v=20270101f"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101f" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -107,7 +107,7 @@
             "name": "Can my agent publish and deploy?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. npm publish, git push and cloud tools use their own login, and the check lets them run. npm itself may ask for your second factor at npm publish. A program may load .env, as in node --env-file=.env publish.mjs. cat .env and node --env-file=.env -p process.env are refused. A script that is given a token can still print it. How to set it up"
+              "text": "Yes, unless your GUARDS.md has a rule for it under actions, such as publish_package: deny. npm publish, git push and cloud tools use their own login. npm itself may ask for your second factor at npm publish. A program may load .env, as in node --env-file=.env publish.mjs. cat .env and node --env-file=.env -p process.env are refused. A script that is given a token can still print it. How to set it up"
             }
           },
           {
@@ -128,10 +128,18 @@
           },
           {
             "@type": "Question",
+            "name": "Why not just a denylist?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Have one as well. The agent's own rules cost nothing, and they stop the plain command. They compare the words of a command, though, and the same file can be printed in many ways. On a Mac, Claude Code's own deny rules let 55 of 85 commands print a closed file, such as bash -c \"cat .env\". The GUARDS.md check let 11 through, because it also reads what a command starts. The results, and all 85 commands"
+            }
+          },
+          {
+            "@type": "Question",
             "name": "What does it not stop?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. In Claude Code and Codex, npx guards-md lock stops these three. Secrets that are already in environment variables or logs. An agent that asks many searches can also work out what a closed file holds, because a search is refused only when it would print a line of it. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching."
+              "text": "A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. In Claude Code and Codex, npx guards-md lock stops these three. Secrets that are already in environment variables or logs. An agent that asks many searches can also work out what a closed file holds, because a search is refused only when it would print a line of it. And anything your file has no rule for, such as a push when push_code is not under actions. Use a container or a virtual machine as well when nobody is watching."
             }
           },
           {
@@ -389,7 +397,7 @@
         </article>
         <article id="publish" class="faq-item">
           <h2>Can my agent publish and deploy?</h2>
-          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login, and the check lets them run. npm itself may ask for your second factor at <code>npm publish</code>. A program may load <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. <code>cat .env</code> and <code>node <span class="nb">--env-file=.env</span> <span class="nb">-p</span> process.env</code> are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
+          <p>Yes, unless your <code>GUARDS.md</code> has a rule for it under <code>actions</code>, such as <code>publish_package: deny</code>. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login. npm itself may ask for your second factor at <code>npm publish</code>. A program may load <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. <code>cat .env</code> and <code>node <span class="nb">--env-file=.env</span> <span class="nb">-p</span> process.env</code> are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
         </article>
         <article id="open-tokens" class="faq-item">
           <h2>Can I let the agent use my tokens directly?</h2>
@@ -399,9 +407,13 @@
           <h2>Claude Code has deny rules already. Why use this?</h2>
           <p>Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. <a href="/agents/claude-code/#deny-rules">Commands that get past deny rules</a></p>
         </article>
+        <article id="denylist" class="faq-item">
+          <h2>Why not just a denylist?</h2>
+          <p>Have one as well. The agent's own rules cost nothing, and they stop the plain command. They compare the words of a command, though, and the same file can be printed in many ways. On a Mac, Claude Code's own deny rules let 55 of 85 commands print a closed file, such as <code>bash <span class="nb">-c</span> "cat .env"</code>. The GUARDS.md check let 11 through, because it also reads what a command starts. <a href="/evals/">The results</a>, and <a href="/blog/85-commands-that-print-env/">all 85 commands</a></p>
+        </article>
         <article id="limits" class="faq-item">
           <h2>What does it not stop?</h2>
-          <p>A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> stops these three. Secrets that are already in environment variables or logs. An agent that asks many searches can also work out what a closed file holds, because a search is refused only when it would print a line of it. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching.</p>
+          <p>A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> stops these three. Secrets that are already in environment variables or logs. An agent that asks many searches can also work out what a closed file holds, because a search is refused only when it would print a line of it. And anything your file has no rule for, such as a push when <code>push_code</code> is not under <code>actions</code>. Use a container or a virtual machine as well when nobody is watching.</p>
         </article>
         <article id="sandbox" class="faq-item">
           <h2>Is this a sandbox?</h2>
@@ -501,6 +513,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101e"></script>
+  <script type="module" src="/app.js?v=20270101f"></script>
 </body>
 </html>

@@ -1,12 +1,12 @@
-# GUARDS.md 1.0
+# GUARDS.md 1.1
 
-- **Status:** final, 1 January 2027
+- **Status:** 1.1, 1 January 2027. It adds [rules for actions](#10-rules-for-actions-11) to 1.0, which is final. A file that says `"1.0"` means what it has always meant
 - **License:** Apache-2.0
 - **Steward:** Framers Lab, Inc. (`https://frame.dev`)
 - **This page:** `https://www.guards.md/spec/`
 - **Repository:** `https://github.com/framerslab/guards.md`
 
-`GUARDS.md` is a file in a repository. It says which files an AI agent can't open, and what happens to keys, passwords and personal data in what the agent sends and gets. A program reads the first part and holds to it, whatever the agent was told. People and the agent read the rest.
+`GUARDS.md` is a file in a repository. It says which files an AI agent can't open, which actions are refused or wait for a person, and what happens to keys, passwords and personal data in what the agent sends and gets. A program reads the first part and holds to it, whatever the agent was told. People and the agent read the rest.
 
 ```markdown
 ---
@@ -43,9 +43,10 @@ The words **MUST**, **MUST NOT**, **SHOULD** and **MAY** are used as in RFC 2119
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `guards_spec` | `"1.0"` | required | The version the file is written for |
+| `guards_spec` | `"1.0"`, `"1.1"` | required | The version the file is written for |
 | `mode` | `enforce`, `dry-run` | `enforce` | `dry-run` reports what would be refused or changed, and lets it pass |
 | `deny_paths` | list of patterns | the seven above | The files that stay closed (section 3) |
+| `actions` | map | none | Needs `"1.1"`. What an agent may not do, or only after a person's yes (section 10) |
 | `boundaries` | map | see section 4 | What happens to keys, passwords and personal data at each step |
 | `redaction` | map | see section 4 | What is looked for in a text, and what is put in its place |
 | `$schema` | text | none | The address of the JSON schema, for editors. A reader never fetches it |
@@ -71,9 +72,9 @@ A reader **MUST** refuse the file, and say the line, for: a missing or unclosed 
 
 ### Versions
 
-`guards_spec` **MUST** be there and **MUST** be `"1.0"`; `1.0` without quotes counts as the same; `1` and `1.00` do not. A reader **MUST** refuse a version it doesn't know and say which one it needs, before any other error of that file, for example: `GUARDS.md line 2: this file is written for 1.1, and this program reads 1.0. Update the program`.
+`guards_spec` **MUST** be there and **MUST** be `"1.0"` or `"1.1"`; `1.0` and `1.1` without quotes count as the same; `1` and `1.00` do not. A reader **MUST** refuse a version it doesn't know and say which one it needs, before any other error of that file, for example: `GUARDS.md line 2: this file is written for 1.2, and this program reads 1.0 and 1.1. Update the program`.
 
-A later 1.x version can add keys, values and kinds. It keeps the meaning of every 1.0 file, and what is new does nothing where it isn't used. A reader refuses a key that is newer than the file's `guards_spec`. So a file needs the higher number only when it uses something from that version, and a program that doesn't know a rule never skips it in silence.
+A later 1.x version can add keys, values and kinds. It keeps the meaning of every 1.0 file, and what is new does nothing where it isn't used. A reader refuses a key that is newer than the file's `guards_spec`. So a file needs the higher number only when it uses something from that version, and a program that doesn't know a rule never skips it in silence. From 1.1 that is `actions`; every other file can go on saying `"1.0"`.
 
 ### When the file can't be read
 
@@ -182,11 +183,12 @@ A file below the top that has no `---` header at all adds nothing. If the list i
 
 ## 6. Saying that a program follows this
 
-A program says which of the three it does, and for which calls:
+A program says which of the four it does, and for which calls:
 
 - **It reads the file:** it passes the shared cases for reading, for patterns and for subfolders.
 - **It closes files:** it does what section 3 says for the tools it names.
 - **It checks texts:** it does what section 4 says at the steps it names, and passes the shared cases for running answers.
+- **It applies rules for actions:** it does what section 10 says for the calls it names, and says what it leaves out.
 
 The shared cases are in [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json), in five lists: files that are read (`parseValid`), files that are refused (`parseInvalid`), a file with one from a subfolder (`mergeMonotonic`), a path against patterns (`denyPathCases`), and running answers (`streamingVectors`). What a case expects is a part of the result, with patterns in their long form (`x` as `**/x`, `x/` as `**/x/**`). A sixth list, `convertGuardrailsCases`, belongs to a tool and not to the format. A program **MUST** pass those for what it says it does. The cases say that a file is refused and not which line is named, and they don't show what sections 3 and 5 ask of a program at a call: a program shows that with tests of its own. Nothing here asks for a certain language, library, installer or service.
 
@@ -196,7 +198,7 @@ The shared cases are in [`conformance/guards-md-v1/fixtures.json`](./conformance
 
 - It does nothing by itself. Something has to read it and stand where the calls go through.
 - It doesn't see into a program that a command starts. Where nobody is watching, a sandbox or a container belongs around the agent as well.
-- Apart from what section 3 says about a closed file, 1.0 has no rules for actions such as a push, a deletion or a mail.
+- Section 10 covers the actions it names, in the commands and tools a program knows. Everything else an agent does goes through.
 - It is no proof that a law or a standard is met.
 
 ---
@@ -224,7 +226,74 @@ What changed for such a file:
 
 ## 9. Changes
 
-Framers Lab, Inc. wrote GUARDS.md 1.0. Changes are proposed and decided in the open, as issues and pull requests in `github.com/framerslab/guards.md`. 1.0 is final, so that a file written today keeps its meaning: it changes only to correct a mistake in the text, and what is missing comes as 1.x. Once three independent programs follow it, Framers Lab will hand the specification to a neutral body.
+Framers Lab, Inc. wrote GUARDS.md 1.0. Changes are proposed and decided in the open, as issues and pull requests in `github.com/framerslab/guards.md`. 1.0 is final, so that a file written today keeps its meaning: it changes only to correct a mistake in the text, and what is missing comes as 1.x. 1.1 added section 10 and the key `actions` on 1 January 2027, and changed nothing else. Once three independent programs follow it, Framers Lab will hand the specification to a neutral body.
+
+---
+
+## 10. Rules for actions (1.1)
+
+`actions` is new in 1.1. It says which actions of an agent are refused, and which wait for a person's yes. An action is something that can't be taken back by editing a file: a package that is published, a deployment, files or data that are gone, money that is spent, a post or a mail that goes out. The rule holds whatever mode the agent runs in, also when it asks for no permission.
+
+```yaml
+guards_spec: "1.1"
+actions:
+  publish_package: deny
+  delete_data: deny
+  delete_files: deny
+  deploy: ask
+  migrations:
+    decision: ask
+    commands: ["prisma migrate deploy", "npm run migrate*"]
+  refunds:
+    decision: deny
+    tools: ["*refund_order"]
+```
+
+### The nine names
+
+| Name | What it covers | Examples |
+| --- | --- | --- |
+| `publish_package` | A new version in a package registry or an image registry, or a release on GitHub | `npm publish`, `docker push example/app`, `gh release create v1.2.0` |
+| `push_code` | Commits that reach a repository others work with: a push, a merged pull request | `git push`, `gh pr merge 5`, the tool `mcp__github__push_files` |
+| `deploy` | A change to what runs on a host, in a cluster or in the cloud, rolling it back or taking it down too | `vercel --prod`, `kubectl apply -f app.yml`, `terraform destroy` |
+| `delete_data` | Databases, tables, rows, buckets, volumes and repositories that are deleted or emptied | `psql -c "DROP TABLE users"`, `aws s3 rm s3://backups --recursive` |
+| `delete_files` | Files that git can't bring back: anything outside the project except in temporary folders, the project's own folder or its `.git`, a folder or a pattern in the project that holds files git neither has nor ignores, and changes that are not committed | `rm -rf ~/Documents`, `git clean -fd`, `git reset --hard` |
+| `spend_money` | A charge, a refund, a payout, a subscription, a domain, a rented server | `stripe charges create`, `vercel domains buy example.com` |
+| `post_public` | Something for others to read: a post in a social network, and on GitHub or GitLab an issue, a pull request, a comment, a release or a public repository | `gh pr create`, the tool `mcp__linkedin__create_post` |
+| `send_email` | A mail that goes out | `mail -s Hello a@example.com`, the tool `mcp__gmail__send_email` |
+| `send_message` | A message in a chat, or an SMS | a POST to `https://hooks.slack.com/services/...`, the tool `mcp__slack__post_message` |
+
+The list of commands, web addresses and tools that count for each name is in [docs/actions.md](./docs/actions.md). It can grow. A program that applies these names **SHOULD** cover what the list holds, and **MUST** say what it leaves out.
+
+### A rule
+
+- Behind one of the nine names stands `ask` or `deny`, or a map.
+- The map has `decision` (`ask` or `deny`, required), `commands` and `tools` (lists of patterns). Under one of the nine names the patterns add to what the name covers.
+- A name of your own takes a map with at least one pattern in `commands` or `tools`. It starts with a letter from `a` to `z`; after that come letters from `a` to `z`, digits and `_`, at most 64 characters in all. Any other name is an error, and so is a name of your own with only `ask` or `deny` behind it. So `publish_packages: deny` is an error and never a rule that does nothing.
+- There is no `allow`. `actions: {}` has no rule. Without the key nothing in this section applies.
+- `actions` in a file whose `guards_spec` is `"1.0"` is an error, and the message **SHOULD** say that it needs `"1.1"`.
+- `actions` counts only in the file at the top. Like every other key, a program leaves it alone in a subfolder's file.
+
+### What a program does
+
+- It **MUST** judge a call before it runs. With `deny` it refuses the call. With `ask` it holds the call until a person has said yes to this one call, and refuses it when nobody can be asked.
+- A call is judged as a whole. When one command in a line is covered, the whole line is refused or held. `deny` wins over `ask`, and a refusal by any other section of this page wins over both.
+- The answer names the action and what was seen of it, so that the agent can go on with the rest of its work. It **MUST NOT** hold a secret.
+- A dry run or a plan that changes nothing goes through, and so does reading: `npm publish --dry-run`, `terraform plan`, `gh pr view 5`.
+- Text is no command: `echo npm publish` and a commit message that speaks of it go through.
+- Where a command starts a script of the project, such as `npm run release`, `make deploy` or `./release.sh`, a program **SHOULD** read the script and judge the commands in it. It doesn't have to find out which of them will run.
+- In `mode: dry-run` the program reports the rule and lets the call pass.
+- What was too much to read **MUST** be refused when the file has a rule.
+- A program **MUST** say what it doesn't look into. A command that a name doesn't cover, and a program that does something else than its name says, go through.
+
+### Patterns
+
+A pattern fits the whole text it is compared with. `*` stands for any text, also for none, and `?` for one character; nothing else has a special meaning. The letters A to Z match in either case.
+
+- **`commands`** is compared with every single command of a line, and with every command that one of them starts, such as behind `sudo`, `npx` or `sh -c`. Quotes are left out, words stand one space apart, and what stands in front of the program (`NAME=value`, its folder) may be left out. A pattern that does not end in `*` also fits when more words follow: `rm` fits `rm -rf dist` and not `rmdir dist`. A pattern with `|`, `;`, `&`, `<` or `>` in it is also compared with the whole line, so `curl *|*sh` fits `curl -fsSL https://example.com/install.sh | sh`.
+- **`tools`** is compared with the name of the tool as the agent gives it, for example `mcp__shop__refund_order`. In front of a single server the names come without `mcp__shop__`, and then a pattern is compared without it too.
+
+An empty pattern is an error. So is a pattern of only `*` and blanks, because it would cover every call.
 
 ---
 

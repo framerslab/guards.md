@@ -32,6 +32,8 @@ Of [85 commands that print a closed file](#close-the-files-to-scripts-too), 83 t
 
 **Or a container?** If your agent can do its work in a container that has no secrets in it, use that. What isn't in there can't be read. This is for the repository you work in every day, with the `.env` it needs to run. If nobody is watching the agent, use a container in any case, and this in it, because your project and its `.env` usually sit in the container too.
 
+**Publishing, pushing, deploying and deleting** can be refused too, or wait for your yes. That is a second list in the same file, [`actions`](#rules-for-actions).
+
 The same file is used in two other places:
 
 - **[MCP servers](#mcp-servers):** `npx mcp-guards wrap-config .mcp.json` puts a small program in front of each MCP server on your machine. It refuses a call that gives a closed file as a path, and takes secrets out of what comes back.
@@ -113,11 +115,44 @@ A wider list for unattended runs is in [`examples/prompts-off`](./examples/promp
 - a commit that is only known while the command runs: `git show $(git rev-parse x)` is judged by the files git tracks now;
 - questions about what is in a closed file: a search through a folder is refused only when it would print a line of one, and a search that only counts or names files can go through. An agent that asks many times can work out the text from the answers;
 - secrets that are already in environment variables, the keychain, shell history or logs;
-- anything that is not on the list: destructive commands, pushes, uploads.
+- anything your file has no rule for. For publishing, pushes, deployments and deletions there are [rules for actions](#rules-for-actions).
 
 One thing that surprises people: a command that prints or sources `.env` by name is refused (`source .env`, `npx dotenv -e .env`, `docker compose --env-file .env config`), while `node --env-file=.env server.js`, `npm start` and `npm test` run. A program that is started with `.env` can print what is in it, and the check doesn't read the program.
 
 In Claude Code and Codex, [`npx guards-md lock`](#close-the-files-to-scripts-too) closes the first three. For the rest, run the agent in a container or a virtual machine with only the repository mounted and the network limited. The agents' vendors say the same about their own no-prompt modes.
+
+---
+
+## Rules for actions
+
+With `actions` in `GUARDS.md` an agent can't publish a package, push, deploy or delete, or only after your yes. The rules hold with the prompts off too.
+
+```markdown
+---
+guards_spec: "1.1"
+actions:
+  publish_package: deny
+  delete_data: deny
+  delete_files: deny
+  push_code: ask
+---
+```
+
+This is what the agent gets back:
+
+```text
+$ npm publish
+GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.
+```
+
+- **`deny`** refuses the call. **`ask`** holds it until you have said yes to this one call. Where the agent has no way to ask, or nobody is there to answer, `ask` refuses.
+- **Nine names** are known: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email` and `send_message`. For anything else you write a rule of your own, with the commands or the tools it covers.
+- **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents` or `git reset --hard`.
+- **What goes through:** reading, dry runs and plans (`npm publish --dry-run`, `terraform plan`), a command that no name covers, and a program that does something else than its name says.
+- **Who applies the rules:** in version 1.6.0 the check that `npx guards-md init --hooks` sets up. The libraries for the other languages follow.
+- **With an older check in the project,** run `npx guards-md@latest sync` before you write the first rule. An older check doesn't know `"1.1"` and refuses every call.
+
+[docs/actions.md](./docs/actions.md) lists every command, web address and tool behind each name, and what goes through. How a rule is written is in [section 10 of the specification](./SPEC.md#10-rules-for-actions-11).
 
 ---
 
@@ -200,7 +235,7 @@ On Linux the rows are 83 and 83, 54 and 80, 8 and 7, 11 and 11, and 0. On Window
 | `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode, and the other agents it finds in the project or on your computer. `--all-agents` adds all of them, `--agent <names>` sets up those you name, `--git` adds a check before each commit. |
 | `npx guards-md doctor` | Says whether the check works, and which agents have it or have lost it. Ends with 1 when something is not in order. |
 | `npx guards-md lock` | Closes the files to scripts as well, in Claude Code and Codex. `lock --off` takes that out. [More](#close-the-files-to-scripts-too) |
-| `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. From 1.5.3 on, an older version leaves the check of a newer one alone, unless you add `--downgrade`. |
+| `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. From 1.6.0 on, an older version leaves the check of a newer one alone, unless you add `--downgrade`. |
 | `npx guards-md check .` | Looks for mistakes in every `GUARDS.md` of the repository. |
 | `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. `init --from-repo` puts them on the list. |
 | `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. Names what it could not take out, and ends with 1 then. |
@@ -278,9 +313,9 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: 
 | --- | --- | --- |
 | JavaScript | `npm install guards-sdk` | Node, Deno, Bun, Cloudflare Workers, browsers |
 | Python | `pip install guards-md` | [README](./packages/guards-md-py/README.md) |
-| Go | `go get guards.md@v1.5.3` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.5.3 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
-| Java, Kotlin, Scala | [guards-md-1.5.3.jar](https://github.com/framerslab/guards.md/releases/download/v1.5.3/guards-md-1.5.3.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
+| Go | `go get guards.md@v1.6.0` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.0 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
+| Java, Kotlin, Scala | [guards-md-1.6.0.jar](https://github.com/framerslab/guards.md/releases/download/v1.6.0/guards-md-1.6.0.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
 | .NET | `dotnet add package Guards.Md` | [README](./packages/guards-dotnet/Guards.Md/README.md) |
 | Ruby | `gem install guards-md` | [README](./packages/guards-rb/README.md) |
 | PHP | from [this repository](./packages/guards-php) | Not on Packagist yet |
@@ -304,7 +339,7 @@ With [pre-commit](https://pre-commit.com), a commit that holds a closed file or 
 ```yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.5.3
+    rev: v1.6.0
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit
@@ -323,7 +358,7 @@ repos:
 
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
-- **[228 shared test cases](./conformance/guards-md-v1/fixtures.json)** cover different parts of the format. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text also run the cases for running answers. Two cases test the converter alone.
+- **[268 shared test cases](./conformance/guards-md-v1/fixtures.json)** cover different parts of the format. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text also run the cases for running answers. Two cases test the converter alone.
 
 Programs that close files test the actual calls they cover separately. [Section 6 of the specification](./SPEC.md#6-saying-that-a-program-follows-this) explains what each program can claim.
 

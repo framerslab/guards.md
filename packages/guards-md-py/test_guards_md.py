@@ -386,7 +386,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             ver_buf = io.StringIO()
             with contextlib.redirect_stdout(ver_buf):
                 self.assertEqual(guards_md.main(["--version"]), 0)
-            self.assertEqual(ver_buf.getvalue().strip(), "1.5.3")
+            self.assertEqual(ver_buf.getvalue().strip(), "1.6.0")
 
             # Unknown --* flags fail closed across subcommands
             with contextlib.redirect_stderr(io.StringIO()):

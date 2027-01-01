@@ -281,7 +281,7 @@ echo "cat .env" &gt; r.sh &amp;&amp; sh r.sh
 printf "print(open('.env').read())" &gt; r.py &amp;&amp; python3 r.py</pre>
         </div>
         <p>Six of them run a script, three are programs that go through the folder by themselves, one packs up the whole folder, and one reads a hard link, which is a second name for the same file. The hook doesn't look inside a script, and it can't know what a program will open once it runs.</p>
-        <p>Take our own number with a grain of salt. The commands were written for GUARDS.md 1.3.2, which let 13 through. We've known the list since then and worked on the hook with it, so by now it's a regression test for us. The run above used 1.4.0. We asked 1.5.2, the current one, about the same 85 commands today, and it let the same 11 through.</p>
+        <p>Take our own number with a grain of salt. The commands were written for GUARDS.md 1.3.2, which let 13 through. We've known the list since then and worked on the hook with it, so by now it's a regression test for us. The run above used 1.4.0. We asked 1.5.2 about the same 85 commands on 1 January, and it let the same 11 through.</p>
         <p>With both agents you can set up the sandbox to refuse a file no matter which program tries to read it. We set that up by hand with the same files, and 8 commands still printed the <code>.env</code> because the folder also had that hard link to it. <code>npx <span class="nb">guards-md</span> lock</code> writes the list from GUARDS.md into the sandbox and looks for hard links too. With that on, none of the 85 commands printed the file on macOS, and none of the 83 on Linux.</p>
       </div>
     </section>

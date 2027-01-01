@@ -14,7 +14,7 @@ defmodule GuardsMd do
 
   These functions check only the names and text you supply. Your application
   enforces the mode and boundaries, checks resolved paths too, and refuses
-  access on errors. Text detectors follow the 1.5.3 rules.
+  access on errors. Text detectors follow the 1.6.0 rules.
   """
 
   alias GuardsMd.{ParseError, Parser, Patterns, Policy}

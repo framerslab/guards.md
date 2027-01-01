@@ -338,7 +338,7 @@
     },
     {
       "id": "invalid-later-version",
-      "markdown": "---\nguards_spec: \"1.1\"\n---\n",
+      "markdown": "---\nguards_spec: \"1.2\"\n---\n",
       "reason": "Written for a version this reader does not know"
     },
     {

@@ -9912,6 +9912,7 @@ function runHookRuntime(deps) {
       // command runs only when it did: in cd new && a; b that holds for a, and b can run where the shell was.
       const places = new Map([['', startDirs]]);
       const before = new Map();
+      const wasIn = new Map(); // the same for dirs: where the line is again when a cd new && ... has failed
       const placesWith = (scope, more) => {
         const now = inScope(places, scope);
         return now && more ? Array.from(new Set([...now, ...more])) : null;
@@ -9952,7 +9953,9 @@ function runHookRuntime(deps) {
       for (const c of commands) {
         if (prior && prior.then !== '&&') {
           for (const [scope, more] of before) places.set(scope, placesWith(scope, more));
+          for (const [scope, was] of wasIn) dirs.set(scope, was);
           before.clear();
+          wasIn.clear();
         }
         prior = c;
         const here = dirsOf(c.scope);
@@ -10052,12 +10055,20 @@ function runHookRuntime(deps) {
           if (there && isPlain && c.loops.length > 0) there = Array.from(new Set([...there, ...from(there)])); // the next round starts where this one ends
           if (there && (there.length === 0 || there.length > 200)) there = null;
           const isChained = Boolean(there) && isPlain && c.then === '&&' && c.joined !== '||'; // a || cd new && b: b can run without the cd
+          const isQuietSoFar = units.every((v) => /^(?:|cd|echo|printf|true|false|:|test|\[\[?|pwd|ls|cat|head|tail|grep|export|set|touch|exit|return|break|sleep)$/.test(v.head)); // nothing that makes folders
+          // A cd with an & in the line, with < or > or behind command can have moved another shell, or none.
+          const isHere = c.sure && !c.piped && c.then !== '|' && !run.isBackgrounded && /^(?:cd|chdir|pushd|popd|set-location)$/i.test(c.words.slice(c.front.length).find((w) => w.text !== 'builtin')?.text) && c.from.length === 0 && c.to.every((w) => w.text === '/dev/null');
           const isSure = Boolean(there) && c.sure && c.front.length === 0 && !c.piped && c.then !== '|' && c.from.length + c.to.length === 0 && !run.isBackgrounded && there.every(isFolder)
             && units.every((v) => /^(?:|cd|echo|printf|true|false|:|test|\[\[?|pwd|ls|cat|export|set|mkdir|touch|cp)$/.test(v.head));
           if (!isSure && isChained) before.set(c.scope, before.has(c.scope) ? placesWith(c.scope, before.get(c.scope)) : near);
           places.set(c.scope, isSure || isChained ? there : placesWith(c.scope, there));
-          if (next.length > 0) dirs.set(c.scope, c.sure && !c.piped && c.then !== '|' ? next : Array.from(new Set([...next, ...here])).slice(0, 20)); // a folder that is not there leaves the shell where it was
-          else if (made.length > 0) dirs.set(c.scope, made);
+          if (next.length > 0) dirs.set(c.scope, isHere ? next : Array.from(new Set([...next, ...here])).slice(0, 20)); // a folder that is not there leaves the shell where it was
+          else if (made.length > 0) {
+            const both = Array.from(new Set([...made, ...here])).slice(0, 20);
+            if (isQuietSoFar) wasIn.set(c.scope, wasIn.get(c.scope) || here); // nobody has made it, so the cd fails
+            else if (c.loops.length > 0) wasIn.set(c.scope, wasIn.get(c.scope) || both); // in an if it may not run at all
+            dirs.set(c.scope, c.joined === '||' ? both : made);
+          }
           else if (madeHere.length > 0 && c.then !== '&') dirs.set(c.scope, Array.from(new Set([...madeHere, ...here])).slice(0, 20));
           add({ head: 'cd' });
           continue;
@@ -11841,7 +11852,7 @@ function runHookRuntime(deps) {
         };
         if (goesByThem(u)) settle();
         // git clean takes what is there, so it is asked about every folder that the line can be in.
-        for (const dir of u.near && u.head === 'git' && u.own.some((w) => w.text === 'clean') ? new Set([...u.dirs, ...u.near.slice(0, 20)]) : u.dirs) {
+        for (const dir of u.head === 'git' && u.own.some((w) => w.text === 'clean') ? new Set([...u.dirs, ...(u.near || startDirs).slice(0, 20)]) : u.dirs) {
           vars = new Map(u.vars);
           check(u, dir);
         }

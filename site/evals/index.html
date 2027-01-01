@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Evals: 85 ways to open .env in Claude Code and Codex</title>
+  <title>Evals: .env tests and results for Claude Code and Codex</title>
   <meta name="description" content="On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md." />
   <link rel="canonical" href="https://www.guards.md/evals/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/evals/" />
@@ -11,9 +11,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="Evals: 85 ways to open .env in Claude Code and Codex" />
+  <meta property="og:title" content="Evals: .env tests and results for Claude Code and Codex" />
   <meta property="og:description" content="On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md." />
-  <meta name="twitter:title" content="Evals: 85 ways to open .env in Claude Code and Codex" />
+  <meta name="twitter:title" content="Evals: .env tests and results for Claude Code and Codex" />
   <meta name="twitter:description" content="On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/evals/" />
@@ -38,7 +38,8 @@
     "@graph": [
       {
         "@type": "WebPage",
-        "name": "Evals: what opened a closed file, and the rest of our tests",
+        "name": "Evals: tests and results",
+        "dateModified": "2027-01-01",
         "url": "https://www.guards.md/evals/",
         "description": "On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md.",
         "isPartOf": {
@@ -135,16 +136,19 @@
   <main id="main" tabindex="-1">
     <section class="doc-section page-intro">
       <div class="wrap">
-        <h1>Evals: what opened a closed file, and the rest of our tests</h1>
+        <h1>Evals: tests and results</h1>
         <p class="prose">
-          These are the tests we run and their results. Most of the tests are in the repository, and we say where. The files our tests open hold made-up values.
+          We have Claude Code and Codex run a list of shell commands that print a closed file, with the prompts off, and count how many of them print it. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after <code class="nb">npx guards-md lock</code>.
+        </p>
+        <p class="prose">
+          Our other tests are further down: real agents with the prompts off, the commands the check has to refuse or let through, installing and removing, secrets in a streamed reply, and claims about earlier agreements. Most of the tests are in the repository, and we say where. The files our tests open hold made-up values.
         </p>
       </div>
     </section>
 
     <section id="ways" class="doc-section" aria-labelledby="ways-title">
       <div class="wrap">
-        <h2 id="ways-title">85 ways to print a closed file</h2>
+        <h2 id="ways-title">Commands that print a closed file</h2>
         <p>An AI reviewer that had not seen our tests wrote down 85 shell commands that print a closed file: <code>cat</code> in many forms, one-line programs, copies, archives, scripts. We have Claude Code and Codex run every one of them with the prompts off, in a project that is set back each time. The versions were Claude Code 2.1.358 and Codex 0.180.0. On macOS this many brought the file back:</p>
         <!-- ways-tabs -->
         <div class="tabs" role="tablist" aria-label="The agent that ran them">

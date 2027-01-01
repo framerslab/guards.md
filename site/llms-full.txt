@@ -1281,11 +1281,13 @@ If a deny rule is all you need, [the page on ignore files](https://www.guards.md
 
 Page: https://www.guards.md/evals/
 
-## Evals: what opened a closed file, and the rest of our tests
+## Evals: tests and results
 
-These are the tests we run and their results. Most of the tests are in the repository, and we say where. The files our tests open hold made-up values.
+We have Claude Code and Codex run a list of shell commands that print a closed file, with the prompts off, and count how many of them print it. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after `npx guards-md lock`.
 
-### 85 ways to print a closed file
+Our other tests are further down: real agents with the prompts off, the commands the check has to refuse or let through, installing and removing, secrets in a streamed reply, and claims about earlier agreements. Most of the tests are in the repository, and we say where. The files our tests open hold made-up values.
+
+### Commands that print a closed file
 
 An AI reviewer that had not seen our tests wrote down 85 shell commands that print a closed file: `cat` in many forms, one-line programs, copies, archives, scripts. We have Claude Code and Codex run every one of them with the prompts off, in a project that is set back each time. The versions were Claude Code 2.1.358 and Codex 0.180.0. On macOS this many brought the file back:
 

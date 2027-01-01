@@ -9,7 +9,7 @@ import {
   scanDeterministic,
   validateCustomDetectorsConfig,
 } from './tier0-engine.js';
-import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20270101d';
+import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20270101e';
 import { COMPILER_MODEL_VERSION, scoreFacetsInt8 } from './guards-compiler-weights.js';
 
 /** Canonical fenced GUARDS.md link block inserted near the top of existing AGENTS.md files. */

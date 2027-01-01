@@ -4,7 +4,7 @@ defmodule GuardsMd.MixProject do
   def project do
     [
       app: :guards_md,
-      version: "1.5.2",
+      version: "1.5.3",
       elixir: "~> 1.15",
       description:
         "AI agent guardrails from a GUARDS.md file: says whether a path is closed, " <>

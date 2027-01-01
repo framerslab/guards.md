@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Run the installed commands in projects with their own settings and their own home folders.
+import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -619,7 +620,7 @@ group(() => {
   const own = 'read:\n  - CONVENTIONS.md\n';
   p.put(aider, own);
   p.cli('init', '--hooks');
-  is('the existing configuration stays as written', p.same(aider, own)); // C3
+  is('the existing configuration stays as written, and the key it does not set is ours', p.same(aider, `${own}# guards-md:start\nlint-cmd: "${lint}"\n# guards-md:end\n`), p.text(aider)); // C3
   p.put('GUARDS.md', policy(['**/.env', 'config/prod.yml']));
   const s = p.cli('sync');
   is('sync still updates the Aider ignore file', s.exit === 0 && p.text('.aiderignore').includes('config/prod.yml'), s.out); // C3
@@ -896,11 +897,12 @@ group(() => {
 group(() => {
   const p = place('Cursor, set up by 1.3.2');
   const line = 'node .guards/deny-paths-hook.mjs --agent cursor --event pre';
+  const isNew = (command) => command.startsWith('node -e "') && command.endsWith(`" ${line.slice('node '.length)}`);
   const old = Object.fromEntries(['beforeReadFile', 'beforeFileEdit', 'beforeShellExecution', 'beforeMCPExecution'].map((event) => [event, [{ command: line }]]));
   p.put(cursor, pretty({ version: 1, hooks: { ...old, beforeFileEdit: [{ command: line }, { command: './mine.sh' }] } }));
   p.cli('init', '--agent', 'cursor');
   const now = p.json(cursor).hooks;
-  is('each event Cursor has asks the check, and a check that cannot run refuses', ['preToolUse', 'beforeReadFile', 'beforeShellExecution', 'beforeMCPExecution'].every((event) => now[event]?.length === 1 && now[event][0].command === line && now[event][0].failClosed === true), p.text(cursor));
+  is('each event Cursor has asks the check, and a check that cannot run refuses', ['preToolUse', 'beforeReadFile', 'beforeShellExecution', 'beforeMCPExecution'].every((event) => now[event]?.length === 1 && isNew(now[event][0].command) && now[event][0].failClosed === true), p.text(cursor));
   is('only the user\'s own entry is left under the event Cursor does not have', JSON.stringify(now.beforeFileEdit) === '[{"command":"./mine.sh"}]', p.text(cursor));
   p.cli('uninstall');
   is('uninstall leaves the user\'s own entry', JSON.stringify(p.json(cursor)) === '{"version":1,"hooks":{"beforeFileEdit":[{"command":"./mine.sh"}]}}', p.text(cursor));
@@ -1013,6 +1015,14 @@ group(() => {
   is('the copy is the check, and the policy lies beside it', p.same(copy, p.bytes(hook)) && p.json(last)?.['GUARDS.md'] === p.text('GUARDS.md'), p.text(last));
   if (process.platform !== 'win32') {
     is('1.3.8 starts without a copy to go on from, so its line may not leave', ask('git switch old', p.dir, lineOf138).exit === 2);
+    // Cursor and the sessions of VS Code itself (tool_name) read their hooks again when the file goes, and would go on without any. Copilot CLI
+    // (toolName) keeps them for the session.
+    const other = (agent, input) => call(input, p.dir, `${line} ${hook} --agent ${agent} --event pre`).stdout;
+    const leave = { command: 'git switch old' };
+    is('Cursor may not leave by itself', /"permission":"deny"/.test(other('cursor', { hook_event_name: 'preToolUse', tool_name: 'Shell', tool_input: leave })));
+    is('Copilot may not in VS Code, and may in its command line', /Decision":"deny"/.test(other('copilot', { tool_name: 'run_in_terminal', tool_input: leave })) && /Decision":"allow"/.test(other('copilot', { toolName: 'bash', toolArgs: JSON.stringify(leave) })));
+    const approvedLine = p.groups(codex)[0]?.hooks[0]; // a person reads it, so it is short and knows no copy
+    is('Codex may not leave by itself', ask(leave.command, p.dir, approvedLine?.command).exit === 2);
     answers('on main', [['ls', 0], ['cat api/notes.txt', 2], ['git switch laxer', 2], ['git checkout -f old', 2], ['git checkout -B main old', 2], ['git rebase --onto old main', 2], ['rm -rf .git/guards', 2], [`echo x > ${copy}`, 2], [`cat ${copy}`, 0], ['git checkout old', 0], ['git bisect start HEAD old', 0], ['git switch old', 0]]);
     is('the policies of all folders are kept before the files go', Object.keys(p.json(last)).sort().join() === 'GUARDS.md,api/GUARDS.md,docs/GUARDS.md', p.text(last));
     fs.rmSync(p.file(last));
@@ -1023,6 +1033,8 @@ group(() => {
     p.git('checkout', '-q', 'old');
     answers('on the older branch', [['ls', 0], ['cat .env', 2], ['cat api/notes.txt', 2], ['cat docs/people.csv', 2], ['echo x > GUARDS.md', 2], [`cp README.md ${copy}`, 2], ['git switch laxer', 2], ['git switch older', 0], ['git switch main', 0], ['git switch -', 0]]);
     is('the check leaves nothing in the files of that branch', p.git('status', '--porcelain') === '', p.git('status', '--porcelain'));
+    const failed = ['ls', 'git switch main'].map((command) => ask(command, p.dir, approvedLine?.command));
+    is('Codex refuses each call there, because its line fails', approvedLine?.onFailure === 'block' && failed.every((r) => r.exit === 1 && /Cannot find module/.test(r.err)), failed[0].out);
     p.git('checkout', '-q', 'main');
     // Working trees of their own, one on the older branch and one with a rule more.
     const beside = path.join(p.home, 'beside');
@@ -1074,6 +1086,31 @@ group(() => {
   is('the preview names what it will take, and takes nothing', plan.includes(copy) && plan.includes(last) && p.has(copy) && p.has(last), plan);
   p.cli('uninstall');
   is('uninstall takes the copy along and leaves what is not ours', !p.has(copy) && !p.has(last) && p.has('.git/guards/mine.txt'));
+});
+
+if (process.platform !== 'win32') group(() => {
+  // The way back from a branch without the check may bring .claude/settings.json as the team has it, where Claude Code is not set up.
+  const p = place('the way back, with settings of the team');
+  const commit = (message) => { p.git('add', '-A'); p.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', message); };
+  p.git('init', '-q');
+  p.git('checkout', '-q', '-b', 'main');
+  p.put(claude, '{ "permissions": { "allow": ["Bash(npm test)"] } }\n');
+  commit('start');
+  p.git('branch', 'old');
+  p.cli('init', '--hooks', '--agent', 'cursor');
+  commit('the check');
+  const line = p.json(cursor).hooks.preToolUse[0].command;
+  p.git('checkout', '-q', '-b', 'bare');
+  p.put(cursor, '{ "version": 1, "hooks": {} }\n');
+  commit('no check for Cursor');
+  p.git('checkout', '-q', 'main');
+  const ask = (command) => p.run('/bin/sh', ['-c', line], p.dir, { CLAUDE_PROJECT_DIR: p.dir }, JSON.stringify({ hook_event_name: 'preToolUse', cwd: p.dir, tool_name: 'Shell', tool_input: { command } }));
+  ask('ls');
+  p.git('checkout', '-q', 'old');
+  const back = ask('git switch main');
+  is('Cursor may go back to the branch that starts its check', back.exit === 0, back.out);
+  const bare = ask('git switch bare');
+  is('and not to one whose Cursor settings do not start it', bare.exit === 2 && bare.out.includes(cursor), bare.out);
 });
 
 group(() => {
@@ -1490,6 +1527,12 @@ group(() => {
     p.put('.aider.conf.yml', conf);
     p.cli('init', '--agent', 'aider');
   }
+  const twice = clean.replace('# guards-md:end', 'lint-cmd: make lint\n# guards-md:end');
+  p.put('.aider.conf.yml', twice);
+  for (const args of [['sync'], ['sync', '--check'], ['doctor']]) {
+    const r = p.cli(...args);
+    is(`a lint-cmd of their own below ours in the block replaces it, and ${args.join(' ')} says so`, r.exit === 0 && p.same('.aider.conf.yml', twice) && r.out.includes('To add the check by hand: set lint-cmd to'), r.out);
+  }
   const without = clean.replace(/lint-cmd:.*\n/, 'lint-cmd: make lint\n');
   p.put('.aider.conf.yml', without);
   const r = p.cli('sync', '--check');
@@ -1593,11 +1636,83 @@ group(() => {
 });
 
 group(() => {
+  // Each key that a person sets is theirs, the other one stays ours, and what is missing then is said each time.
+  const p = place('a key of a person\'s own in the Aider settings');
+  const conf = 'model: local\n';
+  const read = 'read:\n  - GUARDS.md\n';
+  const command = `lint-cmd: "${lint}"\n`;
+  for (const [what, own, ours, missing] of [
+    ['a read', 'read:\n  - TEAM.md\n', command, 'put GUARDS.md under read.'],
+    ['a read that only a comment names GUARDS.md in', 'read: TEAM.md # not GUARDS.md\n', command, 'put GUARDS.md under read.'],
+    ['a read with GUARDS.md in it', 'read:\n- TEAM.md\n- GUARDS.md\n', command, ''],
+    ['a read in brackets over several lines', 'read: [\n"TEAM.md",\nGUARDS.md\n]\n', command, ''],
+    ['a lint-cmd', 'lint-cmd:\n  - "python: ruff"\n', read, `set lint-cmd to "${lint}" or call that from your own lint command.`],
+    ['a lint-cmd that starts the check', `lint-cmd: "ruff && ${lint}"\n`, read, ''],
+  ]) for (const end of ['\n', '\r\n']) {
+    const inLines = (text) => text.replaceAll('\n', end);
+    p.put(aider, inLines(conf));
+    p.cli('init', '--agent', 'aider');
+    p.put(aider, p.text(aider) + inLines(own));
+    const first = p.cli('sync');
+    is(`${what}: sync leaves that key to the person and keeps the other one`, first.exit === 0 && p.same(aider, inLines(`${conf}# guards-md:start\n${ours}# guards-md:end\n${own}`)), first.out + p.text(aider));
+    for (const args of [['sync'], ['sync', '--check'], ['doctor']]) {
+      const r = p.cli(...args);
+      is(`${what}: ${args.join(' ')} ${missing ? 'says what to add by hand' : 'has nothing to add'}, and it is no failure`, r.exit === 0 && (missing ? r.out.includes(`To add the check by hand: ${missing}`) : !/by hand/.test(r.out)), r.out);
+    }
+    is(`${what}: and so does the JSON`, p.cli('sync', '--check', '--json').json?.warnings.length === (missing ? 1 : 0));
+    p.cli('uninstall');
+    is(`${what}: uninstall leaves the rest byte for byte`, p.same(aider, inLines(conf + own)), p.text(aider));
+  }
+});
+
+group(() => {
+  // Behind a closing brace or a "..." line a line of ours would make the file invalid.
+  const p = place('Aider settings that nothing can follow');
+  const block = `# guards-md:start\nread:\n  - GUARDS.md\nlint-cmd: "${lint}"\n# guards-md:end\n`;
+  for (const [what, own, missing] of [
+    ['JSON with a read', '{\n"read": ["TEAM.md"],\n"model": "x"\n}\n', true],
+    ['JSON with a lint-cmd', '{\n"lint-cmd": "eslint"\n}\n', true],
+    ['JSON on one line behind a comment', '# team\n---\n{"model": "x"}\n', true],
+    ['JSON that has the check', `{"read": ["GUARDS.md"], "lint-cmd": "${lint}"}\n`, false],
+    ['an end mark behind a read', 'read: TEAM.md\n...\n', true],
+    ['an end mark and neither key', 'model: x\n...\n', true],
+  ]) for (const before of [own, own + block]) { // 1.5.1 wrote below some of them
+    p.put(aider, before);
+    for (const args of [['init', '--agent', 'aider'], ['sync'], ['sync', '--check'], ['doctor']]) {
+      const r = p.cli(...args);
+      is(`${what}: ${args.join(' ')} leaves the file as it was and ${missing ? 'says what to add by hand' : 'has nothing to add'}`, r.exit === 0 && p.same(aider, own) && r.out.includes('To add the check by hand: put GUARDS.md under read, and set lint-cmd to') === missing, r.out + p.text(aider));
+    }
+  }
+  const above = `${block}model: x\n...\n`;
+  p.put(aider, above);
+  is('an end mark below our block is in nobody\'s way', p.cli('sync').exit === 0 && p.same(aider, above) && !/by hand/.test(p.cli('doctor').out), p.text(aider));
+});
+
+group(() => {
+  const p = place('a byte order mark, another GUARDS file and a comment of their own in the Aider settings');
+  const marked = '\uFEFFlint-cmd: "ruff check"\nread: TEAM.md\n';
+  p.put(aider, marked);
+  p.cli('init', '--agent', 'aider');
+  is('a key behind a byte order mark is theirs', p.cli('sync').exit === 0 && p.same(aider, marked), p.text(aider));
+  p.put(aider, 'read: [TEAM_GUARDS.md]\n');
+  p.cli('sync');
+  is('a file whose name only ends in GUARDS.md is not the policy', p.cli('doctor').out.includes('put GUARDS.md under read'), p.cli('doctor').out);
+  p.put(aider, 'read: [TEAM.md, GUARDS.md]\n');
+  p.cli('init', '--agent', 'aider');
+  p.put(aider, p.text(aider).replace('# guards-md:start\n', '# guards-md:start\n# the lint command of the team stands here\n'));
+  const r = p.cli('sync', '--check');
+  is('a comment of their own between our marks is no fault', r.exit === 0 && !/by hand/.test(r.out) && p.cli('doctor').exit === 0, r.out);
+  p.put(aider, p.text(aider).replace('# guards-md:end', 'read: TEAM.md\n# guards-md:end'));
+  const s = p.cli('sync', '--check');
+  is('a read of their own between our marks that replaces the one above is no pass', s.exit === 1 && s.out.includes('has no GUARDS.md under read. There are lines of your own between the marks'), s.out);
+});
+
+group(() => {
   const p = place('quoted keys in the Aider settings');
   const own = '"read": [TEAM.md]\n\'lint-cmd\': eslint\n';
   p.put('.aider.conf.yml', own);
   const r = p.cli('init', '--agent', 'aider');
-  is('no key comes in twice, and the line to add is printed', p.same('.aider.conf.yml', own) && r.out.includes('already sets read or lint-cmd'), r.out);
+  is('no key comes in twice, and the line to add is printed', p.same('.aider.conf.yml', own) && r.out.includes('already sets read and lint-cmd'), r.out);
 });
 
 if (process.platform !== 'win32') group(() => { // links and modes work otherwise there

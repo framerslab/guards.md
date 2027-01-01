@@ -271,7 +271,7 @@
       "open_source": true,
       "requires_signup": false,
       "status": "approved",
-      "provenance": "PyPI Trusted Publisher / API Token (PEP 740, v1.4.0)",
+      "provenance": "PyPI upload from the release workflow, without an attestation (v1.4.0)",
       "repository": "https://github.com/framerslab/guards.md",
       "registry_url": "https://pypi.org/project/guards-md/1.4.0/",
       "download_url": "https://files.pythonhosted.org/packages/source/g/guards-md/guards_md-1.4.0.tar.gz",

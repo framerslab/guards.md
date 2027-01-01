@@ -11808,7 +11808,7 @@ const isThereItself = (at) => {
 };
 
 // Codex's settings with the lock in them: the profile's name above the first table, the profile itself at the end.
-function withCodexLock(text, file, paths, free, dir, here, keep) {
+function withCodexLock(text, file, paths, free, dir, here, keep, isClaudeLocked) {
   const { own: whole, blocks } = splitLockBlocks(text, file);
   // Behind a byte order mark, which a file has at its very start or not at all.
   const first = whole.startsWith('\uFEFF') ? '\uFEFF' : '';
@@ -11846,7 +11846,7 @@ function withCodexLock(text, file, paths, free, dir, here, keep) {
     // change neither. Named one by one: a pattern with "read" does not hold on Linux.
     // A copy that a build made of a GUARDS.md is not kept, since the next build has to be able to clear it away. Git knows a person's own.
     ...oneRuleEach([...['.guards', ...paths.files.filter((f) => !f.split('/').some((part) => SKIP_DIRS.has(part)) || isInGit(dir, f))].filter((f) => fs.existsSync(path.join(dir, f))).map((f) => `${JSON.stringify(f)} = "read"`),
-    ...AGENTS_OWN.filter((f) => isThereItself(path.join(dir, f)) && (own || isInGit(dir, f))).map((f) => `${JSON.stringify(f)} = "read"`),
+    ...AGENTS_OWN.filter((f) => (isThereItself(path.join(dir, f)) || (isClaudeLocked && f === LOCK_FILES.claude)) && (own || isInGit(dir, f))).map((f) => `${JSON.stringify(f)} = "read"`),
     // A commit needs .git. What git itself runs later, outside the sandbox, stays as it is: its hooks, and the file that says where they are.
     // In a linked checkout .git is a file that names a folder elsewhere. A line for something below a file keeps Codex's
     // sandbox on Linux from starting (bwrap.rs, plan_read_only_mount), and commits stay held back there in any case.
@@ -11951,7 +11951,7 @@ function planLock(dir, { agents, except, free }, note, keep) {
       } else {
         const text = readOwnText(file);
         plan.read.set(file, text);
-        plan.writes.push([file, withCodexLock(text || '', file, paths, free, dir, here, Boolean(keep))]);
+        plan.writes.push([file, withCodexLock(text || '', file, paths, free, dir, here, Boolean(keep), plan.done.includes('claude') || Boolean(note?.agents.includes('claude')))]);
         // Without a note, a file that holds nothing but the lock was made by it, as --off takes it to be.
         plan.note.codex = { created: note?.codex ? note.codex.created : text === null || (text.includes(LOCK_START) && withoutLockBlocks(text, file).trim() === '') };
       }
@@ -12078,7 +12078,7 @@ function keptByRules(dir) {
       return []; // not to be read as settings, by Claude Code either
     }
   });
-  return rules.map((rule) => /^Edit\((.+)\)$/.exec(String(rule))?.[1]).filter((at) => at && !/^(?:~|\/\/)/.test(at)).map((at) => at.replace(/\/\*\*$/, '').replace(/^(?:\.?\/)+/, '')).filter((at) => at && !/^!|[*?]/.test(at) && !at.split('/').includes('..'));
+  return rules.map((rule) => /^Edit\((.+)\)$/.exec(String(rule))?.[1]).filter((at) => at && !/^(?:~|\/\/)/.test(at)).map((at) => at.replace(/\/\*\*$/, '').replace(/^(?:\.?\/)+/, '')).filter((at) => at && !/[*?]/.test(at) && !at.split('/').includes('..'));
 }
 function emptyNames(dir) {
   const missing = new Set();
@@ -12167,7 +12167,7 @@ function tellGitAboutLock(dir, on, agents = [], isMade = false) {
 // end as if they had worked, and the next "git commit -a" puts the old one back (tried with git 2.50; merge, rebase, pull and reset stop
 // with an error). The note names these paths, and the check refuses such a switch.
 function held(agent, dir) {
-  const own = agent === 'claude' ? [...SANDBOX_NAMES, '.claude', ...keptByRules(dir)] : ['.codex', '.agents', '.guards', ...AGENTS_OWN];
+  const own = agent === 'claude' ? [...SANDBOX_NAMES, '.claude', ...keptByRules(dir).filter((at) => !at.startsWith('!'))] : ['.codex', '.agents', '.guards', ...AGENTS_OWN];
   const names = [...new Set(own)];
   return names.filter((name) => !names.some((other) => name.startsWith(`${other}/`))).sort();
 }
@@ -13174,7 +13174,7 @@ function cmdLock(args, off = false) {
   const cannotSplit = codexOn && !ownCodex ? pathsForCodex(plan.paths).filter((p) => !plan.paths.folders.includes(p) && !withoutOpen(p, plan.paths) && [...plan.paths.shown, ...plan.paths.certs].some((name) => closesName(p, name.replace(/\*/g, 'x')))) : [];
   say('Good to know:', [
     ...(plan.done.length > 0 && onDisk.length > 0 ? [`${diskAgents.length < plan.done.length ? `${AGENT_NAMES[diskAgents[0]]} on a Mac: ` : 'On a Mac '}${onDisk.length > 4 ? few(onDisk) : inWords(onDisk)} ${onDisk.length > 1 ? 'are' : 'is'} shut on the whole disk, in other projects and temporary folders too.`] : []),
-    ...(claudeOn && !plan.paths.allIn && plan.paths.shown.some((name) => !name.endsWith('.example')) ? [`Claude Code: a new template called ${inWords(plan.paths.shown.filter((name) => /^\.env\.\w+$/.test(name) && !name.endsWith('.example')))} stays shut until npx guards-md sync has run. .env.example opens at once.`] : []),
+    ...(claudeOn && !plan.paths.allIn && plan.paths.shown.some((name) => !name.endsWith('.example')) ? [`Claude Code: a new template called ${plan.paths.shown.filter((name) => /^\.env\.\w+$/.test(name) && !name.endsWith('.example')).join(' or ')} stays shut until npx guards-md sync has run. .env.example opens at once.`] : []),
     ...(claudeOn && plan.paths.allIn && plan.paths.shown.length > 0 ? ['Claude Code: a template that is made later in a folder below the top stays shut until npx guards-md lock is run again, because a whole folder is on the list. So does a public certificate that comes later anywhere but in site-packages or vendor.'] : []),
     ...(slowRules.length > 0 ? [`Claude Code: .claude/settings.json has ${slowRules.length} rules such as "${slowRules[0]}", and with its sandbox on they make each command and each file it opens slower. Those of guards-md itself go with npx guards-md sync: the check refuses such a call by itself.`] : []),
     ...(singles > 100 ? [`${count(singles)} files are shut one by one here, and ${process.platform === 'linux' ? 'on Linux that takes about a millisecond each before every command' : 'on a Mac every command of Claude Code starts later for it: by a tenth of a second with 100 files, by more than one with 300'}. A folder on the list counts as one.`] : []),

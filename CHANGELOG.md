@@ -2,7 +2,7 @@
 
 ## 1.4.0, 31 December 2026
 
-The check itself is the one of 1.3.6, so if you have that version there is nothing to bring up to date. **If you installed 1.3.5 or earlier:** run `npx guards-md@latest sync` and commit the change.
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.
 
 **New: `npx guards-md lock`** closes the files on your list to scripts too, in Claude Code and Codex.
 
@@ -11,18 +11,21 @@ The check reads the commands an agent asks for, so a script that the agent write
 - It is off until you run it. `init` does not turn it on.
 - It looks through the project first and prints what will stop working and what stays open, each with the line that changes it.
 - `--except "npm run dev"` lets one command through in Claude Code. `--free` opens commits, the network and the package caches in Codex.
-- `.env.example` and other templates stay open, and so do the public certificates that `pip` and others bring along. A second name for a listed file is shut, and so is what a listed link leads to.
-- It names what it can't close: a listed file that is committed, since `git show` prints git's own copy, and, on a Mac, a file listed by its path, since a program there can copy a whole folder with one system call. Files that are listed by name, such as `.env` and `*.pem`, stay shut in such a copy.
-- No command can delete or move a listed file. Some npm packages come with a `.env` of their own, and then `npm ci` stops half way. `lock` names them.
+- `.env.example` and other templates stay open, and so do the public certificates that `pip` and others bring along. A second name for a listed file is shut, and so is what a listed link leads to, and the copies that VS Code, Cursor and Claude Code keep of your files.
+- It names what it can't close: a listed file that is committed, since `git show` prints git's own copy, and, on a Mac, a file that opens in a copy of its whole folder.
+- No command can make, change, move or delete a listed file. Where a package comes with a `.env` of its own, or a Python virtualenv is called `.env`, it says so beforehand.
+- With the lock on, the check refuses a `git switch` that would change settings of the agent or of the editor. The sandbox keeps those as they are, and git would leave the old file there and say that it worked.
 - If your own Codex settings choose a permission profile, the lock is built on it, so your rules go on counting.
-- `sync` keeps it in line with the list, `doctor` says whether it is on and tries it in Codex, `lock --off` and `uninstall` give the settings files back as they were.
-- Where it cannot work it writes nothing and says why: Claude Code on Windows itself, and Linux without `bubblewrap` and `socat`.
+- `sync` keeps it in line with the list, `doctor` says whether it is on and in order, `lock --off` and `uninstall` give the settings files back as they were.
+- Where it cannot work it writes nothing and says why: Claude Code on Windows itself, Linux without `bubblewrap` and `socat`, a settings file that is in git, more single files than a sandbox takes.
 
 It does not cover MCP servers and hooks, which run outside the sandbox, and Codex with `--yolo`. [What to know before you turn it on](./README.md#close-the-files-to-scripts-too)
 
+We had Claude Code and Codex run 85 commands that print a closed file, with the prompts off. On a Mac 84 of them do with nothing installed, 11 with the check, 8 in either agent's own sandbox when it is set up by hand, and none with the check and the lock ([the list](./scripts/agents/ways.json), [the test](./scripts/agents/ways.mjs)).
+
 **`npx guards-md uninstall` takes out more.** MCP servers that `mcp-guards wrap-config` had put behind it start as before again, and `npx mcp-guards wrap-config .mcp.json --off` does the same by itself. It names what stays: `GUARDS.md`, and `guards-sdk` if you added it to your app.
 
-We had Claude Code and Codex run 85 commands that print a closed file, with the prompts off. With nothing installed 82 to 84 of them do, with the check 11, and with the check and the lock none ([the list](./scripts/agents/ways.json), [the test](./scripts/agents/ways.mjs)).
+**When git is slow,** `git show` of a commit is refused and can be tried again. Before, the check then looked only at the files that are there now.
 
 ## 1.3.7, 31 December 2026
 

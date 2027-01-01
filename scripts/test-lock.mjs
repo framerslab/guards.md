@@ -188,7 +188,7 @@ if (!onWindows) {
   const free = p.cli('lock', '--free');
   is('--free opens the network and commits in Codex', /\[permissions\.guards\.network\]\r?\nenabled = true/.test(p.read(CODEX)) && p.read(CODEX).includes('".git" = "write"'), free.out);
   // git runs what stands in .git/hooks, and .git/config says where it looks for them, at the person's next commit and outside the sandbox.
-  is('--free keeps the hooks of git and its config shut, and says so', ['".git/hooks" = "read"', '".git/config" = "read"', '".git/commondir" = "read"', '".git/modules" = "read"'].every((x) => p.read(CODEX).includes(x)) && /\.git\/hooks and \.git\/config stay shut, because git runs what stands there outside the lock/.test(free.out), `${free.out}\n${p.read(CODEX)}`);
+  is('--free keeps the hooks of git and its config shut, and says so', ['".git/hooks" = "read"', '".git/config" = "read"', '".git/commondir" = "read"', '".git/modules" = "read"'].every((x) => p.read(CODEX).includes(x)) && /\.git\/hooks, \.git\/config, \.git\/worktrees and \.git\/modules stay shut, because git runs what stands there outside the lock/.test(free.out), `${free.out}\n${p.read(CODEX)}`);
   // --free is read back from Codex's own file at every later run, so it needs a way back of its own.
   const shutAgain = p.cli('lock', '--no-free');
   is('--free says how it is taken back, and --no-free takes it back', /npx guards-md lock --no-free/.test(free.out) && shutAgain.exit === 0 && !/network|"\.git/.test(p.read(CODEX)) && !/--no-free/.test(shutAgain.out), `${shutAgain.out}\n${p.read(CODEX)}`);
@@ -1319,7 +1319,7 @@ if (!onWindows) {
   const q = p.cli('lock', '--agent', 'claude');
   is('Claude Code on a Mac: a name that is shut on the whole disk takes one line, for any number of files', q.exit === 0 && p.json(CLAUDE).sandbox.filesystem.denyRead.includes('/**/only.txt') && p.json(CLAUDE).sandbox.filesystem.denyRead.length < 6, q.out.slice(0, 600));
   p.put('GUARDS.md', policy('**/config.json'));
-  for (let i = 0; i < 1010; i += 1) p.put(`e${i}/config.json`, '');
+  for (let i = 0; i < 1010; i += 1) p.put(`${'long-'.repeat(20)}${i}/config.json`, '');
   const full = p.cli('lock', '--agent', 'claude');
   is('Claude Code on a Mac: with more paths than a command line takes it is not locked, and it says why', full.exit === 1 && /1,010 files here are on the list, and its sandbox on a Mac takes no more than about [\d,]+ with paths as long as these\./.test(full.out), full.out);
 }
@@ -1362,7 +1362,7 @@ if (!onWindows) {
   p.put(CLAUDE, '{\n  "model": "opus"\n}\n');
   spawnSync('git', ['add', '-f', CLAUDE], { cwd: p.dir });
   const r = p.cli('lock');
-  is('Claude Code is not locked where its file is in git, and it says what to do', r.exit === 1 && /Claude Code is not locked: \.claude\/settings\.local\.json is in git, .* git rm --cached \.claude\/settings\.local\.json/.test(r.out) && p.read(CLAUDE) === '{\n  "model": "opus"\n}\n', r.out);
+  is('Claude Code is not locked where its file is in git, and it says what to do', r.exit === 1 && /Claude Code is not locked: \.claude\/settings\.local\.json is in git, .*git rm --cached \.claude\/settings\.local\.json/.test(r.out) && p.read(CLAUDE) === '{\n  "model": "opus"\n}\n', r.out);
   is('and Codex is', /^Locked for Codex:/m.test(r.out) && codexRules(p.read(CODEX)).shut('.env'), r.out);
 }
 
@@ -1573,7 +1573,7 @@ if (!onWindows) {
   // command asks whether Codex's file is in git, which is after it has read Claude Code's.
   const p = place('meanwhile');
   const saved = '{"permissions":{"allow":["Bash(ls)"]}}';
-  fs.writeFileSync(path.join(p.home, 'bin/git'), `#!/bin/sh\ncase "$*" in *--error-unmatch*) [ -e "$HOME/once" ] || { : > "$HOME/once"; printf '%s' '${saved}' > .claude/settings.local.json; };; esac\nexec "${git}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(p.home, 'bin/git'), `#!/bin/sh\ncase "$*" in *--error-unmatch*config.toml*) [ -e "$HOME/once" ] || { : > "$HOME/once"; printf '%s' '${saved}' > .claude/settings.local.json; };; esac\nexec "${git}" "$@"\n`, { mode: 0o755 });
   const r = p.cli('lock');
   is('what an agent wrote into its settings while the command ran is not written over', r.exit === 1 && /\.claude\/settings\.local\.json changed while this ran, and what was written there meanwhile is left as it is\. Run this again\./.test(r.out) && p.read(CLAUDE) === saved, `${r.out}\n${p.read(CLAUDE)}`);
   is('the next run puts the lock in, and --off gives that file back', p.cli('lock').exit === 0 && p.json(CLAUDE).permissions.allow[0] === 'Bash(ls)' && p.json(CLAUDE).sandbox.enabled === true && p.cli('lock', '--off').exit === 0 && p.read(CLAUDE) === saved, p.read(CLAUDE));

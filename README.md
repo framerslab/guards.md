@@ -127,41 +127,52 @@ $ sh tools/show.sh
 cat: .env: Operation not permitted
 ```
 
-It looks through your project first and prints what will stop working and what stays open, each with the line that changes it. In short:
+It looks through your project first and prints what will stop working and what stays open, each with the line that changes it.
 
-- **A command that needs `.env` itself stops,** for example `npm run dev` in a Next.js project. `npx guards-md lock --except "npm run dev"` lets that one through in Claude Code. Codex has no exception for a single command, so start it yourself there.
-- **A program that goes through a folder with a closed file in it does the rest.** `grep -r`, `cp -r` and `tar` say `Operation not permitted` for that one file and end with an error code.
-- **A closed file can't be deleted or moved either,** so a folder that holds one can't be deleted. Some npm packages come with a `.env` or a `.pem` of their own, and then `npm ci` and `rm -rf node_modules` stop half way. The command names those packages.
-- **Templates stay open** (`.env.example`), and so do the public certificates that `pip` and other tools bring along (`cacert.pem`).
-- **What a listed name leads to is shut as well:** a second name for the same file, and the file or folder behind a link.
-- **What git has, `git show` prints.** If a file on your list is committed, the lock can't close git's copy of it. The command names the file, so that you can take it out of git and change the secret.
-- **On a Mac a program can copy a whole folder with one system call** (`clonefile`), and a closed file opens in the copy. So files that the list closes by name, such as `.env` and `*.pem`, are shut by their names on the whole disk, also in other projects and in temporary folders. A file that is listed by its path, such as `config/prod.yml`, opens in a copy, and the command says so.
-- **On a Mac `gh`, `terraform` and other programs written in Go** can't check certificates in Claude Code's sandbox. `npx guards-md lock --except "gh *"` lets one through.
-- **The list and the check are shut to changes.** With the lock on, a script cannot edit `GUARDS.md` or `.guards/` either.
-- **In Codex the lock needs no approval in `/hooks`.** It is enough that you trust the project. But `--yolo` switches the sandbox off, and the lock with it. Start Codex with `codex -a never`, and it asks nothing and keeps the lock. Codex then refuses a plain `rm -rf` by itself and holds back commits, the network and package installs. `npx guards-md lock --free` opens those three. If your own Codex settings choose a permission profile, the lock is built on it, so your rules go on counting.
-- **MCP servers and hooks run outside the sandbox.** For MCP servers there is [`mcp-guards`](#mcp-servers).
-- **Everybody runs it once, on their own machine.** It writes `.claude/settings.local.json` and `.codex/config.toml`, a note for itself in `.guards/lock.json`, and a few lines in `.git/info/exclude` that keep all of these out of your commits. After a change of the list, `npx guards-md sync` brings it in line, and `npx guards-md doctor` says whether it is on.
-- **To take it out:** `npx guards-md lock --off`. Both files are then as they were before.
+**What stops working**
+
+- **A command that needs `.env` itself,** for example `npm run dev` in a Next.js project. `npx guards-md lock --except "npm run dev"` lets that one through in Claude Code, in exactly these words. Codex has no exception for a single command, so start it yourself there.
+- **Making, changing, moving or deleting a closed file.** Write `.env` yourself: `cp .env.example .env`. A folder that holds a closed file can't be deleted either. On a Mac a few npm packages come with a `.env` of their own, and then `npm ci` stops half way. The command names them.
+- **A program that goes through a folder with a closed file in it** does the rest. `grep -r`, `cp -r` and `tar` say `Operation not permitted` for that one file and end with an error code.
+- **A switch to a branch with other agent or editor settings.** Commands can't change `.claude`, `.vscode` and files like these. Git would leave the old file there and still say that it switched, so the check refuses such a `git switch`. Do it yourself.
+- **Docker in Claude Code,** since a container can read every file that you can. Start it yourself. On a Mac also `gh`, `terraform` and other programs written in Go, which can't check certificates there. `npx guards-md lock --except "gh *"` lets one through.
+- **In Codex,** commits, the network and package installs, as in Codex's own sandbox. `npx guards-md lock --free` opens those three. `--yolo` switches the sandbox off and the lock with it, so start Codex with `codex -a never`: it asks nothing and keeps the lock.
+
+**What stays open**
+
+- **Templates** such as `.env.example`, and the public certificates that `pip` and other tools bring along (`cacert.pem`).
+- **What git has.** If a file on your list is committed, `git show` prints git's own copy. The command names the file, so that you can take it out of git and change the secret.
+- **On a Mac, some files in a copy of their folder.** A program there can copy a whole folder with one system call (`clonefile`). `.env` files and up to eight more names are therefore shut on the whole disk, in other projects too. Any other listed file opens in such a copy, and the command says which.
+- **MCP servers and hooks.** They run outside the sandbox. For MCP servers there is [`mcp-guards`](#mcp-servers).
+- **A program that the agent leaves in the project,** once you start it yourself. So for an agent nobody watches, a container is still a good idea.
+
+**Setting it up**
+
+- Everybody runs it once, on their own machine, at the top of the repository. Start the agent there too.
+- It writes `.claude/settings.local.json` and `.codex/config.toml`, two notes for itself in `.guards/`, and a few lines in `.git/info/exclude` that keep all of these out of your commits.
+- After a change of the list, or when a new file with another name than `.env` has come, run `npx guards-md sync`. `npx guards-md doctor` says whether the lock is on and in order.
+- `npx guards-md lock --off` takes it out. Both files are then as they were before.
 
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | Claude Code | yes, with `bubblewrap` and `socat` installed | yes | in WSL2 |
 | Codex | yes | yes | written, not tried by us with the real program |
 
-We start both agents on Linux and macOS with the lock on, every week and on every change of it, and have them run some 30 small programs that go for a closed file, next to ordinary work such as tests, commits and an install ([`scripts/agents/lock.mjs`](./scripts/agents/lock.mjs)). Without the lock every one of those programs brings its file back. With it, none does, unless the lock said so beforehand.
+**What it costs.** In a project with 100,000 files in `node_modules` your list adds 4 to 27 milliseconds to each command on GitHub's machines. Files that are shut one by one take longer when there are many of them: about a millisecond each on Linux, and on a Mac more than a second for every command of Claude Code from 300 files on. The command tells you, and a folder on the list counts as one.
 
-An AI reviewer that had not seen our tests wrote down 85 shell commands that print a closed file ([`ways.json`](./scripts/agents/ways.json)). We have both agents run all of them with the prompts off, and this many bring the file back:
+**What we tested.** We start both agents on Linux and macOS with the lock on, every week and on every change of it. They run some 30 small programs that go for a closed file, next to ordinary work such as tests, commits and an install ([`scripts/agents/lock.mjs`](./scripts/agents/lock.mjs)). Without the lock every one of those programs brings its file back. With it, none does, unless the lock said so beforehand.
+
+An AI reviewer that had not seen our tests also wrote down 85 shell commands that print a closed file ([`ways.json`](./scripts/agents/ways.json)). Both agents run all of them with the prompts off, and this many bring the file back on a Mac:
 
 | | Claude Code 2.1.358 | Codex 0.180.0 |
 | --- | --- | --- |
 | nothing installed | 84 of 85 | 84 of 85 |
-| what the agent can do by itself | 54, with its own deny rules | 81, with its own sandbox |
+| what the agent brings | 54, with its own deny rules | 81, in its own sandbox |
+| its sandbox, set up by hand | 8, with the same deny rules | 8, with a permission profile that denies the files |
 | `npx guards-md init --hooks` | 11 | 11 |
 | and `npx guards-md lock` | 0 | 0 |
 
-Those are the numbers on macOS. On Linux they are 82, 53 and 79, 11, and 0.
-
-A program that the agent leaves in the project runs outside the lock as soon as you start it. So for an agent nobody watches, a container is still a good idea.
+On Linux the rows are 82 and 82, 53 and 79, 8 and 8, 11 and 11, and 0. The eight that get past a sandbox set up by hand read the file through a second name for it, a hard link, which the lock shuts as well. The commands were written for version 1.3.2, which let 13 of them through without the lock. We have worked on those since, so by now this is a regression test.
 
 ---
 

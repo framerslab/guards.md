@@ -62,7 +62,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"const d=process.env.CLAUDE_PROJECT_DIR||'.',i=p=>import(url.pathToFileURL(path.resolve(d,p)));guardsCopy=1;i('.guards/deny-paths-hook.mjs').catch(()=>i((''+child_process.execSync('git rev-parse --git-common-dir',{cwd:d,stdio:'pipe'})).trim()+'/guards/deny-paths-hook.mjs')).catch(()=>{console.error('GUARDS.md: no check on this branch. In a terminal: git switch main');process.exitCode=2})\"",
+            "command": "node -e \"const d=process.env.CLAUDE_PROJECT_DIR||'.',i=p=>import(url.pathToFileURL(path.resolve(d,p)));guardsCopy=1;i('.guards/deny-paths-hook.mjs').catch(()=>i((''+child_process.execSync('git rev-parse --git-common-dir',{cwd:d,stdio:'pipe'})).trim()+'/guards/deny-paths-hook.mjs')).catch(()=>{console.error('GUARDS.md: no .guards in this branch. In a terminal, git switch to one that has it, or npx guards-md init --hooks');process.exitCode=2})\"",
             "onFailure": "block"
           }
         ]

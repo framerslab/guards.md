@@ -107,6 +107,12 @@ if (process.argv[2] === '--list') {
   fs.writeFileSync(process.argv[3], JSON.stringify({ project, cases }));
   process.exit(0);
 }
+// The folder goes when the run ends, a stopped run included. KEEP=1 leaves it, for a look inside.
+process.on('exit', () => {
+  if (process.env.KEEP) return;
+  try { fs.rmSync(path.dirname(project), { recursive: true, force: true, maxRetries: 3 }); } catch { /* A file still in use on Windows: the answer of the run counts. */ }
+});
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(128 + os.constants.signals[signal]));
 // rg itself says which files a type holds; without rg on the machine such a search is refused.
 if (spawnSync('rg', ['--version']).status === 0) shell('rg -uu -t js KEY deep', 'allowed');
 

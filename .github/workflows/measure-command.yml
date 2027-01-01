@@ -1,0 +1,23 @@
+name: Measure command
+on:
+  push:
+    branches: ['measure/**']
+permissions:
+  contents: read
+jobs:
+  command:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest, windows-latest] } }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: node scripts/test-lock.mjs
+        if: always()
+      - if: always() && runner.os != 'Windows'
+        run: node scripts/test-install.mjs
+      - run: node scripts/test-own-files.mjs
+        if: always()

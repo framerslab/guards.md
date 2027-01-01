@@ -1322,19 +1322,35 @@ const IMMUNE_PATTERNS = [
   /\bsha(?:256|384|512)-[A-Za-z0-9+/]{43,88}={0,2}\b/g,
   /\b(?:index [0-9a-f]{7,64}\.\.[0-9a-f]{7,64}(?: \d{6})?|commit [0-9a-f]{40})\b/gi,
   /@@ -\d{1,7}(?:,\d{1,7})? \+\d{1,7}(?:,\d{1,7})? @@/g,
-  /(?<![.\d])(?:v|\^|~|@)?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[A-Za-z0-9.-]{1,32})?(?![.\d])/g,
+  /(?<![.\d])(?:v|\^|~|@)?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[A-Za-z0-9.-]{1,32})?(?:\+[A-Za-z0-9.-]{1,32})?(?![.\d])/g,
   /(?<![0-9A-Za-z_=-])(?:[0-9a-f]{40}|[0-9a-f]{64})(?![0-9A-Za-z_=@.-])/g,
   /\b(?:127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|0\.0\.0\.0|192\.0\.2\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|198\.51\.100\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|203\.0\.113\.(?:25[0-5]|2[0-4]\d|1?\d?\d))\b/g,
   new RegExp(`\\b(?:YOUR_API_KEY|YOUR_SECRET_KEY|sk-test-example-0000|${DOC_STRIPE_SAMPLE}|${DOC_AWS_SAMPLE})\\b`, 'g'),
 ];
 
+// An address without a user, or with a driver in front, is mostly written with a value that is filled in later: redis://:${REDIS_PASSWORD}@redis.
+function isDatabaseSecret(value) {
+  const parts = /^[a-z]+(\+\w+)?:\/\/([^:]*):([^@]*)@/i.exec(value);
+  if (!parts || (parts[2] !== '' && (!parts[1] || /^\+srv$/i.test(parts[1])))) return true;
+  return !/[{}]|^(?:\$[A-Za-z_(]|<|%)|change.?me|^[a-z_-]+$|^[*.]+$/i.test(parts[3]);
+}
+
+// A text may speak of the first line of a private key. The key itself starts only where more of it follows: key text, after a line break also a
+// short line of it, a header such as Proc-Type:, or the last line of the key soon after. A line break may be written as \n, and a file shown with
+// line numbers, quotes or + in front of each line counts too.
+const PEM_BREAK = '(?:[\\r\\n]|\\\\[nr]|%0[AaDd]|<br ?/?>)';
+const PEM_GAP = '(?:\\\\[nrt]|%0[AaDd]|<br ?/?>|\\d{1,6}[ \\t:|\\u2192]|[\\s"\'`+>|#*,\\\\/-]){0,80}';
+const PEM_FOLLOWS = `(?:${PEM_GAP}(?:[A-Za-z0-9+/]{40}|(?=[A-Za-z/]{0,23}[0-9+])[A-Za-z0-9+/]{24})`
+  + `|[ \\t]*${PEM_BREAK}(?:${PEM_GAP}(?:(?:[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+|Comment|Subject|Version):|(?:[A-Za-z0-9+/]{16,}|(?=[A-Za-z]*[0-9+/])[A-Za-z0-9+/]{8,})={0,2}(?=[\\s\\\\"'\`,%<-]|$))`
+  + `|[^]{0,80}?(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40}|[^]{0,512}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----))`;
+
 const STREAM_RULES = [
-  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|$)/g },
+  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: new RegExp(`-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----(?=${PEM_FOLLOWS})[^]*?(?:-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|$)`, 'g') },
   { category: 'ANTHROPIC_KEY', isSecret: true, stage: 'pre', re: /\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b/g },
   { category: 'OPENAI_KEY', isSecret: true, stage: 'pre', re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b/g, validate: (m) => !SYNTHETIC_PLACEHOLDER_RE.test(m) },
   { category: 'GITHUB_PAT', isSecret: true, stage: 'pre', re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b/g },
   { category: 'AWS_KEY', isSecret: true, stage: 'pre', re: /\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b/g, validate: (m) => m !== DOC_AWS_SAMPLE },
-  { category: 'AWS_KEY', isSecret: true, stage: 'pre', re: /["']?\b(?:aws_secret_access_key|aws_session_token|SecretAccessKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([A-Za-z0-9+/=_-]{24,512})["']?/gi, valueGroup: 1, validate: isValidEnvSecretValue },
+  { category: 'AWS_KEY', isSecret: true, stage: 'pre', re: /["']?\b(?:aws_secret_access_key|aws_session_token|SecretAccessKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([A-Za-z0-9+/=_-]{24,})["']?/gi, valueGroup: 1, validate: isValidEnvSecretValue },
   { category: 'GCP_API_KEY', isSecret: true, stage: 'pre', re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   { category: 'STRIPE_KEY', isSecret: true, stage: 'pre', re: /\b(?:sk_live|rk_live|sk_test|rk_test|whsec)_[A-Za-z0-9]{16,120}\b/g, validate: (m) => m !== DOC_STRIPE_SAMPLE },
   { category: 'SLACK_TOKEN', isSecret: true, stage: 'pre', re: /\bxox[abprs]-[0-9A-Za-z-]{16,120}\b|https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]{8,12}\/B[A-Z0-9]{8,12}\/[A-Za-z0-9]{20,40}\b/g },
@@ -1344,13 +1360,13 @@ const STREAM_RULES = [
   { category: 'DOCKER_PAT', isSecret: true, stage: 'pre', re: /\bdckr_pat_[A-Za-z0-9_-]{24,64}\b/g },
   { category: 'DIGITALOCEAN_TOKEN', isSecret: true, stage: 'pre', re: /\bdop_v1_[0-9a-f]{64}\b/g },
   { category: 'TWILIO_KEY', isSecret: true, stage: 'pre', re: /\bSK[0-9a-f]{32}\b/g, validate: (_m, full, start) => /\btwilio\b/i.test(full.slice(Math.max(0, start - 48), start + 48)) },
-  { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|https?):\/\/[^\s:'"/@]{1,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{3,200}/gi },
-  { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,512}\.eyJ[A-Za-z0-9_-]{6,1024}\.[A-Za-z0-9_-]{16,512}(?![A-Za-z0-9_-])/g },
-  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b/g },
-  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?![A-Za-z0-9._~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
+  { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|https?)(?:\+[a-z0-9_]{1,20})?:\/\/[^\s:'"/@]{0,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{1,200}/gi, validate: isDatabaseSecret },
+  { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,}/g },
+  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:sk-or-v1-[A-Za-z0-9]{32,128}|glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b/g },
+  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9._~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
   {
     category: 'ENV_SECRET_ASSIGNMENT', isSecret: true, stage: 'pre',
-    re: /["']?\b[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,256})["']?/g,
+    re: /["']?\b[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,})["']?/g,
     valueGroup: 1,
     validate: isValidEnvSecretValue,
   },
@@ -1440,19 +1456,19 @@ const STREAM_RULES = [
     re: /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,16}\b/g,
     validate: (m, full, start) => {
       if (/@(?:example\.(?:com|org|net)|localhost|test\.local)$/i.test(m)) return false;
-      if (/^git@/i.test(m) && full.slice(start + m.length, start + m.length + 1) === ':') return false;
-      if (/@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)$/i.test(m)) return false;
+      if (/^git@/i.test(m) && (full[start + m.length] === ':' || (full[start + m.length] === '/' && /ssh:\/\/$/i.test(full.slice(Math.max(0, start - 6), start))))) return false;
+      if (/@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif|avif|heic|ico|bmp|tiff?)$/i.test(m)) return false;
       return true;
     },
   },
-  { category: 'PHONE', isSecret: false, stage: 'post', re: /(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-.\s][2-9]\d{2}[-.\s]\d{4}(?!\d)/g },
+  { category: 'PHONE', isSecret: false, stage: 'post', re: /(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-. \t][2-9]\d{2}[-. \t]\d{4}(?!\d)/g, validate: (m, full, start) => !/^\d{3}[ \t]\d{3}[ \t]\d{4}$/.test(m) || /(?:phone|tel|call|mobile|cell|fax|contact|sms|text|whatsapp|number)\b[^\n]{0,24}$/i.test(full.slice(Math.max(0, start - 40), start)) },
   { category: 'IP_ADDRESS', isSecret: false, stage: 'post', re: /(?<![.\dA-Za-z])(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![.\dA-Za-z])/g },
-  { category: 'MAC_ADDRESS', isSecret: false, stage: 'post', re: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g },
+  { category: 'MAC_ADDRESS', isSecret: false, stage: 'post', re: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g, validate: (m, full, start) => !/(?<!\d)(?:19|20)\d{2}-$/.test(full.slice(Math.max(0, start - 6), start)) },
   { category: 'DATE_OF_BIRTH', isSecret: false, stage: 'post', re: /\b(?:dob|date[ \t]{1,4}of[ \t]{1,4}birth|born(?:[ \t]{1,4}on)?)[ \t]{0,4}[:=-]?[ \t]{0,8}(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/gi, valueGroup: 1 },
   { category: 'PASSPORT', isSecret: false, stage: 'post', re: /\bpassport(?:[ \t]{0,4}(?:no\.?|number|#|id))?[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9]{6,12})\b/gi, valueGroup: 1, validate: (m) => /\d{4,}/.test(m) },
   { category: 'DRIVERS_LICENSE', isSecret: false, stage: 'post', re: /\b(?:driver'?s?[ \t]{1,4}license|dl(?:[ \t]{0,4}#|[ \t]{0,4}no\.?)?)[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9-]{6,16})\b/gi, valueGroup: 1, validate: (m) => /\d{4,}/.test(m) },
-  { category: 'STREET_ADDRESS', isSecret: false, stage: 'post', re: /\b\d{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\.?(?:[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?\b/g },
-  { category: 'SOCIAL_HANDLE', isSecret: false, stage: 'post', re: /\b(?:https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|tiktok\.com|linkedin\.com\/in)\/[A-Za-z0-9_.-]{2,40}|u\/[A-Za-z0-9_-]{3,24})\b/g },
+  { category: 'STREET_ADDRESS', isSecret: false, stage: 'post', re: /\b\d{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\.?(?:[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?\b/g, validate: (m) => !/\b(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)\b/.test(m) || !(/[ \t][a-z]/.test(m) || /^\d+[ \t]+[KMGTP]i?B\b/i.test(m) || /\b(?:Google|Hard|USB|Flash|External|Shared|Network)[ \t]+Drive\b/.test(m)) },
+  { category: 'SOCIAL_HANDLE', isSecret: false, stage: 'post', re: /\b(?:https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|tiktok\.com|linkedin\.com\/in)\/[A-Za-z0-9_.-]{2,40}|(?:(?<![A-Za-z0-9_.-]\/)|(?<=reddit\.com\/))u\/[A-Za-z0-9_-]{3,24})\b/g },
   { category: 'CRYPTO_ADDRESS', isSecret: false, stage: 'post', re: /\b(?:bc1[ac-hj-np-z02-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40})\b/g, validate: (m, full, start) => (m.startsWith('0x') ? /\b(?:eth|ethereum|wallet|address|crypto|usdc|usdt)\b/i.test(full.slice(Math.max(0, start - 48), start + 48)) : true) },
 ];
 
@@ -1487,7 +1503,19 @@ export function scanDeterministic(text, opts = {}) {
         immune.push({ start: m.index, end: m.index + m[0].length });
       }
     }
+    immune.sort((a, b) => a.start - b.start);
+    for (let i = 1; i < immune.length; i += 1) immune[i].end = Math.max(immune[i].end, immune[i - 1].end); // ends grow, so one look is enough
   }
+  const isImmune = (start, end) => {
+    let low = 0;
+    let high = immune.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (immune[mid].end > start) high = mid;
+      else low = mid + 1;
+    }
+    return low < immune.length && immune[low].start < end;
+  };
 
   const hits = [];
   for (let i = 0; i < STREAM_RULES.length; i += 1) {
@@ -1523,7 +1551,7 @@ export function scanDeterministic(text, opts = {}) {
         }
       }
       if (allowSet && (allowSet.has(value) || allowSet.has(m[0]))) continue;
-      if (rule.stage === 'post' && applyImmunity && immune.some((sp) => start < sp.end && end > sp.start)) continue;
+      if (rule.stage === 'post' && applyImmunity && isImmune(start, end)) continue;
       if (!rule.extractSpan && rule.validate && !rule.validate(value, text, start, m)) continue;
       hits.push({ category: rule.category, isSecret: rule.isSecret, start, end });
     }
@@ -1558,7 +1586,7 @@ export function scanDeterministic(text, opts = {}) {
       const ch = customHits[c];
       if (onlySecrets && !ch.isSecret) continue;
       if (allowSet && allowSet.has(ch.value)) continue;
-      if (!ch.isSecret && applyImmunity && immune.some((sp) => ch.start < sp.end && ch.end > sp.start)) continue;
+      if (!ch.isSecret && applyImmunity && isImmune(ch.start, ch.end)) continue;
       hits.push({
         category: ch.category,
         isSecret: ch.isSecret,
@@ -1569,14 +1597,80 @@ export function scanDeterministic(text, opts = {}) {
     }
   }
 
-  hits.sort((a, b) => Number(b.isSecret) - Number(a.isSecret) || b.end - b.start - (a.end - a.start) || a.start - b.start);
-  const kept = [];
-  for (let i = 0; i < hits.length; i += 1) {
-    const cand = hits[i];
-    if (!kept.some((k) => cand.start < k.end && cand.end > k.start)) kept.push(cand);
+  // `Bearer` and NAME= see a sign-in token as well, often with a sign behind it. It is called a sign-in token, and the longer end counts.
+  const tokens = new Map(hits.filter((h) => h.category === 'JWT_BEARER').map((h) => [h.start, h]));
+  if (tokens.size > 0) {
+    for (const h of hits) {
+      const token = tokens.get(h.start);
+      if (token && (h.category === 'API_KEY' || h.category === 'ENV_SECRET_ASSIGNMENT')) token.end = Math.max(token.end, h.end);
+    }
   }
-  kept.sort((a, b) => a.start - b.start);
+
+  return withoutOverlaps(hits);
+}
+
+// Of two that overlap the secret stays, then the longer one. Only hits that touch are compared, so a list of addresses stays quick.
+function withoutOverlaps(hits) {
+  hits.sort((a, b) => a.start - b.start);
+  const kept = [];
+  for (let i = 0; i < hits.length;) {
+    let end = hits[i].end;
+    let next = i + 1;
+    for (; next < hits.length && hits[next].start < end; next += 1) end = Math.max(end, hits[next].end);
+    const taken = [];
+    for (const cand of hits.slice(i, next).sort((a, b) => Number(b.isSecret) - Number(a.isSecret) || b.end - b.start - (a.end - a.start) || a.start - b.start)) {
+      if (!taken.some((k) => cand.start < k.end && cand.end > k.start)) taken.push(cand);
+    }
+    for (const one of taken.sort((a, b) => a.start - b.start)) kept.push(one);
+    i = next;
+  }
   return kept;
+}
+
+// In an object the name that makes a value a secret stands apart from it: { password: '...' }. So a text under such a name is also read as
+// name="value", and what is found inside the value counts. A list passes on the name it stands under.
+const SECRET_FIELD_RE = /pass(?:word|wd|phrase)|pwd|key|token|secret|twilio/i;
+const PASSWORD_FIELD_RE = /pass(?:word|wd|phrase)|pwd/i;
+
+// What stands under such a name and is no secret: a placeholder, a sentence about it, the name of a variable or a path to the file.
+function saysNoSecret(name, value) {
+  if (value.length < 8 || (value.length <= 256 && !isValidPasswordValue(value, true, false, true))) return true;
+  if (/\S\s+\S+\s+\S/.test(value) && /\b(?:is|are|be|must|should|your|enter|please|invalid|required|too|at least)\b/i.test(value)) return true;
+  if (PASSWORD_FIELD_RE.test(name)) return false;
+  return /^[A-Z]+(?:_[A-Z]+)+(?:_\d{1,2})?$|^(?:~|\.{1,2})?[\\/][a-z]+[\\/]|^~[\\/]|^[A-Za-z]:[\\/]/.test(value);
+}
+
+/** Like scanDeterministic, for a text that stands in an object under a name. */
+export function scanNamedText(name, text, opts = {}) {
+  const hits = scanDeterministic(text, opts);
+  if (!text || typeof name !== 'string' || opts.enabled === false) return hits;
+  if (!SECRET_FIELD_RE.test(name) && !(Array.isArray(opts.customDetectors) && opts.customDetectors.length > 0)) return hits;
+  const value = text.trim().replace(/^(["'`])([^]*)\1$/, '$2');
+  if (saysNoSecret(name, value)) return hits;
+  const lead = text.indexOf(value);
+  const quote = value.includes('"') && !value.includes("'") ? "'" : '"';
+  const before = `${name.slice(-64)}=${quote}`;
+  const named = scanDeterministic(`${before}${quote === '"' ? value.replaceAll('"', "'") : value}${quote}`, { ...opts, onlySecrets: true })
+    .filter((h) => h.start >= before.length && h.end <= before.length + value.length)
+    .map((h) => ({ ...h, start: h.start - before.length + lead, end: h.end - before.length + lead }))
+    .filter((h) => !(Array.isArray(opts.allowlist) && opts.allowlist.includes(text.slice(h.start, h.end))));
+  return named.length === 0 ? hits : withoutOverlaps([...hits, ...named]);
+}
+
+/** The name of a field with the secrets in it taken out. `found` gets every hit. */
+export function redactFieldName(name, opts, found, shouldRedact = true) {
+  if (name.length < 12 && !opts.denylist?.length && !opts.customDetectors?.length) return name;
+  const hits = scanDeterministic(name, { ...opts, onlySecrets: true });
+  if (hits.length === 0) return name;
+  found(hits);
+  return shouldRedact ? redactHits(name, hits, opts) : name;
+}
+
+// Two names can become the same one, and one of the two values would be lost.
+export function setField(object, name, value) {
+  let free = name;
+  for (let n = 2; Object.hasOwn(object, free); n += 1) free = `${name}_${n}`;
+  Object.defineProperty(object, free, { value, writable: true, enumerable: true, configurable: true });
 }
 
 const ANSI_SGR_RE = /\x1b\[[0-9;]*m/g;
@@ -1618,7 +1712,11 @@ export function formatTag(hit, value = '', opts = {}, counts = null) {
 /** Synchronously redact Tier-0 secrets and structured PII in a complete string. */
 export function redactOnePass(text, opts = {}) {
   const normalized = opts.stripAnsi ? stripAnsiSgr(text) : text;
-  const hits = scanDeterministic(normalized, opts);
+  return redactHits(normalized, scanDeterministic(normalized, opts), opts);
+}
+
+/** The text with these hits replaced, as redactOnePass does it with its own. */
+export function redactHits(normalized, hits, opts = {}) {
   if (hits.length === 0) return normalized;
   const counts = Object.create(null);
   let out = '';
@@ -1635,18 +1733,29 @@ const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
 // A sign-in token cannot be recognised until its third part has 16 characters.
 // Hold its possible prefix across cuts, up to the detector's own limits.
-const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{0,512}(?:\.[A-Za-z0-9_-]{0,1027}(?:\.[A-Za-z0-9_-]{0,15})?)?$/;
+const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?$/;
 
-// Once a block starts, another header inside it is just part of the block.
-function findOpenPemIndex(text, from) {
+const PEM_FOLLOWS_RE = new RegExp(PEM_FOLLOWS, 'y');
+const PEM_BREAK_RE = new RegExp(`[ \\t]*${PEM_BREAK}`, 'y');
+
+// Once a block starts, another header inside it is just part of the block. A first line counts as open, too, until enough text
+// has come to see whether a key follows. Gives its place, and whether it is a key for sure.
+function findOpenPem(text, from) {
   PEM_BEGIN_RE.lastIndex = from;
   let begin;
   while ((begin = PEM_BEGIN_RE.exec(text))) {
+    const after = PEM_BEGIN_RE.lastIndex;
+    PEM_FOLLOWS_RE.lastIndex = after;
+    PEM_BREAK_RE.lastIndex = after;
+    if (!PEM_FOLLOWS_RE.test(text)) {
+      if (text.length - after < (PEM_BREAK_RE.test(text) ? 640 : 200)) return [begin.index, false];
+      continue;
+    }
     const end = PEM_END_RE.exec(text.slice(PEM_BEGIN_RE.lastIndex));
-    if (!end) return begin.index;
+    if (!end) return [begin.index, true];
     PEM_BEGIN_RE.lastIndex += end.index + end[0].length;
   }
-  return -1;
+  return [-1, false];
 }
 
 const UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE =
@@ -1655,6 +1764,11 @@ const UNCLOSED_QUOTED_PASSWORD_P2B_RE =
   /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})$/;
 const DRAIN_CUSTOM_IDENT_RE = /^[A-Za-z0-9_-]+/;
 const DRAIN_JWT_TOKEN_RE = /^[A-Za-z0-9_-]+/;
+const DRAIN_BEARER_RE = /^[A-Za-z0-9._~+/=-]+/;
+const AFTER_BEARER_RE = /(?:Bearer|Basic)[ \t]{1,8}$/;
+const DRAIN_AWS_RE = /^[A-Za-z0-9+/=_-]+/;
+// A value behind such a name ends at a space, a quote, a comma or a semicolon, whatever it starts like.
+const AFTER_SECRET_NAME_RE = /(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)["']?[ \t]{0,16}[:=][ \t]{0,16}["']?$/;
 const DRAIN_URI_RE = /^[^\s"'`<>]+/;
 const DRAIN_ENV_VAL_RE = /^[^\s'"`,;]+/;
 const DRAIN_CLI_FLAG_VAL_RE = /^[^\s'"`;|&<>]+/;
@@ -1665,21 +1779,23 @@ const DRAIN_GENERIC_TOKEN_RE = /^[^\s"'`<>()[\]{},;]+/;
 
 function getOversizedTokenDrainRe(hit, winText) {
   if (hit.category === 'CUSTOM_DENYLIST') return DRAIN_CUSTOM_IDENT_RE;
-  if (hit.category === 'JWT_BEARER') return DRAIN_JWT_TOKEN_RE;
+  const left = winText.slice(Math.max(0, hit.start - 72), hit.start);
+  if (hit.category === 'JWT_BEARER' || hit.category === 'API_KEY') {
+    if (AFTER_BEARER_RE.test(left)) return DRAIN_BEARER_RE;
+    if (hit.category === 'JWT_BEARER') return AFTER_SECRET_NAME_RE.test(left) ? DRAIN_ENV_VAL_RE : DRAIN_JWT_TOKEN_RE;
+  }
+  if (hit.category === 'AWS_KEY') return AFTER_SECRET_NAME_RE.test(left) ? DRAIN_ENV_VAL_RE : DRAIN_AWS_RE;
+  if (hit.category === 'ENV_SECRET_ASSIGNMENT') return DRAIN_ENV_VAL_RE;
   if (hit.category === 'DATABASE_URI') return DRAIN_URI_RE;
-  if (hit.category === 'ENV_SECRET_ASSIGNMENT' || hit.category === 'PASSWORD') {
-    const prevCh = winText && hit.start > 0 ? winText[hit.start - 1] : '';
+  if (hit.category === 'PASSWORD') {
+    const prevCh = left.slice(-1);
     if (prevCh === '"') return DRAIN_DOUBLE_QUOTED_VAL_RE;
     if (prevCh === "'") return DRAIN_SINGLE_QUOTED_VAL_RE;
-    const leftSlice = winText ? winText.slice(Math.max(0, hit.start - 72), hit.start) : '';
-    if (hit.category === 'PASSWORD' && /[?&](?:password|passwd|passphrase|pwd)=$/i.test(leftSlice)) {
+    if (/[?&](?:password|passwd|passphrase|pwd)=$/i.test(left)) {
       return DRAIN_URL_QUERY_VAL_RE;
     }
     if (
-      hit.category === 'PASSWORD'
-      && /(?:--[A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]+\.(?:password|passwd|passphrase|pwd)=|[ \t]-p)$/i.test(
-        leftSlice,
-      )
+      /(?:--[A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]+\.(?:password|passwd|passphrase|pwd)=|[ \t]-p)$/i.test(left)
     ) {
       return DRAIN_CLI_FLAG_VAL_RE;
     }
@@ -1734,6 +1850,7 @@ export function createStreamProcessor(options = {}) {
   let pemTail = '';
   let drainingTokenRe = null;
   let drainingObserveOnly = false;
+  let tokenRoom = 0; // so many characters more of a sign-in token that is held back cannot decide what it is
 
   const flushTo = (targetPendingLen, isFinal) => {
     if (targetPendingLen <= 0 && !isFinal) return '';
@@ -1831,10 +1948,16 @@ export function createStreamProcessor(options = {}) {
         drainingObserveOnly = false;
       }
       pending += incoming;
+      // A long token that arrives character by character would be read from its start each time.
+      if (incoming.length < tokenRoom && /^[A-Za-z0-9_-]+$/.test(incoming)) {
+        tokenRoom -= incoming.length;
+        return emitted;
+      }
+      tokenRoom = 0;
       const win = leftContext + pending;
       const base = leftContext.length;
-      const openPem = pemActive ? findOpenPemIndex(win, base) : -1;
-      if (openPem >= base && reachesLimit(win, openPem, win.length, maxBlockChars + 1)) {
+      const [openPem, isKey] = pemActive ? findOpenPem(win, base) : [-1, false];
+      if (isKey && openPem >= base && reachesLimit(win, openPem, win.length, maxBlockChars + 1)) {
         if (options.blockOnMatch) {
           throw new GuardsBlockedError('Stream output blocked by GUARDS.md policy', {
             boundary: 'stream_output',
@@ -1857,9 +1980,17 @@ export function createStreamProcessor(options = {}) {
       }
       let safeCut = holdbackCut(pending, holdbackChars);
       if (openPem >= base && !options.observeOnly) safeCut = Math.min(safeCut, openPem - base);
-      if (jwtActive && safeCut > 0) {
-        const start = PARTIAL_JWT.exec(win)?.index;
-        if (start >= base) safeCut = Math.min(safeCut, start - base);
+      let tokenStart = -1;
+      if (jwtActive) {
+        const token = PARTIAL_JWT.exec(win);
+        if (token && token.index >= base) {
+          tokenStart = token.index;
+          if (safeCut >= tokenStart - base && token[3] === undefined) {
+            if (token[2] !== undefined) tokenRoom = 16384 - token[2].length;
+            else if (!token[0].includes('.')) tokenRoom = 8192 - token[1].length;
+          }
+          safeCut = Math.min(safeCut, tokenStart - base);
+        }
       }
       if (passwordActive) {
         const uq = UNCLOSED_QUOTED_PASSWORD_P1_P2A_RE.exec(win) || UNCLOSED_QUOTED_PASSWORD_P2B_RE.exec(win);
@@ -1872,6 +2003,7 @@ export function createStreamProcessor(options = {}) {
         if (h.start >= base && h.end === win.length) {
           const canGrowFurther = h.category !== 'PEM_PRIVATE_KEY' && (h.category !== 'CUSTOM_DENYLIST' || Boolean(h.isPrefix)) && !h.isLiteral;
           if (!canGrowFurther) continue;
+          if (tokenStart >= 0 && h.start >= tokenStart) continue; // it may turn out to be a sign-in token, and is held until then
           if (!reachesLimit(win, h.start, win.length, maxTokenChars)) {
             safeCut = Math.min(safeCut, h.start - base);
           } else {
@@ -1987,13 +2119,18 @@ export function createGuardTransformStream(options = {}) {
 // SSE Multi-Provider Demultiplexer & Drop-In Guarded Fetch Wrapper
 // ---------------------------------------------------------------------------
 
-function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats) {
-  if (typeof val === 'string') {
-    if (val.length > 4096 && !val.includes('PRIVATE KEY-----') && (/^data:[^;]{1,128};base64,/i.test(val) || /^[A-Za-z0-9+/=\r\n]+$/.test(val))) {
-      return val;
-    }
-    const hits = scanDeterministic(val, scanOpts);
-    if (hits.length === 0) return val;
+// A whole number over 2^53, such as the id of a message in a chat service, is rounded by JSON.parse and then names another
+// record. Node 21 and later keep it as it was written. Node 18 and 20 cannot, so there it is rounded as before.
+export function parseJsonExact(text) {
+  if (typeof JSON.rawJSON !== 'function') return JSON.parse(text);
+  return JSON.parse(text, (_key, v, ctx) => (typeof v === 'number' && !Number.isSafeInteger(v) && /^-?\d+$/.test(ctx?.source ?? '') ? JSON.rawJSON(ctx.source) : v));
+}
+// Such a number and a date have no fields to look through: copied field by field, they would come out as {}.
+export const keepsAsIs = (v) => v instanceof Date || (typeof JSON.isRawJSON === 'function' && JSON.isRawJSON(v));
+
+function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, name = '') {
+  if (keepsAsIs(val)) return val;
+  const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
     stats.redactionCount += hits.length;
     if (shouldBlock) {
@@ -2003,10 +2140,18 @@ function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats) {
         categories: Array.from(new Set(hits.map((h) => h.category))),
       });
     }
-    return observeOnly ? val : redactOnePass(val, scanOpts);
+  };
+  if (typeof val === 'string') {
+    if (val.length > 4096 && !val.includes('PRIVATE KEY-----') && (/^data:[^;]{1,128};base64,/i.test(val) || /^[A-Za-z0-9+/=\r\n]+$/.test(val))) {
+      return val;
+    }
+    const hits = scanNamedText(name, val, scanOpts);
+    if (hits.length === 0) return val;
+    found(hits);
+    return observeOnly ? val : redactHits(val, hits, scanOpts);
   }
   if (Array.isArray(val)) {
-    return val.map((item) => scrubAssembledValue(item, scanOpts, shouldBlock, observeOnly, stats));
+    return val.map((item) => scrubAssembledValue(item, scanOpts, shouldBlock, observeOnly, stats, name));
   }
   if (val && typeof val === 'object') {
     if (val.type === 'thinking' && typeof val.signature === 'string' && !shouldBlock) return val;
@@ -2016,7 +2161,7 @@ function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats) {
       if (k === 'id' || k === 'signature' || k === 'thoughtSignature' || k === 'model' || k === 'type' || k === 'role') {
         next[k] = v;
       } else {
-        next[k] = scrubAssembledValue(v, scanOpts, shouldBlock, observeOnly, stats);
+        setField(next, redactFieldName(k, scanOpts, found, !observeOnly), scrubAssembledValue(v, scanOpts, shouldBlock, observeOnly, stats, k));
       }
     }
     return next;
@@ -2184,18 +2329,22 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
 
     let parsed;
     try {
-      parsed = JSON.parse(dataPayload);
+      parsed = parseJsonExact(dataPayload);
     } catch {
       parsed = null;
     }
     if (!parsed || typeof parsed !== 'object') {
       // Plain text, or a value that is no object: looked through as one text of its own.
       const rawFrame = (text) => [...nonDataLines, ...text.split('\n').map((line) => `data: ${line}`)].join('\n');
+      const named = nonDataLines.find((line) => line.startsWith('event:')) ?? '';
+      const before = channels.get('raw');
+      const ended = before && before.named !== named ? flushMatchingChannels('raw') : []; // an event of another name is another text
       const entry = getChannel('raw');
+      entry.named = named;
       entry.makeSyntheticFrame = rawFrame;
       const safe = entry.proc.push(dataPayload); // events are pieces of one text, as a model sends them
       collectChannelStats(entry);
-      return safe ? [rawFrame(safe)] : [];
+      return safe ? [...ended, rawFrame(safe)] : ended;
     }
 
     const originalFrame = () => formatSseFrame(nonDataLines, parsed, frame);
@@ -2225,6 +2374,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
           if (typeof choice.delta?.[field] !== 'string') continue;
           touched = true;
           guardField(`${key}:${field}`, choice.delta, field, frameOf(field));
+          if (hasFinish) choice.delta[field] += flushChannel(getChannel(`${key}:${field}`));
         }
         if (hasFinish) prefixFrames.push(...['reasoning_content', 'reasoning', 'refusal'].flatMap((field) => flushMatchingChannels(`${key}:${field}`)));
         if (multipart) {
@@ -2334,16 +2484,15 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
         return [...prefixFrames, formatSseFrame(nonDataLines, parsed)];
       }
     }
-    if (
-      parsed.type === 'response.completed'
-      || parsed.type === 'response.output_item.done'
-      || parsed.type === 'response.content_part.done'
-    ) {
-      prefixFrames.push(...flushMatchingChannels('responses:'));
-      if (parsed.response) parsed.response = scrubAssembledValue(parsed.response, scanOpts, shouldBlock, observeOnly, aggregateStats);
-      if (parsed.item) parsed.item = scrubAssembledValue(parsed.item, scanOpts, shouldBlock, observeOnly, aggregateStats);
-      if (parsed.part) parsed.part = scrubAssembledValue(parsed.part, scanOpts, shouldBlock, observeOnly, aggregateStats);
-      return [...prefixFrames, formatSseFrame(nonDataLines, parsed)];
+    // Many events of this API repeat what has been written so far: each that ends something, whether it is done, cut off or failed, and
+    // those that start or go on with the instructions in them.
+    const whole = ['response', 'item', 'part'].filter((field) => parsed[field] && typeof parsed[field] === 'object');
+    const ends = /^response\.(?:completed|incomplete|failed|cancelled|output_item\.done|content_part\.done)$/.test(parsed.type || '');
+    if (ends || (whole.length > 0 && !Array.isArray(parsed.candidates))) {
+      if (ends) prefixFrames.push(...flushMatchingChannels('responses:'));
+      const before = aggregateStats.redactionCount;
+      for (const field of whole) parsed[field] = scrubAssembledValue(parsed[field], scanOpts, shouldBlock, observeOnly, aggregateStats);
+      return [...prefixFrames, aggregateStats.redactionCount === before ? originalFrame() : formatSseFrame(nonDataLines, parsed)];
     }
 
     // 4. Gemini SSE (candidates[].content.parts[].text)
@@ -2462,7 +2611,7 @@ export function createSseGuardTransformStream(scanOpts = {}, meta = {}) {
           action,
           mode,
           framesProcessed,
-          redactionCount: aggregateStats.redactionCount,
+          redactionCount: action === 'flag' || mode === 'dry-run' ? 0 : aggregateStats.redactionCount,
           categories: Array.from(aggregateStats.categories),
         });
       }
@@ -2507,12 +2656,9 @@ function isLargeBase64Payload(str) {
 }
 
 function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, state) {
+  if (keepsAsIs(node)) return node;
   if (node === null || node === undefined) return node;
-  if (typeof node === 'string') {
-    if (parentKey && SKIP_OUTBOUND_KEYS.has(parentKey)) return node;
-    if (isLargeBase64Payload(node)) return node;
-    const hits = scanDeterministic(node, scanOpts);
-    if (hits.length === 0) return node;
+  const found = (hits) => {
     for (const h of hits) state.categories.add(h.category);
     state.hitCount += hits.length;
     if (shouldBlock) {
@@ -2522,9 +2668,15 @@ function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, 
         categories: Array.from(new Set(hits.map((h) => h.category))),
       });
     }
-    if (observeOnly) return node;
-    state.mutated = true;
-    return redactOnePass(node, scanOpts);
+    if (!observeOnly) state.mutated = true;
+  };
+  if (typeof node === 'string') {
+    if (parentKey && SKIP_OUTBOUND_KEYS.has(parentKey)) return node;
+    if (isLargeBase64Payload(node)) return node;
+    const hits = scanNamedText(parentKey, node, scanOpts);
+    if (hits.length === 0) return node;
+    found(hits);
+    return observeOnly ? node : redactHits(node, hits, scanOpts);
   }
   if (Array.isArray(node)) {
     let arrChanged = false;
@@ -2547,8 +2699,9 @@ function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, 
         nextObj[k] = v;
       } else {
         const scrubbed = scrubOutboundNode(v, k, scanOpts, shouldBlock, observeOnly, state);
-        if (scrubbed !== v) objChanged = true;
-        nextObj[k] = scrubbed;
+        const name = redactFieldName(k, scanOpts, found, !observeOnly);
+        if (scrubbed !== v || name !== k) objChanged = true;
+        setField(nextObj, name, scrubbed);
       }
     }
     return objChanged ? nextObj : node;
@@ -2615,7 +2768,7 @@ export function createGuardedFetch(options = {}) {
       if (bodyText && bodyText.trimStart().startsWith('{')) {
         let parsedBody = null;
         try {
-          parsedBody = JSON.parse(bodyText);
+          parsedBody = parseJsonExact(bodyText);
         } catch {
           parsedBody = null;
         }
@@ -2695,7 +2848,7 @@ export function createGuardedFetch(options = {}) {
       const rawJson = await response.text();
       let parsedRes = null;
       try {
-        parsedRes = JSON.parse(rawJson);
+        parsedRes = parseJsonExact(rawJson);
       } catch {
         parsedRes = null;
       }
@@ -2740,32 +2893,233 @@ export function createGuardedFetch(options = {}) {
 // Pure 5-Boundary Deterministic Guard Pipeline
 // ---------------------------------------------------------------------------
 
-const MUTATING_TOOL_HINT_RE = /^(?:Edit|MultiEdit|Write|NotebookEdit|edit|write|write_file|edit_file|apply_patch|write_to_file|replace_in_file|apply_diff|replace|create|str_replace_editor|delete_file|move_file)$/i;
+const MUTATING_TOOL_HINT_RE = /^(?:Edit|MultiEdit|Write|NotebookEdit|edit|write|write_file|edit_file|apply_patch|write_to_file|replace_in_file|apply_diff|replace|create|str_replace_editor|delete_file|remove_file|move_file|rename_file|copy_file|update_file|append_file|append_to_file|insert_edit_into_file|save_file|patch_file)$/i;
 
-function extractCoreCandidatePaths(toolName, args, explicitPath) {
-  const out = [];
-  if (typeof explicitPath === 'string' && explicitPath) out.push(explicitPath);
-  if (typeof args === 'string') {
-    if (toolName === 'apply_patch') out.push(...extractCorePatchTargets(args));
-    return out;
+// Which files a tool call names. A tool may call its arguments anything, so the names are compared without case, `_` and `-`.
+// What a field with such a name holds is text: to write, to look for, to say. It is never the name of a file.
+const TEXT_FIELD_RE = /^(?:body|title|subject|summary|header|caption|notes?|reason|question|answer|q|search|instructions?|comment|glob|includes?|needle|repl|replacement|keywords?|terms?|phrase|code|old|new|\w*(?:exclude|ignore|skip|omit)\w*)$|(?:contents?|text|string|str|messages?|query|pattern|regexp?|prompt|description)$/;
+// What a field with such a name holds is a file, a folder or an address.
+const FILE_FIELD_RE = /^(?:path|file)|(?:paths?|files?|filenames?|dirs?|directory|directories|folders?|uris?|urls?|href|location)$|^(?:sources?|src|targets?|destinations?|dest|dst)$/;
+// These count inside a list of files, { files: [{ name: '.env' }] }, or when the tool works on files and a file of that name is there.
+const LOOSE_FIELD_RE = /^(?:names?|labels?|tags?|entitynames?|librarynames?|element|topic|values?|from|to|payload)$/;
+const COMMAND_FIELD_RE = /^(?:commands?|cmds?|commandline|shellcommand|shellscript)$/;
+const FOLDER_FIELD_RE = /^(?:cwd|workdir|workingdir|workingdirectory|dir|dirpath|directory|folder|basepath|basedir|root|rootdir|rootpath|path)$/;
+const TERMINAL_TOOL_RE = /shell|bash|terminal|console|(?:^|_)(?:repl|pty)(?:_|$)|stdin|with_process|to_process|command/;
+const FILE_TOOL_NAME_RE = /file|dir|path|folder|copy|move|rename|upload|attach|disk|(?:^|_)(?:fs|cp|mv)(?:_|$)/;
+const TRANSFER_TOOL_RE = /(?:^|_)(?:move|mv|rename|copy|cp)(?:_|$)/;
+const SHELL_NAME_RE = /^(?:.*\/)?(?:(?:ba|z|da|k)?sh|eval|cmd|cmd\.exe|powershell|pwsh)$/i;
+
+function percentDecoded(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text.replace(/%([0-7][0-9a-f])/gi, (_all, hex) => String.fromCharCode(parseInt(hex, 16)));
   }
-  if (!args || typeof args !== 'object') return out;
-  for (const k of ['file_path', 'filePath', 'path', 'target_file', 'targetFile', 'notebook_path', 'notebookPath']) {
-    if (typeof args[k] === 'string' && args[k]) out.push(args[k]);
+}
+
+/** The paths that a text may stand for: '.env' for file:.env, x://h/a?file=.env, %2eenv, HEAD:.env and .env:12. Empty for a page on another computer. */
+export function pathSpellings(raw) {
+  const text = String(raw ?? '').trim().replace(/^(["'`])([^]*)\1$/, '$2').trim().replace(/^view-source:/i, '');
+  const found = new Set();
+  const add = (given) => {
+    let one = given.split('\0')[0].replace(/::\$DATA$/i, '');
+    for (let i = 0; i < 3 && one && one.length <= 4096; i += 1) {
+      found.add(one);
+      const next = percentDecoded(one);
+      if (next === one) break;
+      one = next;
+    }
+  };
+  const address = /^([a-z][a-z0-9+.-]+|[a-z](?=:\/\/)):(\/\/)?([^?#]*)(?:\?([^#]*))?(?:#([^]*))?$/i.exec(text); // one letter is a drive: C:\
+  if (!address) {
+    add(text);
+    if (/[?#]/.test(text)) add(text.replace(/[?#][^]*$/, ''));
+    if (text.startsWith('@')) add(text.slice(1));
+    if (/.:\d+(?::\d+)?$/.test(text)) add(text.replace(/(?::\d+)+$/, ''));
+    else if (/^[^:\\/]{2,}:[^:]/.test(text)) add(text.slice(text.lastIndexOf(':') + 1));
+    return Array.from(found);
   }
-  if (typeof args.uri === 'string' && args.uri.startsWith('file://')) {
-    try {
-      out.push(decodeURIComponent(args.uri.slice('file://'.length)));
-    } catch {
-      out.push(args.uri.slice('file://'.length));
+  const [, scheme, slashes, place, query = '', part = ''] = address;
+  if (/^https?$/i.test(scheme)) {
+    if (/^(?:[^/@]*@)?(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\])(?::\d+)?(?:\/|$)/i.test(place)) add(place.replace(/^[^/]*\/*/, ''));
+    return Array.from(found);
+  }
+  if (slashes) {
+    const rest = place.replace(/^[^/\\]*/, '');
+    if (/^file$/i.test(scheme)) add(rest.replace(/^\/+(?=[a-z]:)/i, '').replace(/^\/{2,}/, '/'));
+    else add(rest.replace(/^\/+/, ''));
+    if (!place.startsWith('/')) add(place);
+  } else {
+    add(text);
+    add(place);
+    if (place.includes(':')) add(place.slice(place.lastIndexOf(':') + 1));
+  }
+  for (const one of query.split('&')) add(one.slice(one.indexOf('=') + 1).replace(/^file:\/*(?=\/)/i, ''));
+  if (part) add(part);
+  found.delete('');
+  return Array.from(found);
+}
+
+// The words of a command as a shell would take them apart, one list for each command in it. What stands behind < or > is kept by itself.
+function shellCommands(text, keepBackslash) {
+  const commands = [];
+  let words = [];
+  let word = null;
+  let quote = '';
+  let toFile = false;
+  const end = () => {
+    if (word !== null) words.push({ word, toFile });
+    if (word !== null) toFile = false;
+    word = null;
+  };
+  const endCommand = () => {
+    end();
+    toFile = false;
+    if (words.length > 0) commands.push(words);
+    words = [];
+  };
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = '';
+      else if (ch === '\\' && quote === '"' && !keepBackslash && /["\\$`]/.test(text[i + 1] || '')) word += text[i += 1];
+      else word += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      word ??= '';
+    } else if (ch === '\\' && !keepBackslash) {
+      i += 1;
+      if (i < text.length && text[i] !== '\n') word = (word ?? '') + text[i];
+    } else if (ch === '#' && word === null) {
+      while (i + 1 < text.length && text[i + 1] !== '\n') i += 1;
+    } else if (ch === ' ' || ch === '\t' || ch === '\r') end();
+    else if (/[\n;|&()`{}]/.test(ch)) {
+      if (ch === '&' && /[<>]/.test(text[i - 1] || '')) continue; // 2>&1
+      if (/[{}]/.test(ch)) end();
+      else endCommand();
+    } else if (ch === '<' || ch === '>') {
+      end();
+      toFile = true;
+    } else word = (word ?? '') + ch;
+  }
+  endCommand();
+  return commands;
+}
+
+// The words of a command that can be a file: not what echo prints, what grep looks for or what sed puts in the place of something.
+function commandFiles(text, found = [], depth = 0) {
+  // What is written with <<EOF is text, except when a shell reads it.
+  const shown = text.replace(/^([^\n]*)<<-?[ \t]*(["']?)(\w+)\2([^\n]*)\n[^]*?\n[ \t]*\3[ \t]*(?=\n|$)/gm, (all, before, _quote, _word, after) => (/(?:^|[\s;|&/])(?:(?:ba|z|da|k)?sh|xargs)\b/.test(`${before} ${after}`) ? all : `${before} ${after}`));
+  const passesOn = /\bxargs\b|\|\s*(?:ba|z|da|k)?sh\b/.test(shown); // what echo prints is then read as a command
+  for (const keepBackslash of shown.includes('\\') ? [false, true] : [false]) {
+    let folder = '';
+    for (const words of shellCommands(shown, keepBackslash)) {
+      let at = 0;
+      while (at < words.length && (/^\w+=/.test(words[at].word) || /^(?:sudo|env|time|nohup|command|exec|then|do|else|if|while|!)$/.test(words[at].word))) at += 1;
+      const name = (words[at]?.word || '').replace(/^.*[\\/]/, '').toLowerCase();
+      const sub = name === 'git' ? words[at + 1]?.word : '';
+      const says = (name === 'echo' || name === 'printf') && !passesOn;
+      let looksFor = /^(?:[efrz]?grep|rg|ag|ack|jq|yq)$/.test(name) || sub === 'grep';
+      if (looksFor && words.some(({ word }) => /^(?:-[a-z]*[ef]|--(?:regexp|file|files|from-file))(?:=|$)/.test(word))) looksFor = false;
+      words.forEach(({ word, toFile }, i) => {
+        if (word === '' || i < at && !/^\w+=/.test(word)) return;
+        const before = words[i - 1]?.word || '';
+        for (const inner of word.matchAll(/\$\(([^]*?)\)|`([^`]*)`/g)) if (depth < 4) commandFiles(inner[1] ?? inner[2], found, depth + 1);
+        if (/\s/.test(word) && depth < 4 && (SHELL_NAME_RE.test(name) || /^(?:-[a-z]*c|--?command|\/c)$/i.test(before) && !/^(?:git|grep|rg)$/.test(name))) commandFiles(word, found, depth + 1);
+        if (i > at && /^(?:[gmn]?awk|python[\d.]*|node|deno|bun|ruby|perl|php|osascript)$/.test(name)) { // a small program names its file in quotes
+          for (const held of word.matchAll(/"([^"\s]{1,1024})"|'([^'\s]{1,1024})'/g)) found.push({ named: held[1] ?? held[2], paths: pathSpellings(held[1] ?? held[2]), inCommand: true, pattern: false });
+        }
+        if (!toFile && i > at) {
+          if (says) return;
+          if (looksFor && !word.startsWith('-') && !(sub && i === at + 1)) {
+            looksFor = false;
+            return;
+          }
+          if (/^(?:sed|perl)$/.test(name) && /^(?:\d+|\$)?[sy]([^\w\s\\])[^]*\1/.test(word)) return;
+          if (sub === 'commit' && /^(?:-[a-z]*m|--message)$/.test(before)) return;
+        }
+        const bare = word.replace(/^--?[\w-]+=|^\w+=/, '');
+        const paths = [word, ...(bare !== word ? [bare] : []), ...(/^-[a-zA-Z]\S/.test(word) ? [word.slice(2)] : [])].flatMap(pathSpellings);
+        found.push({ named: word, paths: folder ? [...paths, ...paths.map((one) => `${folder}/${one}`)] : paths, inCommand: true, pattern: /[*?[]/.test(word) && !/^(?:ls|find|git)$/.test(name) });
+      });
+      if (name === 'cd' && words[at + 1] && !/^(?:[~$-]|\/|[a-z]:)/i.test(words[at + 1].word)) folder = folder ? `${folder}/${words[at + 1].word}` : words[at + 1].word;
     }
   }
-  if (toolName === 'apply_patch') {
-    const patchText = [args.patch, args.input, args.command, args.diff, args.content]
-      .find((v) => typeof v === 'string' && v.length > 0);
-    if (patchText) out.push(...extractCorePatchTargets(patchText));
+  return found;
+}
+
+/**
+ * The files a tool call names: [{ named: as the call writes it, paths: what it may stand for, inCommand }]. `isThere(path)` is asked about short
+ * texts under names that say nothing, such as { args: ['.env'] }. Without it only the names of the fields count.
+ */
+export function filesInCall(toolName, args, isThere = null) {
+  const found = [];
+  const tool = String(toolName || '').replace(/([a-z])([A-Z])/g, '$1_$2').replace(/-/g, '_').toLowerCase();
+  const isTerminal = TERMINAL_TOOL_RE.test(tool) && !/apple_?script|osascript/.test(tool);
+  const isOnFiles = FILE_TOOL_NAME_RE.test(tool);
+  const add = (named, paths) => {
+    if (paths.length > 0) found.push({ named, paths, inCommand: false });
+  };
+  const addAll = (text) => {
+    for (const one of new Set([text, ...text.split(/[\n\r,]+/).slice(0, 1000)])) if (one.trim() && one.length <= 4096) add(one.trim(), pathSpellings(one));
+  };
+  const walk = (value, name, inFiles, depth) => {
+    if (depth > 64) return;
+    const field = name.replace(/[_\-. ]/g, '').toLowerCase();
+    const isCommand = COMMAND_FIELD_RE.test(field) || (isTerminal && /^(?:script|input|chars|text|keys)$/.test(field));
+    const isText = TEXT_FIELD_RE.test(field);
+    const isFile = !isText && (FILE_FIELD_RE.test(field) || (/^(?:from|to)$/.test(field) && TRANSFER_TOOL_RE.test(tool)));
+    if (Array.isArray(value)) {
+      // ["cat", ".env"] is one command, ["cd src", "cat .env"] are two.
+      if (isCommand && field !== 'commands' && value.length > 1 && value.every((one) => typeof one === 'string') && !/\s/.test(value[0])) {
+        commandFiles(value.map((one) => `'${one.replace(/'/g, "'\\''")}'`).join(' '), found);
+      } else for (const one of value) walk(one, name, inFiles, depth + 1);
+      return;
+    }
+    if (value && typeof value === 'object') {
+      for (const [key, one] of Object.entries(value)) {
+        if (isFile && /[./]/.test(key)) add(key, pathSpellings(key)); // { files: { '.env': 'A=1' } }
+        walk(one, key, inFiles || isFile, depth + 1);
+      }
+      return;
+    }
+    if (typeof value !== 'string' || value === '') return;
+    if (/^\s*[[{]/.test(value) && (isCommand || !isText) && value.length <= 4 * 1024 * 1024) {
+      let held = null;
+      try {
+        held = JSON.parse(value);
+      } catch {
+        // it only starts like JSON
+      }
+      if (held && typeof held === 'object') return walk(held, name, inFiles, depth + 1);
+    }
+    if (isCommand || (depth === 0 && isTerminal)) commandFiles(value.replace(/\{enter\}/gi, '\n'), found);
+    else if (isText) return;
+    else if (isFile || depth === 0 || (inFiles && LOOSE_FIELD_RE.test(field))) addAll(value);
+    else if (value.length < 1024 && !/[\n\r\0]/.test(value)) {
+      const paths = pathSpellings(value);
+      if (/^(?:view-source:)?file:/i.test(value.trim())) add(value, paths);
+      else if ((isOnFiles || !LOOSE_FIELD_RE.test(field)) && isThere && paths.some((one) => isThere(one))) add(value, paths);
+    }
+  };
+  if (typeof args === 'string' && /^\s*[[{]/.test(args)) {
+    try {
+      args = JSON.parse(args); // OpenAI sends them as text
+    } catch {
+      // a command, a patch or a path
+    }
   }
-  return out;
+  const patch = typeof args === 'string' ? args : /patch|diff/.test(tool) ? [args?.patch, args?.input, args?.command, args?.diff, args?.content].find((one) => typeof one === 'string' && one) : '';
+  const patched = /patch|diff/.test(tool) ? extractCorePatchTargets(patch) : [];
+  for (const one of patched) add(one, [one]);
+  if (typeof args !== 'string' || patched.length === 0) walk(args, '', false, 0);
+  // { directory: 'config', filename: 'prod.json' } is one file.
+  const folders = args && typeof args === 'object' ? Object.entries(args).filter(([key, one]) => typeof one === 'string' && one.length <= 1024 && FOLDER_FIELD_RE.test(key.replace(/[_\-. ]/g, '').toLowerCase())).map(([, one]) => one.replace(/^file:\/\//i, '')) : [];
+  for (const one of found) {
+    const inside = one.paths.filter((path) => !/^(?:[\\/~]|[a-z]:)/i.test(path));
+    for (const folder of folders) if (folder !== one.named) one.paths = [...one.paths, ...inside.map((path) => `${folder}/${path}`)];
+  }
+  return found;
 }
 
 function extractCorePatchTargets(rawPatch) {
@@ -2788,27 +3142,30 @@ function extractCorePatchTargets(rawPatch) {
   return Array.from(new Set(targets));
 }
 
-function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues) {
-  if (value === null || value === undefined) return value;
+function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues, name = '') {
+  if (value === null || value === undefined || keepsAsIs(value)) return value;
+  const found = (hits) => {
+    for (const h of hits) stats.categories.add(h.category);
+    stats.hitCount += hits.length;
+  };
   if (typeof value === 'string') {
     const isVaultExempt = Boolean(
       allowedKeys && currentPath && (allowedKeys.has(currentPath) || allowedKeys.has(currentPath.split('.').pop())),
     );
     const effectiveOpts = isVaultExempt ? { ...scanOpts, onlySecrets: true } : scanOpts;
-    const hits = scanDeterministic(value, effectiveOpts);
+    const hits = scanNamedText(name, value, effectiveOpts);
     if (hits.length === 0) return value;
-    for (const h of hits) stats.categories.add(h.category);
-    stats.hitCount += hits.length;
-    return redactValues ? redactOnePass(value, effectiveOpts) : value;
+    found(hits);
+    return redactValues ? redactHits(value, hits, effectiveOpts) : value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubStructuredValue(item, scanOpts, allowedKeys, currentPath, stats, redactValues));
+    return value.map((item) => scrubStructuredValue(item, scanOpts, allowedKeys, currentPath, stats, redactValues, name));
   }
   if (typeof value === 'object') {
     const next = {};
     for (const [k, v] of Object.entries(value)) {
       const subPath = currentPath ? `${currentPath}.${k}` : k;
-      next[k] = scrubStructuredValue(v, scanOpts, allowedKeys, subPath, stats, redactValues);
+      setField(next, redactFieldName(k, scanOpts, found, redactValues), scrubStructuredValue(v, scanOpts, allowedKeys, subPath, stats, redactValues, k));
     }
     return next;
   }
@@ -3036,18 +3393,19 @@ export function createGuardPipeline(options = {}) {
     guardToolCall(call = {}) {
       const { toolName = '', args = {}, path: explicitPath } = namedValues('guardToolCall', '{ toolName, args }', call);
       const action = policy.boundaries.toolCall;
-      const candidates = extractCoreCandidatePaths(toolName, args, explicitPath);
+      const candidates = filesInCall(toolName, args);
+      if (typeof explicitPath === 'string' && explicitPath) candidates.unshift({ named: explicitPath, paths: pathSpellings(explicitPath), inCommand: false });
       const isMutating = MUTATING_TOOL_HINT_RE.test(toolName);
 
       for (let i = 0; i < candidates.length; i += 1) {
-        const candidate = candidates[i];
-        if (isMutating && isSelfProtectedPath(candidate, repoRoot)) {
+        const { named: candidate, paths, inCommand } = candidates[i];
+        if (isMutating && !inCommand && paths.some((one) => isSelfProtectedPath(one, repoRoot))) {
           if (dryRun) {
             return { ok: true, allowed: true, decision: 'flag', boundary: 'tool_call', reasonCode: 'GUARDS_SELF_PROTECTED_PATH', categories: ['SELF_PROTECTED_PATH'], args, matchedPath: candidate };
           }
           return { ok: false, allowed: false, decision: 'block', boundary: 'tool_call', reasonCode: 'GUARDS_SELF_PROTECTED_PATH', categories: ['SELF_PROTECTED_PATH'], args, matchedPath: candidate };
         }
-        if (matchDenyPath(pathInProject(candidate, repoRoot), policy.piiRedaction.denyPaths)) {
+        if (paths.some((one) => matchDenyPath(pathInProject(one, repoRoot), policy.piiRedaction.denyPaths))) {
           if (dryRun) {
             return { ok: true, allowed: true, decision: 'flag', boundary: 'tool_call', reasonCode: 'GUARDS_DENY_PATH', categories: ['DENY_PATH'], args, matchedPath: candidate };
           }
@@ -3120,7 +3478,7 @@ export function createGuardPipeline(options = {}) {
       const action = policy.boundaries.toolOutput;
       if (typeof output === 'string' || output === null || output === undefined) {
         const res = evaluateTextBoundary('tool_output', action, output ?? '');
-        return { ...res, output: res.text };
+        return { ...res, output: output === null && res.text === '' ? null : res.text };
       }
       let baseRes;
       if (action === 'off' || !baseScanOpts.enabled) {

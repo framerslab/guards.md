@@ -1496,7 +1496,19 @@ export function scanDeterministic(text, opts = {}) {
         immune.push({ start: m.index, end: m.index + m[0].length });
       }
     }
+    immune.sort((a, b) => a.start - b.start);
+    for (let i = 1; i < immune.length; i += 1) immune[i].end = Math.max(immune[i].end, immune[i - 1].end); // ends grow, so one look is enough
   }
+  const isImmune = (start, end) => {
+    let low = 0;
+    let high = immune.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (immune[mid].end > start) high = mid;
+      else low = mid + 1;
+    }
+    return low < immune.length && immune[low].start < end;
+  };
 
   const hits = [];
   for (let i = 0; i < STREAM_RULES.length; i += 1) {
@@ -1532,7 +1544,7 @@ export function scanDeterministic(text, opts = {}) {
         }
       }
       if (allowSet && (allowSet.has(value) || allowSet.has(m[0]))) continue;
-      if (rule.stage === 'post' && applyImmunity && immune.some((sp) => start < sp.end && end > sp.start)) continue;
+      if (rule.stage === 'post' && applyImmunity && isImmune(start, end)) continue;
       if (!rule.extractSpan && rule.validate && !rule.validate(value, text, start, m)) continue;
       hits.push({ category: rule.category, isSecret: rule.isSecret, start, end });
     }
@@ -1567,7 +1579,7 @@ export function scanDeterministic(text, opts = {}) {
       const ch = customHits[c];
       if (onlySecrets && !ch.isSecret) continue;
       if (allowSet && allowSet.has(ch.value)) continue;
-      if (!ch.isSecret && applyImmunity && immune.some((sp) => ch.start < sp.end && ch.end > sp.start)) continue;
+      if (!ch.isSecret && applyImmunity && isImmune(ch.start, ch.end)) continue;
       hits.push({
         category: ch.category,
         isSecret: ch.isSecret,
@@ -1590,15 +1602,21 @@ export function scanDeterministic(text, opts = {}) {
   return withoutOverlaps(hits);
 }
 
-// Of two that overlap the secret stays, then the longer one.
+// Of two that overlap the secret stays, then the longer one. Only hits that touch are compared, so a list of addresses stays quick.
 function withoutOverlaps(hits) {
-  hits.sort((a, b) => Number(b.isSecret) - Number(a.isSecret) || b.end - b.start - (a.end - a.start) || a.start - b.start);
+  hits.sort((a, b) => a.start - b.start);
   const kept = [];
-  for (let i = 0; i < hits.length; i += 1) {
-    const cand = hits[i];
-    if (!kept.some((k) => cand.start < k.end && cand.end > k.start)) kept.push(cand);
+  for (let i = 0; i < hits.length;) {
+    let end = hits[i].end;
+    let next = i + 1;
+    for (; next < hits.length && hits[next].start < end; next += 1) end = Math.max(end, hits[next].end);
+    const taken = [];
+    for (const cand of hits.slice(i, next).sort((a, b) => Number(b.isSecret) - Number(a.isSecret) || b.end - b.start - (a.end - a.start) || a.start - b.start)) {
+      if (!taken.some((k) => cand.start < k.end && cand.end > k.start)) taken.push(cand);
+    }
+    for (const one of taken.sort((a, b) => a.start - b.start)) kept.push(one);
+    i = next;
   }
-  kept.sort((a, b) => a.start - b.start);
   return kept;
 }
 

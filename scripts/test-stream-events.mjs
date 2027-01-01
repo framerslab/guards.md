@@ -439,3 +439,16 @@ test('Responses: every event that repeats the text is looked through, also when 
     assert.equal(out.at(-1).type, last.type);
   }
 });
+
+test('A long list of addresses takes time in step with its length, and overlaps are settled as before', () => {
+  const list = (count) => Array.from({ length: count }, (_, i) => `550e8400-e29b-41d4-a716-${String(i).padStart(12, '0')},ann${i}@acme.io,1.2.3`).join('\n');
+  const time = (text) => {
+    const start = performance.now();
+    assert.ok(!redactOnePass(text).includes('@acme.io'));
+    return performance.now() - start;
+  };
+  time(list(2000));
+  const [short, long] = [time(list(5000)), time(list(40000))];
+  assert.ok(long < 30 * Math.max(short, 5), `5,000 lines took ${short} ms and 40,000 took ${long} ms`); // eight times the lines, and 64 times the work if each is compared with all
+  assert.equal(redactOnePass(`a 550e8400-e29b-41d4-a716-446655440000 b https://ann:WinterOrbit9472@acme.io/x c ann@acme.io d v1.2.3 e 10.20.30.40`), 'a 550e8400-e29b-41d4-a716-446655440000 b [DATABASE_URI_REDACTED] c [EMAIL] d v1.2.3 e [IP_ADDRESS]');
+});

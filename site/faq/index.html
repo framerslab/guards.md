@@ -59,7 +59,7 @@
             "name": "How do I stop Claude Code from reading .env?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Run npx guards-md init --hooks at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. Keep .env closed in Claude Code"
+              "text": "Run npx guards-md init --hooks at the top of the repository. It adds a check that runs before every file and every command, and a few of Claude Code's own deny rules. Keep .env closed in Claude Code"
             }
           },
           {
@@ -107,7 +107,7 @@
             "name": "Claude Code has deny rules already. Why use this?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as cat. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. Commands that get past deny rules"
+              "text": "Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as cat. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. Commands that get past deny rules"
             }
           },
           {
@@ -349,7 +349,7 @@
         </article>
         <article id="claude-env" class="faq-item">
           <h2>How do I stop Claude Code from reading .env?</h2>
-          <p>Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. <a href="/agents/claude-code/">Keep .env closed in Claude Code</a></p>
+          <p>Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> at the top of the repository. It adds a check that runs before every file and every command, and a few of Claude Code's own deny rules. <a href="/agents/claude-code/">Keep .env closed in Claude Code</a></p>
         </article>
         <article id="ignore" class="faq-item">
           <h2>Does Claude Code leave .env alone by itself?</h2>
@@ -373,7 +373,7 @@
         </article>
         <article id="deny" class="faq-item">
           <h2>Claude Code has deny rules already. Why use this?</h2>
-          <p>Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. <a href="/agents/claude-code/#deny-rules">Commands that get past deny rules</a></p>
+          <p>Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. <a href="/agents/claude-code/#deny-rules">Commands that get past deny rules</a></p>
         </article>
         <article id="limits" class="faq-item">
           <h2>What does it not stop?</h2>

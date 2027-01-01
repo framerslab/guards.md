@@ -256,7 +256,7 @@
                 <td role="cell" data-label="On Linux">54</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row">GUARDS.md, which writes the deny rules too</th>
+                <th role="rowheader" scope="row">GUARDS.md, which writes a few deny rules too</th>
                 <td role="cell" data-label="On a Mac">11</td>
                 <td role="cell" data-label="On Linux">11</td>
               </tr>
@@ -359,7 +359,7 @@
           <pre role="group" id="cc-init" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
         <ul class="plain-list">
-          <li>It writes deny rules for the same files, and a hook that runs before every command and every file tool.</li>
+          <li>It writes a hook that runs before every command and every file tool, and a few deny rules. They close the top <code class="nb">.env</code> to reading, and the files on the list to changes.</li>
           <li><code class="nb">npm start</code> and <code>node <span class="nb">--env-file=.env</span> server.js</code> run. <code class="nb">cat .env</code>, a <code class="nb">grep -r</code> that would show a line of it, and a one-line program that opens it are refused.</li>
           <li>A script that Claude writes and then runs is not looked into. <code class="nb">npx guards-md lock</code> puts the list into the sandbox, which stops that too, so you don't have to write the settings above by hand. <a href="/agents/#lock">What the lock changes</a></li>
           <li>It works on Windows too.</li>

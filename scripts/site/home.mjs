@@ -96,7 +96,7 @@ const stories = [
 
 // How many of 85 commands printed the file, on macOS. The runs are on /evals/.
 const ways = [
-  { id: 'claude', name: 'Claude Code', note: 'On Linux it was 83, 54, 11 and 0. The installer writes Claude Code\'s own deny rules too, so the third row has both. The last row is after <code class="nb">npx guards-md lock</code>, which puts the same list into Claude Code\'s own sandbox. <a href="/agents/#lock">What the lock changes</a>',
+  { id: 'claude', name: 'Claude Code', note: 'On Linux it was 83, 54, 11 and 0. The installer writes a few of Claude Code\'s own deny rules too, so the third row has those as well. The last row is after <code class="nb">npx guards-md lock</code>, which puts the same list into Claude Code\'s own sandbox. <a href="/agents/#lock">What the lock changes</a>',
     rows: [['Nothing installed', 85], ['Its own deny rules', 55], ['GUARDS.md', 11], ['GUARDS.md, locked', 0]] },
   { id: 'codex', name: 'Codex', note: 'On Linux it was 83, 80, 11 and 0. Its own sandbox is <code class="nb">--sandbox workspace-write</code> here. The last row is after <code class="nb">npx guards-md lock</code>, which writes a permission profile for that sandbox. <a href="/agents/#lock">What the lock changes</a>',
     rows: [['Nothing installed', 85], ['Its own sandbox', 82], ['GUARDS.md', 11], ['GUARDS.md, locked', 0]] },

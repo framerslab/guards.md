@@ -310,7 +310,7 @@ pii_redaction:
             </tbody>
           </table>
         </div>
-        <p>Codex ran with <code>codex exec <span class="nb">--sandbox</span> <span class="nb">workspace-write</span></code> and without a permission profile that denies the file. Such a profile closes more, and <a href="/ignore-files/#codex">we show one that we tried</a>. In Claude Code the third row has the deny rules as well, because our installer writes them. The last row is after <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a>.</p>
+        <p>Codex ran with <code>codex exec <span class="nb">--sandbox</span> <span class="nb">workspace-write</span></code> and without a permission profile that denies the file. Such a profile closes more, and <a href="/ignore-files/#codex">we show one that we tried</a>. In Claude Code the third row has a few deny rules as well, because our installer writes them. The last row is after <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a>.</p>
         <p>On Linux the numbers were 83, 54, 11 and 0 for Claude Code, and 83, 80, 11 and 0 for Codex. We have worked on the check since the first run, which let 13 through, so this is a regression test by now. The 11 are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. <a href="/evals/#ways">All results</a></p>
       </div>
     </section>

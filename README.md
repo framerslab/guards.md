@@ -55,7 +55,7 @@ Of [85 ways to print a closed file](#close-the-files-to-scripts-too), 83 to 85 w
 | `GUARDS.md` | The list of files that stay closed, under `deny_paths`. |
 | `AGENTS.md` | A short note that points the agent at `GUARDS.md`. If you have this file already, your text stays. |
 | `.guards/` | The check itself, one file without dependencies, and a note of what was installed, so that `sync` and `uninstall` work in every clone. |
-| `.claude/settings.json` | For Claude Code: starts the check, and has deny rules for the same files. Your own settings stay. |
+| `.claude/settings.json` | For Claude Code: starts the check, and has a few deny rules. They close the top `.env` to reading, and the files on the list to changes. Your own settings stay. |
 | `.codex/hooks.json` | For Codex: starts the check, once you have approved it. See below. |
 | `.opencode/` | For OpenCode 1 and 2: a small plugin that asks the check. |
 

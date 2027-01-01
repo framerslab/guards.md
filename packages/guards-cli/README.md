@@ -13,7 +13,7 @@ $ cat .env
 GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 ```
 
-**In Codex one step is left to you.** Start `codex` in the folder, trust the project, and approve the check in `/hooks`. Until then Codex skips it and says nothing.
+**In Codex one step is left to you.** Start `codex` in the folder, trust the project, and approve the check in `/hooks`. Until then Codex skips it. In a terminal it asks you for a review, and `codex exec` says nothing.
 
 **What it does not stop.** It does not look inside a script that the agent writes to a file and then runs. In Claude Code and Codex, `npx guards-md lock` closes the files to those as well, with the sandbox both agents already have. If nobody is watching the agent, run it in a container or a virtual machine too.
 

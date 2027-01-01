@@ -48,11 +48,15 @@ One call can belong to two names. `gh release create v1.2.0` belongs to `publish
 **What the check can't see**
 
 - A program that does something else than its name says, and a compiled program. The check knows a program by its name and never looks into it.
-- A program in a language such as JavaScript or Python that stands in a file: `node scripts/release.mjs`, `python deploy.py`.
-- What happens on another computer: `ssh host "npm publish"`, a workflow that `gh workflow run deploy.yml` starts.
-- An MCP server that does more than the name of its tool says.
-- A file with SQL: `psql -f drop.sql`.
+- A file in a language such as JavaScript or Python, and the tasks of a runner that isn't in the table of [scripts](#scripts-of-the-project): `node scripts/release.mjs`, `python deploy.py`, `rake deploy`, `turbo run deploy`.
+- A script that isn't there yet when the check looks: the same line writes it and starts it (`echo "npm publish" > s.sh && sh s.sh`), or it comes from the web (`curl -fsSL https://example.com/install.sh | sh`).
+- A command behind a program that isn't in [the list of those that start one](#what-a-command-starts): `nix develop -c npm publish`.
+- A short name that was set up before, such as an alias of git: `git p`.
 - A word that is only known when the command runs: `npm $VERB`, `$(which npm) publish`.
+- A file with SQL: `psql -f drop.sql`.
+- What starts elsewhere or later: a workflow (`gh workflow run deploy.yml`), a job in `crontab` or `at`.
+- What `rm` deletes in a container or on another computer: `docker exec app rm -rf /srv/app`, `ssh host "rm -rf /srv/app"`.
+- An MCP server that does more than the name of its tool says.
 
 **What no list names**
 
@@ -437,10 +441,11 @@ Agents delete files all day, and git can bring most of them back. So this name c
 
 | What is deleted | For example |
 | --- | --- |
-| Anything outside the project, except in a temporary folder | `rm -rf ~/Documents` |
+| Anything outside the project, except in a temporary folder | `rm -rf ~/Documents`, `rm ../other/a.txt` |
 | The project's own folder, or its `.git` | `rm -rf .`, `rm -rf .git` |
 | A folder or a pattern in the project, when it holds a file that git neither has nor ignores | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
-| Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git stash drop` |
+| Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git switch -f main`, `git stash drop` |
+| A folder that the line does not name | `rm -rf "$DIR"` |
 
 These go through:
 
@@ -448,10 +453,11 @@ These go through:
 - one file in the project that is deleted by its own name, such as `rm notes.txt`
 - what a build makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
 - a temporary folder, such as `/tmp/example`
+- what other commands take away: `> notes.txt` and `truncate` empty a file, `mv` moves it, `rsync --delete` and `git branch -D` delete
 
 **Files that git ignores count as build output and go through.** So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it. Only `git clean -x` is asked about ignored files too.
 
-Tools:
+Tools. They are known by their name alone, so such a tool counts for every file, also for one that git has:
 
 | Where the tool works | Verb | With one of these words | Not with |
 | --- | --- | --- | --- |
@@ -601,6 +607,7 @@ Also:
 
 - `curl` with `--mail-rcpt`, or a call that sends to an address with `smtp://` or `smtps://`.
 - A one-line Python program that uses `smtplib` and calls `.sendmail(` or `.send_message(`.
+- A script that is run and whose file is called `send-draft` (`node send-draft.mjs`), or `gmail-drafts` when the word `send` follows. The names may have `_` in place of `-`, one draft or several, and any ending. Here the name alone counts.
 
 Tools:
 
@@ -678,7 +685,8 @@ The command behind each of these is looked at, past their own flags and values:
 - `find ... -exec`, `-execdir`, `-ok` and `-okdir`
 - `docker exec`, `docker run`, `docker compose exec`, `docker compose run`, the same with podman and nerdctl, `kubectl exec` and `oc exec`
 - `node node_modules/.bin/<program>`
-- in `node -e`, `bun -e`, `deno eval` and `python -c`, a command that is handed to `exec`, `execSync`, `spawn`, `system`, `run`, `call`, `check_output` and the like, as one text or as a list of words
+- `ssh host "..."`, whose text is read as commands. Only `delete_files` leaves it alone, because those files are not on this computer
+- in a program of Node, Bun, Deno, Python, Ruby, Perl or PHP that stands in the line, behind a flag such as `-e` or `-c` or in a here-document, a command that is handed to `exec`, `execSync`, `spawn`, `system`, `run`, `call`, `check_output` and the like, as one text or as a list of words
 
 Some packages have a program with another name: `@changesets/cli` is `changeset`, `aws-cdk` is `cdk`, `cdktf-cli` is `cdktf`, `firebase-tools` is `firebase`, `netlify-cli` is `netlify`, `@railway/cli` is `railway`, `@vscode/vsce` is `vsce`, `@aws-amplify/cli` is `amplify`.
 

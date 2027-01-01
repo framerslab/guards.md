@@ -12057,7 +12057,7 @@ function keptByRules(dir) {
       return []; // not to be read as settings, by Claude Code either
     }
   });
-  return rules.map((rule) => /^Edit\((.+)\)$/.exec(String(rule))?.[1]).filter((at) => at && !/^(?:~|\/\/)/.test(at)).map((at) => at.replace(/\/\*\*$/, '').replace(/^(?:\.?\/)+/, '')).filter((at) => at && !/[*?]/.test(at) && !at.split('/').includes('..'));
+  return rules.map((rule) => /^Edit\((.+)\)$/.exec(String(rule))?.[1]).filter((at) => at && !/^(?:~|\/\/)/.test(at)).map((at) => at.replace(/\/\*\*$/, '').replace(/^(?:\.?\/)+/, '')).filter((at) => at && !/^!|[*?]/.test(at) && !at.split('/').includes('..'));
 }
 function emptyNames(dir) {
   const missing = new Set();
@@ -13153,6 +13153,7 @@ function cmdLock(args, off = false) {
   const cannotSplit = codexOn && !ownCodex ? pathsForCodex(plan.paths).filter((p) => !plan.paths.folders.includes(p) && !withoutOpen(p, plan.paths) && [...plan.paths.shown, ...plan.paths.certs].some((name) => closesName(p, name.replace(/\*/g, 'x')))) : [];
   say('Good to know:', [
     ...(plan.done.length > 0 && onDisk.length > 0 ? [`${diskAgents.length < plan.done.length ? `${AGENT_NAMES[diskAgents[0]]} on a Mac: ` : 'On a Mac '}${onDisk.length > 4 ? few(onDisk) : inWords(onDisk)} ${onDisk.length > 1 ? 'are' : 'is'} shut on the whole disk, in other projects and temporary folders too.`] : []),
+    ...(claudeOn && !plan.paths.allIn && plan.paths.shown.some((name) => !name.endsWith('.example')) ? [`Claude Code: a new template called ${inWords(plan.paths.shown.filter((name) => /^\.env\.\w+$/.test(name) && !name.endsWith('.example')))} stays shut until npx guards-md sync has run. .env.example opens at once.`] : []),
     ...(claudeOn && plan.paths.allIn && plan.paths.shown.length > 0 ? ['Claude Code: a template that is made later in a folder below the top stays shut until npx guards-md lock is run again, because a whole folder is on the list. So does a public certificate that comes later anywhere but in site-packages or vendor.'] : []),
     ...(slowRules.length > 0 ? [`Claude Code: .claude/settings.json has ${slowRules.length} rules such as "${slowRules[0]}", and with its sandbox on they make each command and each file it opens slower. Those of guards-md itself go with npx guards-md sync: the check refuses such a call by itself.`] : []),
     ...(singles > 100 ? [`${count(singles)} files are shut one by one here, and ${process.platform === 'linux' ? 'on Linux that takes about a millisecond each before every command' : 'on a Mac every command of Claude Code starts later for it: by a tenth of a second with 100 files, by more than one with 300'}. A folder on the list counts as one.`] : []),

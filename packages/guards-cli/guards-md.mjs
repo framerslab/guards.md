@@ -1010,7 +1010,9 @@ function runHookRuntime(deps) {
       process.exit(0);
     }
     if (agent === 'claude') {
-      hFs.writeSync(1, `${JSON.stringify({
+      hFs.writeSync(1, `${JSON.stringify({ // GitHub Copilot reads these settings too and looks for the question at the top, Claude Code one level down
+        permissionDecision: 'ask',
+        permissionDecisionReason: msg,
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'ask',
@@ -5965,6 +5967,7 @@ function runHookRuntime(deps) {
     emitProtocolAllow();
   }
 
+  let shellTexts = [];
   if (FILE_TOOL_RE.test(toolName)) {
     const candidates = extractCandidatePaths(toolName, toolInput);
     if (candidates.length === 0) {
@@ -5981,7 +5984,8 @@ function runHookRuntime(deps) {
     const texts = (Array.isArray(given) ? given : [given]).map((one) => (one && typeof one === 'object' ? String(one.command ?? one.cmd ?? '') : String(one ?? '')));
     const quoted = texts.map((text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`)).join(' ');
     const isList = !Array.isArray(given) || toolInput?.commands !== undefined || texts.length < 2;
-    for (const text of isList ? texts : [quoted]) checkShellCommand(repoRootRaw, repoRootReal, typeof toolInput?.workdir === 'string' ? hPath.resolve(baseCwd, toolInput.workdir) : baseCwd, rootPolicy, toolName, text);
+    shellTexts = isList ? texts : [quoted]; // for actions, below
+    for (const text of shellTexts) checkShellCommand(repoRootRaw, repoRootReal, typeof toolInput?.workdir === 'string' ? hPath.resolve(baseCwd, toolInput.workdir) : baseCwd, rootPolicy, toolName, text);
   } else {
     const maybePaths = extractCandidatePaths(toolName, toolInput);
     const isMutatingOther = Boolean(toolName) && !onlyLooks(toolName);
@@ -6035,19 +6039,12 @@ function runHookRuntime(deps) {
     }
   }
 
-  let actionCommand = '';
-  if (SHELL_TOOL_RE.test(toolName)) {
-    const given = typeof toolInput === 'string' ? toolInput : toolInput?.command ?? toolInput?.commands ?? toolInput?.command_line ?? toolInput?.cmd ?? toolInput?.script ?? '';
-    const texts = (Array.isArray(given) ? given : [given]).map((one) => (one && typeof one === 'object' ? String(one.command ?? one.cmd ?? '') : String(one ?? '')));
-    const quoted = texts.map((text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`)).join(' ');
-    const isList = !Array.isArray(given) || toolInput?.commands !== undefined || texts.length < 2;
-    actionCommand = isList ? texts.filter(Boolean).join(' ; ') : quoted;
-  }
   const actionRes = evaluateActionGate(rootPolicy, {
     toolName,
     toolArgs: toolInput,
-    command: actionCommand,
+    commands: shellTexts,
     host: agent,
+    permissionMode: payload.permission_mode,
   });
   if (actionRes.matched) {
     if (rootPolicy.mode === 'dry-run') {

@@ -746,7 +746,7 @@ if (Date.now() - before > 6000) {
     tool_name: 'mcp__gmail__send_email',
     tool_input: { to: 'ann@example.com', subject: 'Quarterly update', body: 'Please review.' },
   });
-  check('session overlay tightens Claude Code send_email from ask to deny', claudeTightened.status === 2 && /actions\.send_email denied/.test(claudeTightened.stderr), claudeTightened.stderr);
+  check('session overlay tightens Claude Code send_email from ask to deny', claudeTightened.status === 2 && /actions\.send_email refused/.test(claudeTightened.stderr), claudeTightened.stderr);
 
   const clearRes = spawnSync(process.execPath, [
     path.join(repo, 'packages/guards-cli/guards-md.mjs'),

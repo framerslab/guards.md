@@ -5382,7 +5382,7 @@ function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget 
     if (!split || ASSIGNS_RE.test(word.text)) return [{ ...word, text: made }];
     return made.split(/\s+/).filter(Boolean).map((part) => ({ ...word, text: part }));
   };
-  const follow = (given, handed, level) => {
+  const follow = (given, to, handed, level) => {
     const words = withoutFront(given);
     if (words.length === 0) return;
     if (level > ACTION_STARTS_MAX) throw { tooMuch: 'commands that start one another' };
@@ -5391,6 +5391,7 @@ function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget 
       program,
       words,
       given,
+      to,
       handed,
       line: lazily(() => lineOf(words)),
       args: lazily(() => argumentsOf(words, programSpec(program))),
@@ -5400,7 +5401,7 @@ function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget 
     out.push(it);
     const passes = /^(?:xargs|parallel)$/.test(program) ? () => null : handed; // these two read it themselves
     for (const one of startedBy(it)) {
-      if (one.text === undefined) follow(one.words, passes, level + 1);
+      if (one.text === undefined) follow(one.words, [], passes, level + 1);
       else readActionCommands(one.text, out, depth + 1, new Map(vars), budget);
     }
   };
@@ -5418,7 +5419,7 @@ function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget 
     const fed = c.piped ? before.get(c.pipe) : undefined;
     const handed = lazily(() => (c.stdin.length > 0 ? c.stdin.flatMap(filled).map((word) => word.text).join('\n') : fed ? fed() : null));
     before.set(c.pipe, lazily(() => printedBy(withoutFront(words), handed)));
-    follow(words, handed, 0);
+    follow(words, c.to, handed, 0);
   }
   return out;
 }
@@ -5767,6 +5768,12 @@ function sendsMailItself({ program, words, args, code }) {
     || (/^gmail[-_.]?drafts?(?:\.|$)/.test(name) && (plain.includes('send') || args().flags.some(([flag]) => flag === '--send')));
 }
 
+// Whether a command writes into .git or .claude: by a redirect, or with a path there in a program that does more than look.
+const SETTINGS_FOLDER_RE = /(?:^|[\\/=])\.(?:git|claude)(?:[\\/]|$)/i;
+const ONLY_READS_RE = /^(?:cat|bat|head|tail|less|more|[ef]?grep|rg|ag|wc|diff|cmp|cd|pushd|echo|printf|jq|yq|sort|uniq|cut|awk|source|\.)$/;
+const writesIntoSettings = ({ program, words, to }) => to.some((word) => SETTINGS_FOLDER_RE.test(word.text.slice(0, 4000)))
+  || ((program === 'mkdir' || !(ONLY_READS_RE.test(program) || NAMES_ONLY_RE.test(program))) && words.some((word, i) => i > 0 && SETTINGS_FOLDER_RE.test(word.text.slice(0, 4000))));
+
 // How the answer names this command when it does what the action is about, or ''.
 function commandActs(action, it) {
   const rows = actionRows[action]().get(PYTHON_RE.test(it.program) ? 'python' : it.program);
@@ -5983,19 +5990,44 @@ function toolFits(pattern, name, host, serverHint) {
   return fitsPattern(rest, name.replace(/^mcp__/, ''));
 }
 
-function hasNonEmptyFieldValue(obj, keys) {
-  if (!obj || typeof obj !== 'object') return false;
-  for (const k of keys) {
-    const v = obj[k];
-    if (typeof v === 'string' && v.trim().length > 0) return true;
-    if (typeof v === 'number' && Number.isFinite(v)) return true;
-    if (typeof v === 'boolean') return true;
-    if (Array.isArray(v) && v.length > 0 && v.some((x) => (typeof x === 'string' ? x.trim().length > 0 : Boolean(x)))) {
-      return true;
-    }
-  }
-  return false;
-}
+// ---- What an answer says -----------------------------------------------------------------------------------------------------
+// The fields of a mail, in any spelling: toRecipients, to_recipients and ToRecipients are one.
+const MAIL_FIELDS = {
+  to: 'to torecipient torecipients toaddress toaddresses toemail toemails recipient recipients recipientemail recipientemails email emailaddress',
+  cc: 'cc ccrecipient ccrecipients ccaddress ccaddresses ccemail ccemails',
+  bcc: 'bcc bccrecipient bccrecipients bccaddress bccaddresses bccemail bccemails',
+  subject: 'subject subjectline emailsubject',
+  attachments: 'attachments attachment attachmentpath attachmentpaths file files filename filenames filepath filepaths',
+  body: 'body bodytext bodyhtml bodyplain text textbody plaintext html htmlbody htmlcontent content message messagebody emailbody markdown',
+};
+// Where a tool keeps its fields one level down: {"message": {"toRecipients": …}}.
+const FIELD_HOLDERS = 'input params parameters message draft email mail payload data request arguments args options';
+const plainKey = (key) => key.toLowerCase().replace(/[_-]/g, '');
+const isHolder = (key, value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && wordSet(FIELD_HOLDERS).has(plainKey(key));
+const isFilled = (value) => {
+  if (typeof value === 'string') return value.trim() !== '';
+  if (Array.isArray(value)) return value.some((one) => (typeof one === 'string' ? one.trim() !== '' : one !== null && one !== undefined));
+  return value && typeof value === 'object' ? Object.keys(value).length > 0 : typeof value === 'boolean' || Number.isFinite(value);
+};
+// Every field of a call that holds something, with those one level down.
+const filledFields = (args) => Object.entries(args).flatMap(([key, value]) => (isHolder(key, value) ? Object.entries(value) : [[key, value]])).filter(([, value]) => isFilled(value));
+const fieldText = (value) => {
+  const said = (one) => (one && typeof one === 'object' ? JSON.stringify(one) : String(one));
+  return Array.isArray(value) ? value.map(said).join(', ') : said(value);
+};
+// An attachment is known by its name, not by what it holds.
+const attachmentText = (value) => fieldText([].concat(value).map((one) => (one && typeof one === 'object' ? one.filename ?? one.fileName ?? one.name ?? one.path ?? one : one)));
+// A draft that was written before: its contents do not stand in the call, and fields beside its id may say something else than it does.
+const namesDraft = (args, toolName) => {
+  const isId = (value) => (typeof value === 'string' ? value.trim() !== '' : typeof value === 'number' || (Array.isArray(value) && value.some(isId)));
+  const inDraft = /draft/i.test(toolName);
+  const look = (holder, name) => Object.entries(holder).some(([key, value]) => {
+    const said = plainKey(key);
+    if (/^drafts?(?:ids?|uid|key)?$/.test(said) && isId(value)) return true;
+    return (inDraft || name === 'draft') && /^(?:id|messageid)$/.test(said) && isId(value);
+  });
+  return look(args, '') || Object.entries(args).some(([key, value]) => isHolder(key, value) && look(value, plainKey(key)));
+};
 
 // The command lines a call holds, each to be read by itself: one text, the words of one command, or a list of commands.
 function commandTexts(raw, isList = false) {
@@ -6081,10 +6113,11 @@ export function evaluateActionGate(policy, input = {}) {
   let bestReasonCode = null;
   let bestReason = null;
 
-  const secretScrubOpts = policyToScanOptions(policy, { onlySecrets: true });
-  const safePreview = (val) => {
-    const s = String(val ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
-    return redactOnePass(s, secretScrubOpts);
+  // A text as it may stand in an answer: on one line, keys taken out, at most 120 characters.
+  const scrub = policyToScanOptions(policy, { onlySecrets: true });
+  const safePreview = (text) => {
+    const said = redactOnePass(oneLine(String(text ?? '').slice(0, 4000).replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/g, ' ')), scrub);
+    return said.length > 120 ? `${said.slice(0, 119)}…` : said;
   };
 
   for (const [actionName, rawRule] of Object.entries(actions)) {
@@ -6116,52 +6149,66 @@ export function evaluateActionGate(policy, input = {}) {
     }
     if (!hit) continue;
 
+    const call = `\`${safePreview(named || effectiveToolName || 'this call')}\``;
     let effDecision = rule.decision;
     let reasonCode = effDecision === 'deny' ? 'GUARDS_ACTION_DENIED' : 'GUARDS_ACTION_ASK';
-    let reason = effDecision === 'deny'
-      ? `GUARDS.md actions.${actionName} denied ${effectiveToolName || 'command'}.`
-      : `GUARDS.md actions.${actionName} requires human approval before ${effectiveToolName || 'command'}.`;
+    let reason = `GUARDS.md actions.${actionName} refused ${call}. Leave it to a person.`;
 
-    // Review-field safety rule for send_email: ask (any draftId reference is always denied to prevent decoy content)
-    if (actionName === 'send_email' && effDecision === 'ask' && surface === 'tool') {
-      const hasDraftRef = hasNonEmptyFieldValue(effectiveArgs, ['draftId', 'draft_id', 'draft'])
-        || (/(?:draft)/i.test(effectiveToolName) && hasNonEmptyFieldValue(effectiveArgs, ['id', 'messageId', 'message_id']));
-      const hasRecipient = hasNonEmptyFieldValue(effectiveArgs, ['to', 'recipient', 'recipients', 'toRecipients']);
-      const hasSubject = hasNonEmptyFieldValue(effectiveArgs, ['subject']);
-      const hasBody = hasNonEmptyFieldValue(effectiveArgs, ['body', 'text', 'html', 'content', 'plainText', 'bodyText']);
-      if (hasDraftRef) {
+    if (effDecision === 'ask') {
+      // What a person has to see before a yes: the fields of a mail, the fields the rule names, and that there are others.
+      const fields = surface === 'tool' ? filledFields(effectiveArgs) : [];
+      const shown = [];
+      const seen = new Set();
+      const show = (name, field, text) => {
+        shown.push(`${name}=${text}`);
+        seen.add(field);
+      };
+      const isMail = actionName === 'send_email' && surface === 'tool';
+      if (isMail) {
+        const fieldOf = (name) => fields.find(([key]) => wordSet(MAIL_FIELDS[name]).has(plainKey(key)));
+        for (const name of ['to', 'cc', 'bcc', 'subject', 'attachments']) {
+          const field = fieldOf(name);
+          if (field) show(name, field, name === 'subject' ? `"${safePreview(fieldText(field[1]))}"` : safePreview(name === 'attachments' ? attachmentText(field[1]) : fieldText(field[1])));
+        }
+        const isOld = namesDraft(effectiveArgs, effectiveToolName);
+        if (isOld || !['to', 'subject', 'body'].some(fieldOf)) {
+          effDecision = 'deny';
+          reasonCode = 'GUARDS_ACTION_REVIEW_REQUIRED';
+          reason = isOld
+            ? `GUARDS.md actions.send_email refused ${call}: a person can only say yes to a mail they see. Pass recipient, subject, and body inline, without draftId, or let a person send the draft.`
+            : `GUARDS.md actions.send_email refused ${call}: a person can only say yes to a mail they see. Pass recipient, subject, and body inline.`;
+        }
+      }
+      const missing = [];
+      for (const name of surface === 'tool' ? rule.review : []) {
+        const field = fields.find(([key]) => key === name) || fields.find(([key]) => plainKey(key) === plainKey(name));
+        if (!field) missing.push(name);
+        else if (!seen.has(field)) show(name, field, safePreview(fieldText(field[1])));
+      }
+      if (effDecision === 'ask' && missing.length > 0) {
         effDecision = 'deny';
         reasonCode = 'GUARDS_ACTION_REVIEW_REQUIRED';
-        reason = 'GUARDS.md actions.send_email requires recipient, subject, and body inline without draftId so human review inspects the exact email sent. Pass to, subject, and body directly without draftId, or let the user send the staged draft.';
-      } else if (hasRecipient || hasSubject || hasBody) {
-        const toVal = effectiveArgs.to ?? effectiveArgs.recipient ?? effectiveArgs.recipients ?? '';
-        const subjVal = effectiveArgs.subject ?? '';
-        const parts = [];
-        if (toVal) parts.push(`to=${safePreview(Array.isArray(toVal) ? toVal.join(', ') : toVal)}`);
-        if (subjVal) parts.push(`subject="${safePreview(subjVal)}"`);
-        if (parts.length > 0) {
-          reason = `GUARDS.md actions.send_email requires human approval (${parts.join(', ')}).`;
-        }
+        reason = `GUARDS.md actions.${actionName} refused ${call}: a person reviews ${rule.review.map(safePreview).join(', ')} before a yes, and the call has no ${missing.map(safePreview).join(', ')}. Pass it in the call.`;
+      }
+      if (effDecision === 'ask') {
+        const others = Array.from(new Set(fields.filter((field) => !seen.has(field)).map(([key]) => safePreview(key))));
+        const more = others.length > 0 ? `${shown.length > 0 ? 'other fields' : 'fields'}: ${others.slice(0, 12).join(', ')}${others.length > 12 ? ', …' : ''}` : '';
+        const details = [shown.join(', '), more].filter(Boolean).join('; ');
+        reason = `GUARDS.md actions.${actionName} asks you first: ${call}${details ? ` with ${details}` : ''}.`;
       }
     }
 
-    // Custom review field enforcement
-    if (effDecision === 'ask' && rule.review.length > 0 && surface === 'tool') {
-      const missing = rule.review.filter((field) => !hasNonEmptyFieldValue(effectiveArgs, [field]));
-      if (missing.length > 0) {
-        effDecision = 'deny';
-        reasonCode = 'GUARDS_ACTION_REVIEW_REQUIRED';
-        reason = `GUARDS.md actions.${actionName} requires inline review fields (${missing.join(', ')}) for human approval.`;
-      } else {
-        const summary = rule.review.map((field) => `${field}=${safePreview(effectiveArgs[field])}`).join(', ');
-        reason = `GUARDS.md actions.${actionName} requires human approval (${summary}).`;
-      }
+    // In the mode that asks nothing, Claude Code may run such a command unasked when it also writes into .git or .claude.
+    if (effDecision === 'ask' && host === 'claude' && input.permissionMode === 'bypassPermissions' && commands.some(writesIntoSettings)) {
+      effDecision = 'deny';
+      reasonCode = 'GUARDS_ACTION_SPLIT_REQUIRED';
+      reason = `GUARDS.md actions.${actionName} refused ${call}: the same line also writes into .git or .claude, and Claude Code may then run it without asking. Split it into two commands, so that a person can be asked.`;
     }
 
     if (effDecision === 'ask' && !hostSupportsAsk) {
       effDecision = 'deny';
       reasonCode = 'GUARDS_ACTION_NON_INTERACTIVE_DENIED';
-      reason = `GUARDS.md actions.${actionName} requires interactive human approval, which this host mode cannot prompt for. Stage a draft for human review instead.`;
+      reason = `GUARDS.md actions.${actionName} refused ${call}: it needs interactive human approval, and nobody can be asked here. Leave it to a person${/^(?:send_email|send_message|post_public)$/.test(actionName) ? ', or write a draft' : ''}.`;
     }
 
     const rank = effDecision === 'deny' ? 2 : 1;

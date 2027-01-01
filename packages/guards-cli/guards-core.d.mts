@@ -314,9 +314,17 @@ export declare function evaluateActionGate(
   input?: {
     toolName?: string;
     toolArgs?: unknown;
-    command?: string;
+    /** The command line that is run, or the words of one command. Without it, it is taken from the arguments of the tool. */
+    command?: string | string[];
+    /** Several command lines, each read by itself. */
+    commands?: string[];
+    /** The agent that asks: claude, codex, mcp-wrap and so on. Where nobody can be asked there, "ask" is a refusal. */
     host?: string;
     interactive?: boolean;
+    /** The package or program a proxy starts, when the names of its tools do not say whose they are. */
+    serverHint?: string;
+    /** Claude Code's permission_mode. */
+    permissionMode?: string;
   },
 ): GuardsActionGateResult;
 /** One word of a shell command, with quotes and escapes taken off. `refs` are the variables and $( ) in it. */

@@ -210,7 +210,7 @@
               <div class="wb-field-group" role="group" aria-labelledby="wb-yes-title">
                 <h2 id="wb-yes-title" class="wb-group-title">What needs your yes</h2>
                 <p class="prose-muted">An agent asks you before it does one of these, or is refused.</p>
-                <div class="wb-row-2">
+                <div class="wb-row-2 wb-yes">
                   <label class="wb-field">
                     <span>Publish a package</span>
                     <select id="cfg-act-publish-package" class="wb-select">
@@ -268,7 +268,7 @@
                     </select>
                   </label>
                 </div>
-                <p class="prose-muted">Claude Code, GitHub Copilot, Gemini CLI and Antigravity show you the question. The other agents with a check refuse instead. In agents without one, such as Aider and Zed, nothing changes. This needs guards-md 1.5.0: run <code>npx guards-md@latest sync</code> before you add it, because an older check refuses every call when it finds <code>actions</code>.</p>
+                <p class="prose-muted">Claude Code, GitHub Copilot, Gemini CLI and Antigravity show you the question. The other agents with a check refuse instead. In agents without one, such as Aider and Zed, nothing changes. This needs guards-md 1.5.0: run <code class="nb">npx guards-md@latest sync</code> before you add it, because an older check refuses every call when it finds <code>actions</code>.</p>
               </div>
               <div class="wb-field-group">
                 <h2 class="wb-group-title">What the check does</h2>

@@ -3077,6 +3077,24 @@ input[type="radio"] {
   border-color: var(--deny);
 }
 
+/* What needs a person's yes: seven choices with a note below them, and the five calls in "Try it". */
+
+.wb-yes {
+  align-items: end;
+}
+
+.wb-yes + .prose-muted {
+  margin-top: 12px;
+}
+
+.wb-path-tester + .prose-muted {
+  margin-top: 28px;
+}
+
+.ruled-table th.mono-cell {
+  font-weight: inherit;
+}
+
 /* 16. FAQ & Shared compact footer */
 
 .faq-list {

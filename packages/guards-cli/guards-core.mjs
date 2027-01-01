@@ -2832,7 +2832,7 @@ export function createGuardedFetch(options = {}) {
 // Pure 5-Boundary Deterministic Guard Pipeline
 // ---------------------------------------------------------------------------
 
-const MUTATING_TOOL_HINT_RE = /^(?:Edit|MultiEdit|Write|NotebookEdit|edit|write|write_file|edit_file|apply_patch|write_to_file|replace_in_file|apply_diff|replace|create|str_replace_editor|delete_file|move_file)$/i;
+const MUTATING_TOOL_HINT_RE = /^(?:Edit|MultiEdit|Write|NotebookEdit|edit|write|write_file|edit_file|apply_patch|write_to_file|replace_in_file|apply_diff|replace|create|str_replace_editor|delete_file|remove_file|move_file|rename_file|copy_file|update_file|append_file|append_to_file|insert_edit_into_file|save_file|patch_file)$/i;
 
 // Which files a tool call names. A tool may call its arguments anything, so the names are compared without case, `_` and `-`.
 // What a field with such a name holds is text: to write, to look for, to say. It is never the name of a file.
@@ -3056,32 +3056,6 @@ export function filesInCall(toolName, args, isThere = null) {
     for (const folder of folders) if (folder !== one.named) one.paths = [...one.paths, ...inside.map((path) => `${folder}/${path}`)];
   }
   return found;
-}
-
-function extractCoreCandidatePaths(toolName, args, explicitPath) {
-  const out = [];
-  if (typeof explicitPath === 'string' && explicitPath) out.push(explicitPath);
-  if (typeof args === 'string') {
-    if (toolName === 'apply_patch') out.push(...extractCorePatchTargets(args));
-    return out;
-  }
-  if (!args || typeof args !== 'object') return out;
-  for (const k of ['file_path', 'filePath', 'path', 'target_file', 'targetFile', 'notebook_path', 'notebookPath']) {
-    if (typeof args[k] === 'string' && args[k]) out.push(args[k]);
-  }
-  if (typeof args.uri === 'string' && args.uri.startsWith('file://')) {
-    try {
-      out.push(decodeURIComponent(args.uri.slice('file://'.length)));
-    } catch {
-      out.push(args.uri.slice('file://'.length));
-    }
-  }
-  if (toolName === 'apply_patch') {
-    const patchText = [args.patch, args.input, args.command, args.diff, args.content]
-      .find((v) => typeof v === 'string' && v.length > 0);
-    if (patchText) out.push(...extractCorePatchTargets(patchText));
-  }
-  return out;
 }
 
 function extractCorePatchTargets(rawPatch) {
@@ -3355,18 +3329,19 @@ export function createGuardPipeline(options = {}) {
     guardToolCall(call = {}) {
       const { toolName = '', args = {}, path: explicitPath } = namedValues('guardToolCall', '{ toolName, args }', call);
       const action = policy.boundaries.toolCall;
-      const candidates = extractCoreCandidatePaths(toolName, args, explicitPath);
+      const candidates = filesInCall(toolName, args);
+      if (typeof explicitPath === 'string' && explicitPath) candidates.unshift({ named: explicitPath, paths: pathSpellings(explicitPath), inCommand: false });
       const isMutating = MUTATING_TOOL_HINT_RE.test(toolName);
 
       for (let i = 0; i < candidates.length; i += 1) {
-        const candidate = candidates[i];
-        if (isMutating && isSelfProtectedPath(candidate, repoRoot)) {
+        const { named: candidate, paths, inCommand } = candidates[i];
+        if (isMutating && !inCommand && paths.some((one) => isSelfProtectedPath(one, repoRoot))) {
           if (dryRun) {
             return { ok: true, allowed: true, decision: 'flag', boundary: 'tool_call', reasonCode: 'GUARDS_SELF_PROTECTED_PATH', categories: ['SELF_PROTECTED_PATH'], args, matchedPath: candidate };
           }
           return { ok: false, allowed: false, decision: 'block', boundary: 'tool_call', reasonCode: 'GUARDS_SELF_PROTECTED_PATH', categories: ['SELF_PROTECTED_PATH'], args, matchedPath: candidate };
         }
-        if (matchDenyPath(pathInProject(candidate, repoRoot), policy.piiRedaction.denyPaths)) {
+        if (paths.some((one) => matchDenyPath(pathInProject(one, repoRoot), policy.piiRedaction.denyPaths))) {
           if (dryRun) {
             return { ok: true, allowed: true, decision: 'flag', boundary: 'tool_call', reasonCode: 'GUARDS_DENY_PATH', categories: ['DENY_PATH'], args, matchedPath: candidate };
           }

@@ -358,3 +358,25 @@ test('Ordinary fields stay as they are, and the settings count for named values 
   const dry = policy('mode: dry-run\n').guardToolOutput({ output: given });
   assert.deepEqual([dry.decision, dry.output], ['flag', given]);
 });
+
+test('guardToolCall takes the arguments as text or as an object, and finds the file under any name', () => {
+  const guard = createGuardPipeline({ repoRoot: '/work/app' });
+  const decide = (args, toolName = 'read_file') => guard.guardToolCall({ toolName, args });
+  for (const args of [
+    { path: '.env' }, { file: '.env' }, { filename: '.env' }, { paths: ['a.txt', '.env'] }, { path: ['.env'] }, { source: '.env', destination: 'x' }, { files: [{ name: '.env' }] },
+    { command: 'cat .env' }, { cmd: ['cat', '.env'] }, { uri: 'file:/a/.env' }, { url: 'file:///work/app/%2eenv' }, { absolute_path: '/work/app/.env' },
+  ]) {
+    for (const given of [args, JSON.stringify(args)]) {
+      const result = decide(given);
+      assert.deepEqual([result.decision, result.reasonCode], ['block', 'GUARDS_DENY_PATH'], JSON.stringify(given));
+      assert.equal(result.args, given);
+    }
+  }
+  for (const args of [
+    { path: 'README.md' }, { path: '.env.example' }, { query: '.env' }, { path: 'notes.txt', content: '.env' }, { command: 'grep -n ".env" README.md' }, { command: 'echo .env >> .gitignore' },
+    { url: 'https://example.com/.env' }, { title: '.env', body: 'The .env file is missing' }, { old_string: '.env', new_string: '.env.local', path: 'README.md' },
+  ]) for (const given of [args, JSON.stringify(args)]) assert.equal(decide(given).decision, 'allow', JSON.stringify(given));
+  for (const tool of ['write_file', 'update_file', 'append_file']) assert.equal(decide('{"file":"GUARDS.md"}', tool).reasonCode, 'GUARDS_SELF_PROTECTED_PATH', tool);
+  assert.equal(decide({ command: 'cat GUARDS.md' }, 'edit').decision, 'allow');
+  assert.equal(decide('{"password":"correct-horse-9xyz"}', 'log_in').decision, 'block');
+});

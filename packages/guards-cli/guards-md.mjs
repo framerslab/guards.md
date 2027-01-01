@@ -6952,6 +6952,8 @@ function editJsonText(text, root, wanted) {
   const indentAt = (pos) => /^[ \t]*/.exec(text.slice(text.lastIndexOf('\n', pos - 1) + 1, pos))[0];
   const startsLine = (pos) => /^[ \t]*$/.test(text.slice(text.lastIndexOf('\n', pos - 1) + 1, pos)) && text.lastIndexOf('\n', pos - 1) !== -1;
   const render = (value, indent) => JSON.stringify(value, null, unit).replace(/\n/g, `${eol}${indent}`);
+  // A comment between a setting and the end of its line: [all of it, the comma, the comment].
+  const noteBehind = (pos) => /^([ \t]*,)?([ \t]*(?:\/\/[^\r\n]*|\/\*[^\r\n]*?\*\/[ \t]*))(?=\r?\n)/.exec(text.slice(pos, pos + 2000));
 
   const change = (node, value) => {
     if (isDeepStrictEqual(node.value, value)) return;
@@ -7008,6 +7010,17 @@ function editJsonText(text, root, wanted) {
       const short = inOneLine && kept.length > 0 && fresh.every((f) => !f.includes('\n')) && node.end - node.start + fresh.join(', ').length < 140;
       if (kept.length === 0) {
         edits.push([open, close, fresh.length > 0 ? `${line}${fresh.join(`,${line}`)}${eol}${indentAt(node.start)}` : '']);
+      } else if (g > 0 && g === gaps.length - 1 && !short && (gone.length === 0) !== (fresh.length === 0) && noteBehind(kept[g - 1].end)) {
+        // The last setting has a comment behind it. That stays on its line, and ours go below it.
+        const at = kept[g - 1].end;
+        const note = noteBehind(at);
+        if (gone.length > 0) {
+          const end = gone[gone.length - 1].end;
+          const comma = /^[ \t]*,/.exec(text.slice(end, end + 100))?.[0] || ''; // a comma before the closing bracket stays one
+          edits.push([at, end + comma.length, `${comma ? note[1] || ',' : ''}${note[2]}`]);
+        } else {
+          edits.push([at, at, note[1] ? '' : ','], [at + note[0].length, at + note[0].length, `${fresh.map((f) => `${line}${f}`).join(',')}${note[1] ? ',' : ''}`]);
+        }
       } else if (g > 0) {
         edits.push([kept[g - 1].end, gone.length > 0 ? gone[gone.length - 1].end : kept[g - 1].end, fresh.map((f) => (short ? `, ${f}` : `,${line}${f}`)).join('')]);
       } else if (short) {
@@ -7797,7 +7810,7 @@ function detectExistingOptionalAgents(dir) {
     ['aider', ['.aider.conf.yml', '.aiderignore']],
     ['goose', ['.goosehints', '.gooseignore']],
     ['continue', ['.continue', '.continueignore']],
-    ['jetbrains', ['.idea', '.aiignore']],
+    ['jetbrains', ['.aiignore']],
     ['zed', ['.zed']],
     ['augment', ['.augment', '.augmentignore']],
   ];

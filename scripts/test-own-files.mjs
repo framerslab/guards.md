@@ -215,6 +215,19 @@ group(() => {
 const asks = (p) => (tool_name, tool_input) => p.run(process.execPath, [hook, '--agent', 'claude', '--event', 'pre'], p.dir, {}, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: p.dir, tool_name, tool_input })).exit;
 
 group(() => {
+  const p = place('comments in the settings of Zed');
+  for (const own of ['{\n  // mine\n  "tab_size": 2, // two\n  "theme": "One" // dark\n}\n', '{\r\n  "theme": "One" /* dark */\r\n}\r\n', '{\n  "theme": "One", // dark\n}\n', '{ "theme": "One" }\n']) {
+    p.put('.zed/settings.json', own);
+    p.cli('init', '--agent', 'zed');
+    const now = p.text('.zed/settings.json');
+    is('the list is in the file', now.includes('"private_files"') && now.includes('"**/.env"'), now);
+    for (const line of own.split(/\r?\n/).filter((l) => /\/[/*]/.test(l))) is(line.trim() + ' keeps its comment', now.split(/\r?\n/).some((l) => l.replace(',', '') === line.replace(',', '')), now);
+    p.cli('uninstall');
+    is('the file comes back byte for byte', p.same('.zed/settings.json', own), p.text('.zed/settings.json'));
+  }
+});
+
+group(() => {
   const p = place('settings of agents that are not set up');
   const own = { '.zed/settings.json': '{ "tab_size": 2 }\n', '.qwen/settings.json': '{}\n', '.qwen/QWEN.md': '# Notes\n', '.factory/hooks.json': '{}\n', '.kiro/agents/a.json': '{}\n', '.aiignore': 'dist\n' };
   for (const [rel, text] of Object.entries(own)) p.put(rel, text);

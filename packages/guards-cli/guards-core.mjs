@@ -4947,14 +4947,6 @@ function safeParseJsonObject(raw) {
   }
 }
 
-function wildcardPatternToRegex(pattern) {
-  const escaped = String(pattern || '')
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '[\\s\\S]*')
-    .replace(/\?/g, '[\\s\\S]');
-  return new RegExp(`^${escaped}$`, 'i');
-}
-
 // ---- What a command line starts ----------------------------------------------------------------------------------------------
 // readShell gives the simple commands of a text. Here each of them is followed to what it starts: past sudo, env and timeout, through
 // npx, pnpm exec and python -m, into sh -c, eval, xargs, find -exec and a container, and into text that is handed to a shell. Scripts,
@@ -5955,6 +5947,42 @@ function destroyingSqlIn(tool, args) {
   return '';
 }
 
+// ---- Rules of a project's own ------------------------------------------------------------------------------------------------
+const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
+// A pattern of `commands` fits a whole command, in which quotes are off and words have one space between them. Without a * at its end it
+// fits with more words behind it too.
+const commandPattern = (pattern) => {
+  const said = oneLine(pattern);
+  const forms = Array.from(new Set([said, oneLine(said.replace(/["']/g, ''))])); // psql -c "DROP*"
+  return {
+    fits: (line) => forms.some((form) => fitsPattern(form, line) || (!form.endsWith('*') && fitsPattern(`${form} *`, line))),
+    isWhole: /[|;&<>]/.test(said), // curl * | sh
+  };
+};
+// How a command is written: as it stands, without VAR=, and with its program by its bare name.
+const commandLines = (it) => Array.from(new Set([lineOf(it.given), it.line(), oneLine(`${it.program} ${lineOf(it.words.slice(1))}`)]));
+/** The first command a list of patterns fits, or ''. A pattern with | ; & < or > in it is also compared with the whole line as it is written. */
+function commandOfPatterns(patterns, commands, texts) {
+  const made = patterns.map(commandPattern);
+  for (const it of commands) {
+    const lines = commandLines(it);
+    if (made.some((pattern) => lines.some(pattern.fits))) return it.line();
+  }
+  const whole = made.some((pattern) => pattern.isWhole) ? texts.flatMap((text) => [oneLine(text), oneLine(text.replace(/["']/g, ''))]) : [];
+  return whole.find((line) => made.some((pattern) => pattern.isWhole && pattern.fits(line))) || '';
+}
+// A pattern of `tools` fits the whole name. A proxy sees the names of its one server alone, and so does an app, so there mcp__server__ at
+// the front of a pattern is left out. What is left of mcp__stripe__* would be any tool: that counts where the server is known to be stripe.
+function toolFits(pattern, name, host, serverHint) {
+  if (fitsPattern(pattern, name)) return true;
+  const front = /^mcp__(.+?)__(?=[\s\S])/.exec(pattern);
+  const isBare = name.startsWith('mcp__') ? !name.slice(5).includes('__') : ['', 'mcp-wrap', 'windsurf'].includes(host) && !ACTION_SHELL_TOOL_RE.test(name) && !(host === 'windsurf' && /^(?:Read|Write|Edit)$/.test(name));
+  if (!front || !isBare) return false;
+  const rest = pattern.slice(front[0].length);
+  if (/^[*?]+$/.test(rest) && !toolNameWords(front[1]).some((word) => toolNameWords(serverHint).includes(word))) return false;
+  return fitsPattern(rest, name.replace(/^mcp__/, ''));
+}
+
 function hasNonEmptyFieldValue(obj, keys) {
   if (!obj || typeof obj !== 'object') return false;
   for (const k of keys) {
@@ -6038,7 +6066,8 @@ export function evaluateActionGate(policy, input = {}) {
   const host = typeof input.host === 'string' ? input.host.trim().toLowerCase() : '';
   // A shell does what its command says. Claude Code's own SendMessage goes to another agent, not to a person.
   const hasNoName = !effectiveToolName || ACTION_SHELL_TOOL_RE.test(effectiveToolName) || (host === 'claude' && effectiveToolName === 'SendMessage');
-  const tool = hasNoName ? null : readToolName(effectiveToolName, typeof input.serverHint === 'string' ? input.serverHint : '');
+  const serverHint = typeof input.serverHint === 'string' ? input.serverHint : '';
+  const tool = hasNoName ? null : readToolName(effectiveToolName, serverHint);
   const nonInteractiveEnv = typeof process !== 'undefined'
     && process.env
     && (process.env.GUARDS_NON_INTERACTIVE === '1' || process.env.GUARDS_NON_INTERACTIVE === 'true');
@@ -6079,19 +6108,11 @@ export function evaluateActionGate(policy, input = {}) {
         hit = named !== '';
       }
     }
-    if (!hit && rule.tools.length > 0 && effectiveToolName) {
-      if (rule.tools.some((pat) => wildcardPatternToRegex(pat).test(effectiveToolName))) {
-        hit = true;
-        surface = 'tool';
-      }
-    }
+    if (!hit && effectiveToolName && rule.tools.some((pattern) => toolFits(pattern, effectiveToolName, host, serverHint))) hit = true;
     if (!hit && rule.commands.length > 0) {
-      const match = commands.find((it) => rule.commands.some((pat) => wildcardPatternToRegex(pat).test(it.line())));
-      if (match) {
-        hit = true;
-        surface = 'command';
-        named = match.line();
-      }
+      named = commandOfPatterns(rule.commands, commands, texts);
+      hit = named !== '';
+      if (hit) surface = 'command';
     }
     if (!hit) continue;
 

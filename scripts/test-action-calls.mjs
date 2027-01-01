@@ -57,6 +57,16 @@ for (const row of calls) {
   judge(row, 'library', got, reason);
 }
 
+// A proxy sees the names of one server without the server in them, and knows that server by its package.
+for (const [name, serverHint, want] of [['create_refund', 'acme', 'deny'], ['retrieve_refund', 'acme', 'allow']]) {
+  const { decision } = evaluateActionGate(policies['own tools'], { toolName: name, toolArgs: {}, host: 'mcp-wrap', interactive: false, serverHint });
+  check(decision === want, `library own tools: ${name} in a proxy for ${serverHint}: ${decision}, wanted ${want}`);
+}
+for (const [serverHint, want] of [['@stripe/mcp', 'deny'], ['github-mcp-server', 'allow']]) {
+  const { decision } = evaluateActionGate(policies['own server'], { toolName: 'list_customers', toolArgs: {}, host: 'mcp-wrap', interactive: false, serverHint });
+  check(decision === want, `library own server: list_customers in a proxy for ${serverHint}: ${decision}, wanted ${want}`);
+}
+
 // Without `actions` no call gets another answer.
 const plain = createGuardPipeline({ policy: parseGuardsPolicy(policyText({})) });
 check(calls.every((row) => plain.guardToolCall(callOf(row)).actionDecision === undefined), 'library: a policy without actions answers about actions');

@@ -942,6 +942,7 @@
       "cd src && npm run dev & cat .e*",
       "cd src && { npm run dev; } & cat .e*",
       "cd src && (npm run dev; echo done) & cat .e*",
+      "cd src && case a in a) npm run dev;; esac & cat .e*",
       "cd src < nosuch; grep -rn KEY .",
       "if [ -d nosuch ]; then cd nosuch && npm ci; fi; grep -rn KEY .",
       "command cd src; git clean -fdx",

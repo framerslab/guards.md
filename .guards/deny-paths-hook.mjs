@@ -9934,13 +9934,13 @@ function runHookRuntime(deps) {
         for (let i = numbers.get(c); !left.has(c) && i < commands.length; i += 1) {
           const one = commands[i];
           let mark = one.then;
+          if (one.loops.length - one.front.filter((word) => /^(?:fi|done|\})$/.test(word)).length > c.loops.length || (one.inCase && !c.inCase)) continue; // in a group, a loop or a case of that list
           if (one.scope !== c.scope && one.scope.startsWith(`${c.scope}.`)) { // in ( ) the last mark is the one behind the bracket
             const group = `${c.scope}.${one.scope.slice(c.scope.length + 1).split('.')[0]}`;
             const next = commands[i + 1];
             mark = next && `${next.scope}.`.startsWith(`${group}.`) ? undefined : run.closed.get(group);
             if (mark === undefined) continue;
-          } else if (one.loops.length - one.front.filter((word) => /^(?:fi|done|\})$/.test(word)).length > c.loops.length) continue;
-          else list.push(one);
+          } else list.push(one);
           if (!/^(?:&&|\|\|?)$/.test(mark) || i === commands.length - 1) for (const each of [c, ...list]) left.set(each, mark === '&');
         }
         return left.get(c) === true;

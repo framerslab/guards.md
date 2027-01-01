@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231t"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <script src="/theme-init.js?v=20261231u"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231u" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -189,14 +189,15 @@
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-vault" aria-label="Copy: GUARDS.md">Copy</button>
           </div>
-          <pre role="group" id="ar-vault" class="code-body" tabindex="0" aria-label="GUARDS.md">---
+          <pre role="group" id="ar-vault" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
 pii_redaction:
   presets: [secrets, pii]
   vault_enabled: true
   vault_allow_tools:
-    lookup_customer: ["email"]   # this tool may get the real email address
+    # may get the real address
+    lookup_customer: ["email"]
   deny_paths:
     - "**/.env"
 ---</pre>
@@ -238,6 +239,6 @@ pii_redaction:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/app.js?v=20261231u"></script>
 </body>
 </html>

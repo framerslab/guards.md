@@ -302,23 +302,17 @@ a code {
   white-space: nowrap;
 }
 
-@media (max-width: 26em) {
-  .stack-table code.nb,
-  .hero-note code {
-    white-space: normal;
-  }
-}
+/* Narrower than any phone, which is what very large text makes of one. */
 
-/* A narrow screen with very large text. */
-
-@media (max-width: 20em) {
-  .hero-note code,
+@media (max-width: 19.9375em) {
   :not(pre) > code.nb,
   .nb {
     white-space: normal;
     overflow-wrap: anywhere;
   }
+}
 
+@media (max-width: 20em) {
   .hero h1 {
     font-size: 11vw;
   }
@@ -778,6 +772,7 @@ html:has(.site-menu:popover-open) {
   color: var(--muted);
   font-size: 1.0625rem;
   line-height: 1.38;
+  text-wrap: balance;
 }
 
 .menu-main a:hover .menu-name,
@@ -1062,7 +1057,6 @@ html:has(.site-menu:popover-open) {
 
 .rule-name {
   display: flex;
-  flex-wrap: wrap;
   min-height: var(--target);
   margin: -6px 0 6px;
   align-items: center;
@@ -1216,18 +1210,18 @@ html:has(.site-menu:popover-open) {
     gap: 4px;
   }
 
-  .tabs {
+  .stage-bar .tabs {
     margin-left: -5px;
     gap: 0;
   }
 
-  .tab {
+  .stage-bar .tab {
     min-width: 0;
     padding-inline: 5px;
     font-size: 1.0625rem;
   }
 
-  .tab[aria-selected="true"]::after {
+  .stage-bar .tab[aria-selected="true"]::after {
     inset-inline: 5px;
   }
 }
@@ -1257,6 +1251,7 @@ html:has(.site-menu:popover-open) {
 .call {
   position: relative;
   min-height: 62px;
+  padding-block: 6px;
   align-items: center;
   font: var(--code-regular) 1.3125rem/1.4 var(--mono-own);
 }
@@ -1799,6 +1794,12 @@ html:has(.site-menu:popover-open) {
   margin-top: 12px;
 }
 
+/* A command ends before the line, not on it. */
+
+.pairs.on-line .copy-row {
+  margin-right: 28px;
+}
+
 .place h3 a {
   color: var(--text);
   text-decoration-color: rgb(var(--glow));
@@ -1946,10 +1947,6 @@ html:has(.site-menu:popover-open) {
     isolation: isolate;
   }
 
-  .call {
-    padding-block: 6px;
-  }
-
   .why {
     font-size: 1rem;
   }
@@ -2056,12 +2053,27 @@ html:has(.site-menu:popover-open) {
     mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent);
   }
 
-  /* A file keeps its lines: its comments would fall under the wrong setting. */
+  .pairs.on-line .copy-row {
+    margin-right: 0;
+  }
 
-  #spec-example-code,
-  .keeps-lines {
-    white-space: pre;
-    overflow-wrap: normal;
+  .copy-row code {
+    font-size: 1rem;
+  }
+
+  /* The file's name on the left, its two keys on the right, in one row on the narrowest phone too. */
+
+  .rule-name {
+    gap: 6px;
+  }
+
+  .rule-name > :first-child {
+    margin-right: auto;
+  }
+
+  .rule-name .copy-key {
+    min-width: var(--target);
+    padding-inline: 10px;
   }
 
   .story-says {
@@ -2170,8 +2182,9 @@ html:has(.site-menu:popover-open) {
   }
 
   .way dt {
-    padding-right: 4.5rem;
-    font-size: 1.125rem;
+    padding-right: 9.5rem;
+    font-size: 1rem;
+    text-wrap: balance;
   }
 
   .count {
@@ -2386,9 +2399,26 @@ html:has(.site-menu:popover-open) {
   line-height: 1;
 }
 
-.nav-arrow.visible,
-:is(.cmd-carousel, .tab-carousel):has(> .nav-arrow.visible) > .nav-arrow {
+.nav-arrow.visible {
   display: inline-flex;
+}
+
+@media (min-width: 40.0625em) {
+  :is(.cmd-carousel, .tab-carousel):has(> .nav-arrow.visible) > .nav-arrow {
+    display: inline-flex;
+  }
+}
+
+/* On a phone the thumb moves the row, and the tabs have the room of the two keys. The row fades where it goes on. */
+
+@media (max-width: 40em) {
+  :is(.cmd-carousel, .tab-carousel) > .nav-arrow.visible {
+    display: none;
+  }
+
+  .goes-on > :is(.tab-strip, .file-tabs) {
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  }
 }
 
 .action-bar,
@@ -2470,6 +2500,12 @@ html:has(.site-menu:popover-open) {
   font-size: 1rem;
 }
 
+/* As wide as "Copied", so that the tabs beside it stay where they are. */
+
+.file-bar .bar-btn {
+  min-width: 4.8em;
+}
+
 .file-pre,
 .code-body {
   margin: 0;
@@ -2490,6 +2526,34 @@ html:has(.site-menu:popover-open) {
 .diff-pre:focus-visible,
 .table-scroll:focus-visible {
   outline-offset: -3px;
+}
+
+/* A file and an example keep their lines: a piece that wrapped would read as another setting. The box moves sideways
+   instead, and fades at the edge as long as it goes on there (app.js says so). */
+
+.code-body.keeps-lines,
+.lang .code-body,
+.hero-file pre {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+pre[data-goes-on] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
+}
+
+/* On a phone the two panes of the example show all of their lines. */
+
+@media (max-width: 40em) {
+  #live-diff-view .diff-pre {
+    max-height: none;
+  }
+}
+
+/* In the redaction example the values that wrap have to be read to their last character. */
+
+.diff-pre[data-goes-on] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
 
 /* Size-contained right hero column: left column dictates desktop row height (zero void below). */
@@ -2513,6 +2577,14 @@ html:has(.site-menu:popover-open) {
 
 .code-body {
   max-height: min(56svh, 580px);
+}
+
+/* On a phone and on a tablet a file shows all of its lines. A box that also moves up and down would catch the thumb that moves the page. */
+
+@media (max-width: 60em) {
+  .code-body.keeps-lines {
+    max-height: none;
+  }
 }
 
 .file-pre::-webkit-scrollbar,
@@ -2653,6 +2725,12 @@ main > .doc-section:first-child {
   overflow-wrap: anywhere;
 }
 
+/* A column is at least as wide as its longest name. */
+
+.ruled-table :is(code, .mono-cell) {
+  overflow-wrap: break-word;
+}
+
 .ruled-table tbody th[scope="row"] {
   white-space: normal;
 }
@@ -2791,8 +2869,7 @@ input[type="radio"] {
   overflow: auto;
   background: var(--surface);
   color: var(--text);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
   font: var(--code-regular) 1rem/1.48 var(--mono);
   scrollbar-gutter: stable;
   scrollbar-color: var(--control) var(--surface);
@@ -2801,6 +2878,13 @@ input[type="radio"] {
 .diff-line {
   display: block;
   min-height: 1.48em;
+}
+
+/* A row of plain code stays on one line. A row with a credential or a redaction in it wraps, so its whole value shows. */
+
+.diff-line:has(.leak-span, .redact-token) {
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .leak-span {
@@ -3327,8 +3411,18 @@ input[type="radio"] {
     scrollbar-width: none;
   }
 
-  /* A table that holds sentences reads as one block for each row. */
+  .site-menu {
+    min-height: calc(100dvh - var(--header-height) - 1px);
+  }
 
+  .footer-links a {
+    min-height: 44px;
+  }
+}
+
+/* A table that holds sentences reads as one block for each row, on a phone and on a tablet. */
+
+@media (max-width: 60em) {
   .stack-table,
   .stack-table tbody,
   .stack-table tr,
@@ -3365,7 +3459,7 @@ input[type="radio"] {
 
   .stack-table tbody td {
     display: grid;
-    grid-template-columns: 8.6em minmax(0, 1fr);
+    grid-template-columns: 9.675rem minmax(0, 1fr);
     gap: 10px;
     align-items: baseline;
   }
@@ -3378,16 +3472,44 @@ input[type="radio"] {
     content: attr(data-label) / "";
   }
 
-  .stack-table .version {
+  .stack-table tbody tr:nth-child(n) > td.mono-cell {
     font-size: 1rem;
   }
 
-  .site-menu {
-    min-height: calc(100dvh - var(--header-height) - 1px);
+  /* One value in a row needs no label. The table's heading says what it is. */
+
+  .stack-table tbody td:only-of-type {
+    display: block;
   }
 
-  .footer-links a {
-    min-height: 44px;
+  .stack-table tbody td:only-of-type::before {
+    content: none;
+  }
+
+  .stack-table tbody th {
+    text-wrap: balance;
+  }
+
+  .stack-table .version {
+    font-size: 1rem;
+  }
+}
+
+/* The specification's labels are longer. */
+
+@media (min-width: 35.0625em) and (max-width: 60em) {
+  .labels-above tbody td {
+    grid-template-columns: 13.5rem minmax(0, 1fr);
+  }
+}
+
+/* A flag and a long sentence have the whole row of a phone, and the label stands above them. */
+
+@media (max-width: 35em) {
+  .stack-table tbody td:has(> code),
+  .labels-above tbody td {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
   }
 }
 
@@ -3411,6 +3533,10 @@ input[type="radio"] {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 28px;
+  }
+
+  .menu-main a {
+    align-content: start;
   }
 
   .menu-more {
@@ -3504,27 +3630,17 @@ input[type="radio"] {
     white-space: normal;
   }
 
-  /* A row of plain code stays on one line. A row with a credential or a redaction in it wraps, so its whole value shows. */
-
-  .diff-pre {
-    white-space: pre;
-    overflow-wrap: normal;
-  }
-
-  .diff-line:has(.leak-span, .redact-token) {
-    white-space: pre-wrap;
-    word-break: break-all;
-  }
-
-  .wb-compiler-bar,
   .wb-path-tester {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .wb-compiler-bar > .plain-btn,
   #val-path-result {
     grid-column: 1 / -1;
+  }
+
+  .tab-strip .u-tab {
+    padding-inline: 7px;
   }
 
   input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
@@ -3534,7 +3650,7 @@ input[type="radio"] {
   }
 }
 
-@media (max-width: 26.25em) {
+@media (max-width: 30em) {
   .wb-actions {
     width: 100%;
     gap: 4px;
@@ -3543,6 +3659,27 @@ input[type="radio"] {
   .wb-actions .plain-btn {
     flex: 1 1 auto;
     padding-inline: 4px;
+  }
+}
+
+@media (max-width: 26.25em) {
+  .wb-compiler-bar {
+    gap: 6px;
+  }
+
+  .wb-compiler-bar > .plain-btn {
+    padding-inline: 10px;
+  }
+
+  /* Where a command needs the room, its key shows the two sheets alone. What it does is still read out. */
+
+  :is(.cmd-box, .copy-row) .copy-key {
+    min-width: var(--target);
+    padding-inline: 0;
+  }
+
+  :is(.cmd-box, .copy-row) .copy-words {
+    display: none;
   }
 }
 
@@ -3683,9 +3820,9 @@ td .copy-row {
   }
 }
 
-/* On a phone a command has the whole width, with its key beside it. */
+/* On a phone and on a tablet a command has the whole width, with its key beside it. */
 
-@media (max-width: 47.5em) {
+@media (max-width: 60em) {
   .stack-table:has(.copy-row) tbody td {
     display: block;
     padding-block: 6px;
@@ -3703,6 +3840,100 @@ td .copy-row {
   .stack-table .copy-key {
     background: var(--key-hover);
   }
+}
+
+/* What a browser counts, and the key that changes it, in one row. */
+
+.inline-group:has(> #plausible-optout-host) {
+  flex-wrap: nowrap;
+  gap: 14px;
+}
+
+.inline-group:has(> #plausible-optout-host > p) {
+  flex-wrap: wrap;
+}
+
+.inline-group > p:has(+ #plausible-optout-host) {
+  margin: 0;
+}
+
+#plausible-optout-host .plain-btn {
+  white-space: nowrap;
+}
+
+@media (max-width: 24.375em) {
+  .cmd-box,
+  .pairs .copy-row,
+  .stack-table .copy-row {
+    min-height: 52px;
+    padding: 3px 3px 3px 10px;
+    gap: 3px;
+  }
+
+  .tab-strip .u-tab {
+    padding-inline: 5px;
+  }
+
+  .inline-group:has(> #plausible-optout-host) {
+    gap: 8px;
+  }
+
+  #plausible-optout-host .plain-btn {
+    padding-inline: 10px;
+  }
+}
+
+/* The narrowest phone. */
+
+@media (max-width: 20em) {
+  .hero-file {
+    font-size: 1rem;
+  }
+
+  .rule-name {
+    font-size: 1.125rem;
+  }
+
+  /* Two and two, so that no key stands alone. */
+
+  .wb-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .wb-compiler-bar {
+    padding: 4px;
+    gap: 4px;
+  }
+
+  .wb-compiler-bar > .plain-btn {
+    padding-inline: 6px;
+  }
+}
+
+/* The list of contents of the specification: its two-digit numbers stand inside the page, and a thumb hits one line. */
+
+#contents + .plain-list {
+  padding-inline-start: 34px;
+}
+
+@media (max-width: 47.5em) {
+  #contents + .plain-list li + li {
+    margin-top: 0;
+  }
+
+  #contents + .plain-list a {
+    display: block;
+    padding-block: 8px;
+  }
+}
+
+#stack-summary {
+  margin-top: 10px;
+}
+
+.doc-section .tabs {
+  margin-bottom: 18px;
 }
 
 /* More contrast, when the reader's system asks for it. */
@@ -3798,6 +4029,11 @@ td .copy-row {
 /* On paper nothing plays. */
 
 @media print {
+  pre {
+    white-space: pre-wrap !important;
+    mask-image: none !important;
+  }
+
   .answer::before {
     display: none;
   }

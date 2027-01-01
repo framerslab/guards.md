@@ -29,8 +29,8 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231t"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <script src="/theme-init.js?v=20261231u"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231u" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -201,12 +201,12 @@
             <button type="button" class="bar-btn" data-copy-target="#ar-tree" aria-label="Copy: A shop with a payments service">Copy</button>
           </div>
           <pre role="group" id="ar-tree" class="code-body keeps-lines" tabindex="0" aria-label="A shop with a payments service">shop/
-├── AGENTS.md                 how to build and test the shop
-├── GUARDS.md                 .env files and keys stay closed
-├── .guards/                  the check, written by the installer
-├── docs/public/llms.txt      goes on the documentation site
+├── AGENTS.md             how to build and test the shop
+├── GUARDS.md             .env files and keys stay closed
+├── .guards/              the check, written by the installer
+├── docs/public/llms.txt  goes on the documentation site
 └── services/payments/
-    └── GUARDS.md             closes the settlement files as well</pre>
+    └── GUARDS.md         closes the settlement files as well</pre>
         </div>
         <p>The second GUARDS.md is for the payments team. It can close more files in its own folder. It cannot open what the file at the top has closed, unless the file at the top allows that.</p>
       </div>
@@ -214,15 +214,16 @@
     <section id="read" class="doc-section" aria-labelledby="read-title">
       <div class="wrap">
         <h2 id="read-title">What happens when an agent wants to read .env</h2>
-        <p>Suppose an agent looks for a payment error and wants to read <code>services/payments/.env.production</code>. In AGENTS.md you may have written "do not read .env files". The model reads that sentence, and most of the time it follows it.</p>
+        <p>Suppose an agent looks for a payment error and wants to read <code>services/<wbr>payments/<wbr>.env.production</code>. In AGENTS.md you may have written "do not read .env files". The model reads that sentence, and most of the time it follows it.</p>
         <p>With GUARDS.md a program looks at the call before the file is opened. This is what Claude Code hands to it:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>The call</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-in" aria-label="Copy: The call">Copy</button>
           </div>
-          <pre role="group" id="ar-in" class="code-body" tabindex="0" aria-label="The call">{ "tool_name": "Read",
-  "tool_input": { "file_path": "services/payments/.env.production" } }</pre>
+          <pre role="group" id="ar-in" class="code-body keeps-lines" tabindex="0" aria-label="The call">{ "tool_name": "Read",
+  "tool_input": {
+    "file_path": "services/payments/.env.production" } }</pre>
         </div>
         <p>And this is what comes back, with an exit code that tells Claude Code not to go on:</p>
         <div class="code-frame">
@@ -230,7 +231,7 @@
             <span>The answer</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-out" aria-label="Copy: The answer">Copy</button>
           </div>
-          <pre role="group" id="ar-out" class="code-body" tabindex="0" aria-label="The answer">GUARDS.md deny_paths blocked Read on "services/payments/.env.production" (matched "**/.env.*")</pre>
+          <pre role="group" id="ar-out" class="code-body" tabindex="0" aria-label="The answer">GUARDS.md deny_paths blocked Read on "services/<wbr>payments/<wbr>.env.production" (matched "**/.env.*")</pre>
         </div>
         <p>You can try that without an agent, in a repository that has the check:</p>
         <div class="code-frame">
@@ -238,8 +239,9 @@
             <span>Try it yourself</span>
             <button type="button" class="bar-btn" data-copy-target="#ar-try" aria-label="Copy: Try it yourself">Copy</button>
           </div>
-          <pre role="group" id="ar-try" class="code-body" tabindex="0" aria-label="Try it yourself">echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' \
-  | node .guards/deny-paths-hook.mjs --agent claude; echo "exit $?"</pre>
+          <pre role="group" id="ar-try" class="code-body keeps-lines" tabindex="0" aria-label="Try it yourself">echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' \
+  | node .guards/deny-paths-hook.mjs --agent claude
+echo "exit $?"</pre>
         </div>
       </div>
     </section>
@@ -283,6 +285,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/app.js?v=20261231u"></script>
 </body>
 </html>

@@ -519,6 +519,13 @@ await group(async () => {
   is('the top policy alone leaves the call open', createGuardPipeline({ policy: top }).guardToolCall(call).allowed);
 });
 
+await group(async () => {
+  const p = place('preset-folder');
+  p.put('publishing', 'an unrelated file\n');
+  const r = p.cli(p.dir, 'init', '--hooks', '--agent', 'claude', '--preset', 'publishing', '--dir', 'app');
+  is('the preset name is separate from the install folder', r.exit === 0 && p.has('app/.guards/deny-paths-hook.mjs') && !p.has('GUARDS.md'), r.out);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

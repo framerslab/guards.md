@@ -8909,7 +8909,7 @@ function folderArgs(cmd, args) {
       console.error('Name a folder after --dir.');
       process.exit(1);
     }
-    const optionValue = (!oneFolder || cmd === 'init') && /^--(?:agents?|tool|policy-url|idle-flush-ms)$/.test(previous);
+    const optionValue = (!oneFolder || cmd === 'init') && /^--(?:agents?|tool|policy-url|preset|idle-flush-ms)$/.test(previous);
     if (previous !== '--dir' && (arg.startsWith('-') || optionValue)) return arg;
     if (oneFolder && seen) {
       console.error(`guards-md ${cmd} takes only one folder, so put quotes around a path with spaces.`);

@@ -5920,10 +5920,12 @@ function startedOneWay(words, way, program) {
 
 // The commands a one-line program hands to a shell or starts itself: execSync('npm publish'), subprocess.run(['npm', 'publish']).
 function commandsInCode(code, hint = '') {
-  const isPython = /(?:^|[\\/.\s-])(?:python[0-9.]*|pypy[0-9.]*|py)\b|\.py$/i.test(hint) || /^#!.*\b(?:python[0-9.]*|pypy[0-9.]*)\b/.test(code.slice(0, 200));
-  const isJs = !isPython && (/(?:^|[\\/.\s-])(?:node(?:js)?|bun|deno|tsx|ts-node)\b|\.[cm]?[jt]sx?$/i.test(hint)
-    || /^#!.*\b(?:node(?:js)?|bun|deno|tsx|ts-node)\b/.test(code.slice(0, 200))
-    || (!hint && /\b(?:execSync|execFileSync|spawnSync|child_process|require\s*\()|class\s+\w+[^{]*\{[^}]*#[A-Za-z_$]/.test(code)));
+  const head = code.slice(0, 200);
+  const shortHint = String(hint || '').slice(-200);
+  const isPython = /(?:^|[\\/.\s-])(?:python[0-9.]{0,20}|pypy[0-9.]{0,20}|py)\b|\.py$/i.test(shortHint) || /^#![^\n]{0,180}\b(?:python|pypy)/i.test(head);
+  const isJs = !isPython && (/(?:^|[\\/.\s-])(?:node(?:js)?|bun|deno|tsx|ts-node)\b|\.[cm]?[jt]sx?$/i.test(shortHint)
+    || /^#![^\n]{0,180}\b(?:node(?:js)?|bun|deno|tsx|ts-node)\b/i.test(head)
+    || (!shortHint && /\b(?:execSync|execFileSync|spawnSync|child_process)\b/.test(code)));
   const masked = new Uint8Array(code.length);
   const tplStack = [];
   let braceDepth = 0;
@@ -5960,7 +5962,7 @@ function commandsInCode(code, hint = '') {
       while (p >= 0 && (code[p] === ' ' || code[p] === '\t')) p -= 1;
       const end = code.indexOf('\n', i + 2);
       const stop = end === -1 ? code.length : end;
-      const isFloorDiv = !isJs && (code[i + 2] === '=' || (p >= 0 && /[A-Za-z0-9_)\]]/.test(code[p]) && /^\s*(?:[+-~]?\s*(?:\d|\(|\[)|[A-Za-z_]\w*\s*(?:[+\-*/%|&^~<>=!)\],:;]|$))/.test(code.slice(i + 2, stop))));
+      const isFloorDiv = !isJs && (code[i + 2] === '=' || (p >= 0 && /[A-Za-z0-9_)\]]/.test(code[p]) && /^\s{0,20}(?:[+-~]?\s{0,20}(?:\d|\(|\[)|[A-Za-z_]\w{0,99}\s{0,20}(?:[+\-*/%|&^~<>=!)\],:;]|$))/.test(code.slice(i + 2, Math.min(stop, i + 120)))));
       if (isFloorDiv) {
         prevSig = '/';
         prevWord = '';
@@ -6083,7 +6085,7 @@ function commandsInCode(code, hint = '') {
 
 /** The commands that a program of the project starts, by execSync, subprocess.run and the like, as lines of a shell. SQL that it runs is left out. */
 const commandsOfProgram = (code, hint = '') => {
-  const all = commandsInCode(code, hint).filter((one) => !/^\s*(?:(?:drop|alter|delete|insert|select|update|create|with|pragma)(?=\s)|(?:begin|commit|vacuum)(?:\s|;|$)|truncate\s+table\b)/i.test(one));
+  const all = commandsInCode(code, hint).filter((one) => !/^\s{0,40}(?:(?:drop|alter|delete|insert|select|update|create|with|pragma)(?=\s)|(?:begin|commit|vacuum)(?:\s|;|$)|truncate\s{1,20}table\b)/i.test(one));
   if (all.length > 300) throw { tooMuch: 'too many commands in one script' };
   return all.join('\n');
 };
@@ -15161,9 +15163,9 @@ function runHookRuntime(deps) {
     const prog = run[0]?.text || '';
     const args = run.slice(1).map((w) => w.text || '');
     if (/(?:^|\/)(?:rimraf|trash)$/.test(prog)) return true;
-    if (/(?:^|\/)rm$/.test(prog)) return args.some((a) => /^(?:-[a-zA-Z]*[rR]|--recursive$)/.test(a));
-    return /(?:^|\/)(?:ba|z|da|k|a)?sh$/.test(prog) && /^-\w*c$/.test(args[0] || '')
-      && /(?:^|[\s;&|(/])(?:rimraf|trash|rm\s+[^;&|\n]*(?:-[a-zA-Z]*[rR]|--recursive))\b/.test(args[1] || '');
+    if (/(?:^|\/)rm$/.test(prog)) return args.some((a) => /^(?:-[a-zA-Z]{0,20}[rR]|--recursive$)/.test(a));
+    return /(?:^|\/)(?:ba|z|da|k|a)?sh$/.test(prog) && /^-\w{0,10}c$/.test(args[0] || '')
+      && /(?:^|[\s;&|(/])(?:rimraf|trash|rm\s{1,20}[^;&|\n]{0,200}(?:-[a-zA-Z]{0,20}[rR]|--recursive))\b/.test((args[1] || '').slice(0, 400));
   };
   const lostByFind = (words, place, hasAction = true) => {
     const end = words.findIndex((word) => /^[-(!]/.test(word));

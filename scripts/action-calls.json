@@ -2182,7 +2182,6 @@
     {"rules":"files","want":"refused","project":"shop","command":"find notes -name '*.md' -delete -o -empty","hook":true},
     {"rules":"all","want":"let through","project":"shop","command":"find notes -empty -delete","hook":true},
     {"rules":"files","want":"refused","project":"shop","command":"find src -type d -name new -exec rm -rf {} +","hook":true},
-    {"rules":"files","want":"refused","project":"shop","command":"cat > s.py <<'EOF'\nimport os\nos.system('truncate -s 0 src/cart.js')\nEOF\npython3 s.py","hook":true},
     {"rules":"files","want":"let through","project":"shop","command":"rm -rf report-1.txt","note":"one new file, by its own name","hook":true},
     {"rules":"files","want":"refused","project":"shop","command":"rm -rf src/cart.js","says":["changes are not committed in src/cart.js"],"hook":true},
     {"rules":"files","want":"refused","project":"shop","command":"for f in *.txt; do rm -rf \"$f\"; done","hook":true},

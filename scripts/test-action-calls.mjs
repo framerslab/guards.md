@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cli = path.join(repo, 'packages/guards-cli/guards-md.mjs');
-const { actionAnswer, coveringAction, createGuardPipeline, parseGuardsPolicy } = await import(pathToFileURL(path.join(repo, 'packages/guards-cli/guards-core.mjs')));
+const { actionAnswer, commandsOfProgram, coveringAction, createGuardPipeline, parseGuardsPolicy } = await import(pathToFileURL(path.join(repo, 'packages/guards-cli/guards-core.mjs')));
 const { rules, projects = {}, calls } = JSON.parse(fs.readFileSync(process.env.GUARDS_ACTION_CALLS || path.join(repo, 'scripts/action-calls.json'), 'utf8'));
 delete process.env.GUARDS_NON_INTERACTIVE; // here somebody can be asked
 
@@ -70,8 +70,10 @@ for (const row of calls) {
 {
   const many = `${"execSync('true');\n".repeat(300)}execSync('git push');\n`;
   const res = pipelines.push.guardToolCall({ toolName: 'Bash', args: { command: `cat > s.js <<'EOF'\n${many}EOF\nnode s.js` } });
-  total += 1;
+  const extracted = commandsOfProgram("os.system('truncate -s 0 data.db')\nos.system('create-react-app my-app')\nc.execute('TRUNCATE TABLE users')", 's.py');
+  total += 2;
   if (res.allowed || res.action !== 'unreadable' || res.actionDecision !== 'deny') wrong.push(`commandsOfProgram >300 limit: ${JSON.stringify(res)}`);
+  if (extracted !== 'truncate -s 0 data.db\ncreate-react-app my-app') wrong.push(`commandsOfProgram SQL vs shell truncate: ${JSON.stringify(extracted)}`);
 }
 
 // ---- The installed check ----------------------------------------------------------------------------------------------------------

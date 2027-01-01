@@ -8507,9 +8507,9 @@ function runHookRuntime(deps) {
     const prog = run[0]?.text || '';
     const args = run.slice(1).map((w) => w.text || '');
     if (/(?:^|\/)(?:rimraf|trash)$/.test(prog)) return true;
-    if (/(?:^|\/)rm$/.test(prog)) return args.some((a) => /^(?:-[a-zA-Z]*[rR]|--recursive$)/.test(a));
-    return /(?:^|\/)(?:ba|z|da|k|a)?sh$/.test(prog) && /^-\w*c$/.test(args[0] || '')
-      && /(?:^|[\s;&|(/])(?:rimraf|trash|rm\s+[^;&|\n]*(?:-[a-zA-Z]*[rR]|--recursive))\b/.test(args[1] || '');
+    if (/(?:^|\/)rm$/.test(prog)) return args.some((a) => /^(?:-[a-zA-Z]{0,20}[rR]|--recursive$)/.test(a));
+    return /(?:^|\/)(?:ba|z|da|k|a)?sh$/.test(prog) && /^-\w{0,10}c$/.test(args[0] || '')
+      && /(?:^|[\s;&|(/])(?:rimraf|trash|rm\s{1,20}[^;&|\n]{0,200}(?:-[a-zA-Z]{0,20}[rR]|--recursive))\b/.test((args[1] || '').slice(0, 400));
   };
   const lostByFind = (words, place, hasAction = true) => {
     const end = words.findIndex((word) => /^[-(!]/.test(word));

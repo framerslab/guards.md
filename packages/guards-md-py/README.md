@@ -1,6 +1,8 @@
 # guards-md for Python
 
-Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, parses `actions:` (`ask` or `deny`) rules, and takes keys, passwords and personal data out of text, also while a model is writing it. Needs nothing besides Python.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is writing it. Needs nothing besides Python.
+
+`actions` is read and handed to your program as data. This library does not stop a call.
 
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
@@ -28,7 +30,7 @@ your-command | guards-md pipe
 # Look through what is about to be committed
 guards-md pre-commit
 
-# Run the 69 test cases that every language version shares
+# Run the 82 shared test cases
 guards-md verify-conformance
 ```
 

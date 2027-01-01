@@ -379,7 +379,6 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
     current_section: Optional[str] = None
     current_submap: Optional[str] = None
     current_list_target: Optional[Tuple[Dict[str, Any], str]] = None
-    current_list_indent: int = 0
 
     for i in range(1, end_idx):
         line_num = i + 1
@@ -393,8 +392,10 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             raise GuardsPolicyParseError("Indentation must use multiples of 2 spaces", line_num)
 
         if trimmed.startswith("- "):
-            if current_list_target is None or (indent != current_list_indent and indent != current_list_indent + 2):
+            if current_list_target is None:
                 raise GuardsPolicyParseError("Unexpected list item without a parent key", line_num)
+            if current_section == "actions" and indent not in (4, 6):
+                raise GuardsPolicyParseError("Action list items must use 4 or 6 spaces", line_num)
             parent_map, target_key = current_list_target
             arr = parent_map.get(target_key)
             if not isinstance(arr, list):
@@ -447,7 +448,6 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
                 else:
                     parent_obj[key] = []
                     current_list_target = (parent_obj, key)
-                    current_list_indent = 2
             elif rest == "{}":
                 parent_obj[key] = {}
             else:
@@ -466,7 +466,6 @@ def parse_guards_policy(markdown: str) -> Dict[str, Any]:
             if not rest:
                 sub_obj[tool_key] = []
                 current_list_target = (sub_obj, tool_key)
-                current_list_indent = 4
             else:
                 sub_obj[tool_key] = _parse_scalar(rest, line_num)
         else:

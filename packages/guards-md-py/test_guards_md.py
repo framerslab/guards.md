@@ -65,6 +65,12 @@ class GuardsMdConformanceTest(unittest.TestCase):
         self.assertEqual(policy["boundaries"]["toolCall"], "block_secrets")
         self.assertIn("**/.env", policy["piiRedaction"]["denyPaths"])
 
+    def test_six_space_deny_paths_item(self) -> None:
+        policy = guards_md.parse_guards_policy(
+            '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n      - "private/**"\n---\n'
+        )
+        self.assertEqual(policy["piiRedaction"]["denyPaths"], ["private/**"])
+
     def test_parse_valid_fixtures(self) -> None:
         for case in self.fixtures["parseValid"]:
             with self.subTest(case=case["id"]):
@@ -274,7 +280,7 @@ class GuardsMdConformanceTest(unittest.TestCase):
             with contextlib.redirect_stdout(conf_buf):
                 rc_conf = guards_md.main(["verify-conformance", "--fixtures", str(FIXTURES_PATH)])
             self.assertEqual(rc_conf, 0)
-            self.assertIn("CONFORMANCE PASS: 69 checks", conf_buf.getvalue())
+            self.assertIn("CONFORMANCE PASS: 82 checks", conf_buf.getvalue())
 
             ver_buf = io.StringIO()
             with contextlib.redirect_stdout(ver_buf):

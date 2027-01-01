@@ -1,6 +1,12 @@
 # mcp-guards in Rust
 
-Goes in front of an MCP server that runs on your machine. It refuses a call that names a file on your [GUARDS.md](https://www.guards.md/) list, and takes secrets out of what the server sends back. One program, no Node.
+This program runs in front of a local MCP server. It checks file paths and filters server output according to [GUARDS.md](https://www.guards.md/). It does not read rules from `guards-md session`.
+
+If the policy contains any action, the program exits with code 1 before starting the server and prints this message.
+
+> GUARDS.md has actions. This program does not apply them. Use npx mcp-guards, which does.
+
+Send one JSON-RPC request at a time. The program refuses batches and returns error `-32600` for each member with an ID.
 
 ## Install
 

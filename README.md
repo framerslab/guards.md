@@ -240,7 +240,7 @@ repos:
 - **2,574 commands.** 1,627 have to be refused and 947 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
-- **69 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)
+- **82 shared test cases** that every language version except .NET and PHP runs. [`conformance`](./conformance)
 
 [What came out](https://www.guards.md/evals/), with the results that were not good.
 

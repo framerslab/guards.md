@@ -1,6 +1,10 @@
 # Guards.Md for .NET
 
-Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, parses `actions:` (`ask` or `deny`) rules, and takes keys, passwords and personal data out of text, also while a model is still writing it. For .NET 8, without other packages.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For .NET 8, without other packages.
+
+`actions` is read and handed to your program as data. This library does not stop a call.
+
+In JSON, .NET always writes each action as an object, even when the policy uses the short form.
 
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 

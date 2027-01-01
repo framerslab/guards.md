@@ -1177,6 +1177,15 @@ export function parseEditableGuardsPolicy(rawText) {
 
     if (!section) return { ok: false, error: `Line ${i + 2}: unexpected indented line outside a section.` };
 
+    if ((indent === 4 || indent === 6) && section === 'actions' && activeActionName && activeActionListKey && content.startsWith('- ')) {
+      const itemVal = stripYamlQuotes(content.slice(2).trim());
+      if (!itemVal || !itemVal.trim()) {
+        return { ok: false, error: `Line ${i + 2}: actions.${activeActionName}.${activeActionListKey} entries must be non-empty strings.` };
+      }
+      pendingActionRules.get(activeActionName)[activeActionListKey].push(itemVal);
+      continue;
+    }
+
     if (indent === 4) {
       if (content.startsWith('- ')) {
         const itemVal = stripYamlQuotes(content.slice(2).trim());
@@ -1272,14 +1281,6 @@ export function parseEditableGuardsPolicy(rawText) {
       if (section === 'pii_redaction' && activeListKey === 'vault_allow_tools' && activeVaultTool && content.startsWith('- ')) {
         const argVal = stripYamlQuotes(content.slice(2).trim());
         if (argVal) settings.vaultAllowTools[activeVaultTool].push(argVal);
-        continue;
-      }
-      if (section === 'actions' && activeActionName && activeActionListKey && content.startsWith('- ')) {
-        const itemVal = stripYamlQuotes(content.slice(2).trim());
-        if (!itemVal || !itemVal.trim()) {
-          return { ok: false, error: `Line ${i + 2}: actions.${activeActionName}.${activeActionListKey} entries must be non-empty strings.` };
-        }
-        pendingActionRules.get(activeActionName)[activeActionListKey].push(itemVal);
         continue;
       }
       return { ok: false, error: `Line ${i + 2}: unexpected 6-space indentation.` };

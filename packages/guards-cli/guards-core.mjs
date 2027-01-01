@@ -710,6 +710,9 @@ export function parseGuardsPolicy(markdown) {
       if (!currentListTarget) {
         throw new GuardsPolicyParseError('Unexpected list item without a parent key', lineNum);
       }
+      if (currentSection === 'actions' && indent !== 4 && indent !== 6) {
+        throw new GuardsPolicyParseError('Action list items must use 4 or 6 spaces', lineNum);
+      }
       const arr = currentListTarget.parent[currentListTarget.key];
       if (!Array.isArray(arr)) {
         throw new GuardsPolicyParseError(`Cannot append list item to non-array "${currentListTarget.key}"`, lineNum);

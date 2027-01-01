@@ -1,6 +1,9 @@
 // Package guards implements the zero-dependency Go runtime for the GUARDS.md 1.0
-// open guardrail policy format, including deny_paths, actions (ask or deny) rules,
+// open guardrail policy format, including deny_paths,
 // monotonic policy inheritance, and bounded-lookahead streaming PII and secret redaction.
+//
+// actions is read and handed to your program as data. This library does not stop a call.
+// In JSON, Go always writes each action as an object, even when the policy uses the short form.
 //
 // Install the module and CLI with the standard Go toolchain, or initialize a repository directly:
 //
@@ -54,7 +57,7 @@
 //	.env: blocked
 //	src/index.ts: allowed
 //
-// Run the 69 cross-language conformance checks from a checkout of the repository:
+// Run the 82 cross-language conformance checks from a checkout of the repository:
 //
 //	go run ./cmd/guards-md verify-conformance
 package guards

@@ -1,6 +1,8 @@
 # guards for Rust
 
-Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, parses `actions:` (`ask` or `deny`) rules, and takes keys, passwords and personal data out of text, also while a model is still writing it. For Rust 1.74 and newer. The only dependency is `regex-lite`.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. For Rust 1.74 and newer. The only dependency is `regex-lite`.
+
+`actions` is read and handed to your program as data. This library does not stop a call.
 
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
@@ -45,14 +47,14 @@ src/index.ts: allowed
 
 ## Test it
 
-The 69 test cases that every language version shares are in the crate:
+The 82 shared test cases are in the crate:
 
 ```rust
 use guards::{verify_conformance, EMBEDDED_FIXTURES_JSON};
 
 let report = verify_conformance(EMBEDDED_FIXTURES_JSON);
 assert!(report.is_ok());
-assert_eq!(report.passed, 69);
+assert_eq!(report.passed, 82);
 ```
 
 ```bash

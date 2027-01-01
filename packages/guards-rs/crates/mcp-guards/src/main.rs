@@ -11,13 +11,15 @@ use std::time::Duration;
 
 use guards::{
     is_self_protected_path, match_deny_path, normalize_posix_path, parse_policy,
-    redact_with_options, scan, ActionRule, Policy, ScanOptions,
+    redact_with_options, scan, Policy, ScanOptions,
 };
 use serde_json::{json, Map, Value};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
+const ACTIONS_ERROR: &str =
+    "GUARDS.md has actions. This program does not apply them. Use npx mcp-guards, which does.";
 
 const MCP_PATH_KEYS: &[&str] = &[
     "path",
@@ -648,6 +650,26 @@ where
     }
 }
 
+fn invalid_request(id: &Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": -32600, "message": "Invalid Request" }
+    })
+}
+
+fn reject_batch(items: &[Value]) -> Option<Value> {
+    if items.is_empty() {
+        return Some(invalid_request(&Value::Null));
+    }
+    let errors: Vec<_> = items
+        .iter()
+        .filter_map(|item| item.get("id"))
+        .map(invalid_request)
+        .collect();
+    (!errors.is_empty()).then_some(Value::Array(errors))
+}
+
 fn make_blocked_reply(id: &Value, reason: &str, as_jsonrpc_error: bool) -> Value {
     if as_jsonrpc_error {
         json!({
@@ -873,322 +895,6 @@ fn process_child_object(
     msg
 }
 
-fn wildcard_matches_ci(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
-    let t: Vec<char> = text.to_ascii_lowercase().chars().collect();
-    let (mut pi, mut ti) = (0usize, 0usize);
-    let mut star_pi: Option<usize> = None;
-    let mut star_ti = 0usize;
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star_pi = Some(pi);
-            pi += 1;
-            star_ti = ti;
-        } else if let Some(sp) = star_pi {
-            pi = sp + 1;
-            star_ti += 1;
-            ti = star_ti;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
-}
-
-fn split_tool_words_rs(name: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut prev_lower = false;
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            if ch.is_ascii_uppercase() && prev_lower && !cur.is_empty() {
-                out.push(cur.clone());
-                cur.clear();
-            }
-            cur.push(ch.to_ascii_lowercase());
-            prev_lower = ch.is_ascii_lowercase() || ch.is_ascii_digit();
-        } else {
-            if !cur.is_empty() {
-                out.push(cur.clone());
-                cur.clear();
-            }
-            prev_lower = false;
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-fn has_any_word_rs(words: &[String], targets: &[&str]) -> bool {
-    words.iter().any(|w| targets.contains(&w.as_str()))
-}
-
-fn matches_builtin_mcp_action(act_name: &str, tool_name: &str, tool_args: &Value) -> bool {
-    if tool_name.is_empty() {
-        return false;
-    }
-    let leaf = tool_name.rsplit(['/', '.']).next().unwrap_or(tool_name);
-    let leaf = leaf.rsplit("__").next().unwrap_or(leaf);
-    let leaf_low = leaf.to_ascii_lowercase();
-    let words = split_tool_words_rs(tool_name);
-    let leaf_words = split_tool_words_rs(leaf);
-
-    match act_name {
-        "send_email" => {
-            let send_verbs = ["send", "deliver", "reply", "forward"];
-            let stage_verbs = [
-                "create", "save", "update", "edit", "patch", "delete", "remove", "trash", "list",
-                "get", "read", "fetch", "search", "find", "query", "view", "inspect",
-            ];
-            if has_any_word_rs(&leaf_words, &stage_verbs)
-                && !has_any_word_rs(&leaf_words, &send_verbs)
-            {
-                return false;
-            }
-            let providers = [
-                "gmail", "outlook", "mail", "email", "emails", "mails", "resend", "sendgrid",
-                "postmark", "mailgun", "ses", "smtp", "imap",
-            ];
-            matches!(
-                leaf_low.as_str(),
-                "send_email"
-                    | "send_mail"
-                    | "sendmail"
-                    | "send_draft"
-                    | "draft_send"
-                    | "drafts_send"
-            ) || (has_any_word_rs(&words, &providers) && has_any_word_rs(&leaf_words, &send_verbs))
-        }
-        "send_message" => {
-            let read_words = [
-                "get", "list", "read", "search", "find", "fetch", "history", "channels", "users",
-                "draft", "drafts",
-            ];
-            if has_any_word_rs(&leaf_words, &read_words)
-                && !has_any_word_rs(&leaf_words, &["send", "post"])
-            {
-                return false;
-            }
-            let providers = [
-                "slack",
-                "discord",
-                "teams",
-                "telegram",
-                "whatsapp",
-                "signal",
-                "mattermost",
-                "matrix",
-                "twilio",
-                "sms",
-                "mms",
-                "chat",
-            ];
-            let verbs = ["post", "send", "reply", "broadcast", "dm", "webhook"];
-            matches!(
-                leaf_low.as_str(),
-                "send_message"
-                    | "post_message"
-                    | "post_chat_message"
-                    | "send_slack"
-                    | "post_slack"
-                    | "slack_post_message"
-                    | "discord_send"
-                    | "send_discord"
-                    | "send_telegram"
-                    | "send_sms"
-                    | "send_dm"
-            ) || (has_any_word_rs(&words, &providers) && has_any_word_rs(&leaf_words, &verbs))
-        }
-        "post_public" => {
-            let providers = [
-                "twitter",
-                "tweet",
-                "tweets",
-                "linkedin",
-                "reddit",
-                "bluesky",
-                "bsky",
-                "mastodon",
-                "threads",
-                "instagram",
-                "tiktok",
-                "youtube",
-                "facebook",
-                "hackernews",
-                "producthunt",
-            ];
-            let verbs = [
-                "post", "tweet", "publish", "submit", "reply", "comment", "share", "create",
-            ];
-            matches!(
-                leaf_low.as_str(),
-                "post_public"
-                    | "post_tweet"
-                    | "create_tweet"
-                    | "send_tweet"
-                    | "add_issue_comment"
-                    | "create_issue_comment"
-                    | "create_pull_request_review"
-                    | "create_release"
-                    | "create_discussion"
-            ) || (has_any_word_rs(&words, &providers) && has_any_word_rs(&leaf_words, &verbs))
-        }
-        "deploy" => {
-            let providers = [
-                "vercel",
-                "netlify",
-                "cloudflare",
-                "wrangler",
-                "fly",
-                "flyctl",
-                "railway",
-                "render",
-                "heroku",
-                "k8s",
-                "kubernetes",
-                "kubectl",
-                "helm",
-                "terraform",
-                "pulumi",
-            ];
-            let verbs = ["deploy", "apply", "rollout", "promote", "upgrade"];
-            leaf_low == "deploy"
-                || leaf_words.first().map(String::as_str) == Some("deploy")
-                || (has_any_word_rs(&words, &providers) && has_any_word_rs(&leaf_words, &verbs))
-        }
-        "publish_package" => matches!(
-            leaf_low.as_str(),
-            "publish_package"
-                | "npm_publish"
-                | "pypi_publish"
-                | "cargo_publish"
-                | "gem_push"
-                | "nuget_push"
-                | "release_publish"
-        ),
-        "spend_money" => {
-            let providers = [
-                "stripe",
-                "paypal",
-                "braintree",
-                "adyen",
-                "coinbase",
-                "wise",
-                "mercury",
-                "billing",
-                "payment",
-                "payments",
-            ];
-            let verbs = [
-                "charge",
-                "confirm",
-                "transfer",
-                "payout",
-                "subscribe",
-                "subscription",
-                "upgrade",
-                "purchase",
-                "buy",
-                "topup",
-                "pay",
-                "wire",
-                "register",
-            ];
-            matches!(
-                leaf_low.as_str(),
-                "spend_money"
-                    | "charge_card"
-                    | "charge_customer"
-                    | "send_payment"
-                    | "wire_transfer"
-                    | "buy_domain"
-                    | "register_domain"
-            ) || (has_any_word_rs(&words, &providers) && has_any_word_rs(&leaf_words, &verbs))
-        }
-        "delete_data" => {
-            if matches!(
-                leaf_low.as_str(),
-                "delete_data"
-                    | "delete_database"
-                    | "drop_database"
-                    | "drop_table"
-                    | "truncate_table"
-                    | "reset_database"
-                    | "wipe_database"
-                    | "flush_all"
-                    | "flush_db"
-                    | "delete_bucket"
-                    | "destroy_database"
-            ) || leaf_words.first().map(String::as_str) == Some("purge")
-            {
-                return true;
-            }
-            for key in ["query", "sql", "statement"] {
-                if let Some(q) = tool_args.get(key).and_then(Value::as_str) {
-                    let up = q.to_ascii_uppercase();
-                    if up.contains("DROP TABLE")
-                        || up.contains("DROP DATABASE")
-                        || up.contains("DROP SCHEMA")
-                        || up.contains("TRUNCATE ")
-                    {
-                        return true;
-                    }
-                }
-            }
-            false
-        }
-        _ => false,
-    }
-}
-
-fn match_mcp_policy_action(
-    actions: &BTreeMap<String, ActionRule>,
-    tool_name: &str,
-    tool_args: &Value,
-) -> Option<(String, String)> {
-    let cmd_str = tool_args
-        .get("command")
-        .or_else(|| tool_args.get("CommandLine"))
-        .or_else(|| tool_args.get("cmd"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let mut best_rank = 0u8;
-    let mut best: Option<(String, String)> = None;
-
-    for (act_name, rule) in actions {
-        let mut hit = matches_builtin_mcp_action(act_name, tool_name, tool_args);
-        if !hit && !tool_name.is_empty() {
-            hit = rule
-                .tools
-                .iter()
-                .any(|pat| wildcard_matches_ci(pat, tool_name));
-        }
-        if !hit && !cmd_str.is_empty() {
-            hit = rule
-                .commands
-                .iter()
-                .any(|pat| wildcard_matches_ci(pat, cmd_str));
-        }
-        if !hit {
-            continue;
-        }
-        let rank = if rule.decision == "deny" { 2 } else { 1 };
-        if rank > best_rank {
-            best_rank = rank;
-            best = Some((act_name.clone(), rule.decision.clone()));
-        }
-    }
-    best
-}
-
 fn process_client_object(
     mut msg: Value,
     cfg: &ProxyConfig,
@@ -1278,25 +984,6 @@ fn process_client_object(
                         {
                             params_obj.insert("arguments".to_string(), scrubbed_args);
                         }
-                    }
-                }
-            }
-
-            if !cfg.policy.actions.is_empty() {
-                if let Some((act_name, act_decision)) =
-                    match_mcp_policy_action(&cfg.policy.actions, &tool_name, &tool_args)
-                {
-                    let reason = if act_decision == "deny" {
-                        format!("GUARDS.md actions.{act_name} denied {tool_name}.")
-                    } else {
-                        format!(
-                            "GUARDS.md actions.{act_name} requires UI approval for {tool_name}."
-                        )
-                    };
-                    if cfg.dry_run {
-                        eprintln!("[dry-run] {reason}");
-                    } else {
-                        return block_or_drop(&reason, cfg.jsonrpc_errors);
                     }
                 }
             }
@@ -1408,6 +1095,16 @@ fn exit_code_from_status(status: ExitStatus) -> u8 {
         .unwrap_or(1)
 }
 
+fn send_to_child(child: &Mutex<Child>, msg: &Value, framing: Framing) -> bool {
+    let Ok(mut child) = child.lock() else {
+        return false;
+    };
+    child
+        .stdin
+        .as_mut()
+        .is_some_and(|input| write_jsonrpc_message(input, msg, framing).is_ok())
+}
+
 fn wait_child_code(child_arc: &Mutex<Child>) -> u8 {
     match child_arc.lock() {
         Ok(mut guard) => match guard.wait() {
@@ -1426,6 +1123,10 @@ fn run_proxy(dir: PathBuf, jsonrpc_errors: bool, cmd_args: Vec<String>) -> u8 {
             return 2;
         }
     };
+    if !policy.actions.is_empty() {
+        eprintln!("{ACTIONS_ERROR}");
+        return 1;
+    }
     let dry_run = policy.mode == "dry-run";
     let base_scan_opts = ScanOptions::from_policy(&policy);
     let dir_str = dir.to_string_lossy().into_owned();
@@ -1453,10 +1154,10 @@ fn run_proxy(dir: PathBuf, jsonrpc_errors: bool, cmd_args: Vec<String>) -> u8 {
         }
     };
 
-    let Some(mut child_stdin) = child.stdin.take() else {
+    if child.stdin.is_none() {
         eprintln!("mcp-guards failed to open child stdin");
         return 2;
-    };
+    }
     let Some(child_stdout) = child.stdout.take() else {
         eprintln!("mcp-guards failed to open child stdout");
         return 2;
@@ -1497,19 +1198,34 @@ fn run_proxy(dir: PathBuf, jsonrpc_errors: bool, cmd_args: Vec<String>) -> u8 {
                     scrubbed
                 }
                 Value::Array(items) => {
-                    let mut out_items = Vec::with_capacity(items.len());
+                    // Reject server requests at their source. For batched responses,
+                    // finish each outstanding client request without relaying any data.
+                    let empty = items.is_empty();
+                    let mut requests = Vec::new();
                     for item in items {
-                        if item.is_object() {
-                            let s = process_child_object(item, &cfg_child, &pending_for_child);
-                            if !s.is_null() {
-                                out_items.push(s);
+                        if item.get("method").is_some() {
+                            requests.push(item);
+                        } else if let Some(id) = item.get("id") {
+                            let pending = pending_for_child
+                                .lock()
+                                .ok()
+                                .and_then(|mut map| map.remove(&rpc_id_key(id)));
+                            if pending.is_none() {
+                                continue;
+                            }
+                            if let Ok(mut out) = stdout_for_child.lock() {
+                                let error = invalid_request(id);
+                                let _ = write_jsonrpc_message(&mut *out, &error, c_framing);
                             }
                         }
                     }
-                    if out_items.is_empty() {
+                    if !empty && requests.is_empty() {
                         return true;
                     }
-                    Value::Array(out_items)
+                    if let Some(reply) = reject_batch(&requests) {
+                        return send_to_child(&child_for_reader, &reply, framing);
+                    }
+                    return true;
                 }
                 _ => return true,
             };
@@ -1555,80 +1271,23 @@ fn run_proxy(dir: PathBuf, jsonrpc_errors: bool, cmd_args: Vec<String>) -> u8 {
                     send_client(&reply);
                 }
                 if let Some(fwd) = forward_opt {
-                    if write_jsonrpc_message(&mut child_stdin, &fwd, target_child_framing).is_err()
-                    {
-                        return false;
-                    }
+                    return send_to_child(&child_arc, &fwd, target_child_framing);
                 }
             }
             Value::Array(items) => {
-                if items.is_empty() {
-                    send_client(&json!({
-                        "jsonrpc": "2.0",
-                        "id": null,
-                        "error": { "code": -32600, "message": "Invalid Request" }
-                    }));
-                    return true;
-                }
-                let mut replies = Vec::new();
-                let mut forwards = Vec::new();
-                for item in items {
-                    if item.is_object() {
-                        let (rep, fwd) = process_client_object(item, &cfg, &pending_requests);
-                        if let Some(r) = rep {
-                            replies.push(r);
-                        }
-                        if let Some(f) = fwd {
-                            forwards.push(f);
-                        }
-                    } else {
-                        replies.push(json!({
-                            "jsonrpc": "2.0",
-                            "id": null,
-                            "error": { "code": -32600, "message": "Invalid Request" }
-                        }));
-                    }
-                }
-                if forwards.is_empty() {
-                    if !replies.is_empty() {
-                        send_client(&Value::Array(replies));
-                    }
-                } else {
-                    for r in &replies {
-                        send_client(r);
-                    }
-                    let fwd_val = if forwards.len() == 1 && replies.is_empty() {
-                        Value::Array(forwards)
-                    } else {
-                        for f in forwards {
-                            if write_jsonrpc_message(&mut child_stdin, &f, target_child_framing)
-                                .is_err()
-                            {
-                                return false;
-                            }
-                        }
-                        return true;
-                    };
-                    if write_jsonrpc_message(&mut child_stdin, &fwd_val, target_child_framing)
-                        .is_err()
-                    {
-                        return false;
-                    }
+                if let Some(reply) = reject_batch(&items) {
+                    send_client(&reply);
                 }
             }
-            _ => {
-                send_client(&json!({
-                    "jsonrpc": "2.0",
-                    "id": null,
-                    "error": { "code": -32600, "message": "Invalid Request" }
-                }));
-            }
+            _ => send_client(&invalid_request(&Value::Null)),
         }
         true
     });
 
     stdin_closed.store(true, Ordering::SeqCst);
-    drop(child_stdin);
+    if let Ok(mut child) = child_arc.lock() {
+        drop(child.stdin.take());
+    }
     let _ = child_reader_handle.join();
 
     wait_child_code(&child_arc)

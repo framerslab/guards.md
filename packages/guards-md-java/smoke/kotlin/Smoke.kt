@@ -25,7 +25,7 @@ fun main() {
     check(streamed == "Auth [OPENAI_KEY_REDACTED] ok") { "Unexpected stream output: $streamed" }
 
     val conf = Conformance.verifyBundled()
-    check(conf.ok() && conf.checksPassed() == 69) { "Conformance failed: ${conf.failures()}" }
+    check(conf.ok() && conf.checksPassed() == 82) { "Conformance failed: ${conf.failures()}" }
 
-    println("Kotlin smoke PASS (${KotlinVersion.CURRENT}): 69 conformance checks verified")
+    println("Kotlin smoke PASS (${KotlinVersion.CURRENT}): 82 conformance checks verified")
 }

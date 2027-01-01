@@ -1,6 +1,8 @@
 # guards-md for Java, Kotlin and Scala
 
-Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, parses `actions:` (`ask` or `deny`) rules, and takes keys, passwords and personal data out of text, also while a model is still writing it. One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries.
+Reads a [GUARDS.md](https://www.guards.md/) file, says whether a path is closed, and takes keys, passwords and personal data out of text, also while a model is still writing it. One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries.
+
+`actions` is read and handed to your program as data. This library does not stop a call.
 
 To set up a coding agent, use `npx guards-md init --hooks`; this package is for your own program.
 
@@ -78,7 +80,7 @@ For reactive `java.util.concurrent.Flow` pipelines, call `redactor.asFlowProcess
 The jar is also a small program:
 
 ```bash
-# Run the 69 test cases that every language version shares
+# Run the 82 shared test cases
 java -jar guards-md-1.3.7.jar verify-conformance
 
 # Look for mistakes in every GUARDS.md of the repository

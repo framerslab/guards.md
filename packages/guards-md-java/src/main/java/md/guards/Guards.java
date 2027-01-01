@@ -211,7 +211,6 @@ public final class Guards {
         String currentSection = null;
         String currentSubMap = null;
         List<Object> currentListTarget = null;
-        int currentListIndent = 0;
         boolean inDenyPaths = false;
 
         for (int i = 1; i < endIdx; i++) {
@@ -233,11 +232,13 @@ public final class Guards {
             }
 
             if (trimmed.startsWith("- ") || trimmed.equals("-")) {
-                if (currentListTarget == null
-                        || trimmed.equals("-")
-                        || (indent != currentListIndent && indent != currentListIndent + 2)) {
+                if (currentListTarget == null || trimmed.equals("-")) {
                     throw new GuardsParseException(
                             "Unexpected list item without a parent key", lineNum);
+                }
+                if ("actions".equals(currentSection) && indent != 4 && indent != 6) {
+                    throw new GuardsParseException(
+                            "Action list items must use 4 or 6 spaces", lineNum);
                 }
                 Object itemVal = inDenyPaths
                         ? parseListString(stripInlineComment(trimmed.substring(2)), lineNum, true)
@@ -299,7 +300,6 @@ public final class Guards {
                         List<Object> arr = new ArrayList<>();
                         parentObj.put(key, arr);
                         currentListTarget = arr;
-                        currentListIndent = 2;
                         inDenyPaths = "deny_paths".equals(key);
                     }
                 } else if ("{}".equals(rest)) {
@@ -328,7 +328,6 @@ public final class Guards {
                     List<Object> arr = new ArrayList<>();
                     subObj.put(toolKey, arr);
                     currentListTarget = arr;
-                    currentListIndent = 4;
                 } else {
                     subObj.put(toolKey, parseScalar(rest, lineNum));
                 }

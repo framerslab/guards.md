@@ -8284,9 +8284,11 @@ function runHookRuntime(deps) {
   // $TMPDIR is a temporary folder also where nobody has set it, and so is what the line makes with mktemp, for a function that is written first:
   // cleanup() { rm -rf "$DIR"; }; DIR=$(mktemp -d); trap cleanup EXIT.
   const withTemp = (w, line) => {
-    const name = w.text.includes(UNKNOWN) && (w.from?.refs || []).length === 1 ? String(w.from.refs[0].name) : '';
-    if (/^[A-Za-z_]\w{0,99}$/.test(name) && new RegExp(`(?:^|[\\s;&({])${name}=["']?(?:\\$\\(|\\x60)\\s{0,9}mktemp\\b`).test(line)) return { ...w, text: w.text.replace(UNKNOWN, '/tmp/guards-md-not-made-yet') };
-    return /^(?:TMPDIR|TMP|TEMP|RUNNER_TEMP)$/.test(name) ? { ...w, text: w.text.replace(UNKNOWN, '/tmp/.') } : w;
+    const name = (w.from?.refs || []).length === 1 ? String(w.from.refs[0].name) : '';
+    const value = w.text.includes(UNKNOWN) ? UNKNOWN : process.env[name] && w.text.includes(process.env[name]) ? process.env[name] : '';
+    if (!value) return w;
+    if (/^[A-Za-z_]\w{0,99}$/.test(name) && new RegExp(`(?:^|[\\s;&({])${name}=["']?(?:\\$\\(|\\x60)\\s{0,9}mktemp\\b`).test(line)) return { ...w, text: w.text.replace(value, '/tmp/guards-md-not-made-yet') };
+    return value === UNKNOWN && /^(?:TMPDIR|TMP|TEMP|RUNNER_TEMP)$/.test(name) ? { ...w, text: w.text.replace(UNKNOWN, '/tmp/.') } : w;
   };
   const opened = new Set(); // each script is read once for a call
   const smallText = (file) => {
@@ -8472,6 +8474,8 @@ function runHookRuntime(deps) {
   const CHANGES = 'changes are not committed in';
   const isHome = (text) => /\bhomedir\b|expanduser|Path\.home|\bHOME\b|USERPROFILE|Dir\.home/.test(text);
   const nameTest = (pattern) => new RegExp(`^${pattern.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i');
+  // Git Bash has folders of its own, which Node does not find: /etc, /usr/local.
+  const ofGitBash = (text) => windows && /^\/(?!var\/tmp(?:\/|$))(?:etc|usr|bin|sbin|var|opt|home|root|lib(?:32|64)?|srv|boot|mnt|media|sys|proc|run|users|library|system|applications|private|volumes|mingw(?:32|64)|ucrt64|clang64)(?:\/|$)/i.test(text);
   // What is lost with one place. `names`: patterns of which a file in it has to fit one. `first`: of its first part below that place.
   const lostWith = (abs, { isWhole, names = [], first = '', isFolderName = false }) => {
     const target = resolveRealPathBestEffort(abs);
@@ -8497,7 +8501,7 @@ function runHookRuntime(deps) {
     const isNot = (i) => /^(?:!|-not)$/.test(words[i - 2] || '');
     const names = words.flatMap((word, i) => (/^-i?name$/.test(words[i - 1]) && !isNot(i) ? [nameTest(word)] : []));
     for (const text of end === 0 ? ['.'] : words.slice(0, end === -1 ? undefined : end)) {
-      const lost = /\uE001|__UNKNOWN__/.test(text) ? 'the line does not say which folder that is' : lostWith(place(text), { isWhole: true, names, isFolderName: words.some((word, i) => word === 'd' && words[i - 1] === '-type') });
+      const lost = /\uE001|__UNKNOWN__/.test(text) ? 'the line does not say which folder that is' : ofGitBash(text) ? 'it is outside the project' : lostWith(place(text), { isWhole: true, names, isFolderName: words.some((word, i) => word === 'd' && words[i - 1] === '-type') });
       if (lost) return lost;
     }
     return '';
@@ -8545,6 +8549,7 @@ function runHookRuntime(deps) {
         const last = text.replace(/\/+$/, '').split('/').pop();
         if (cut !== -1 && !/[*?[]/.test(last) && AGAIN_RE.test(`/${last}`)) continue; // **/node_modules
         const from = cut === -1 ? text : text.slice(0, text.lastIndexOf('/', cut) + 1) || '.';
+        if (ofGitBash(from)) return 'it is outside the project';
         // rm -rf notes.txt names one file, as rm notes.txt does.
         const lost = lostWith(place(from), { isWhole: (isWhole && isFolder(place(from))) || isFromLoop || cut !== -1, first: cut === -1 ? '' : text.slice(text.lastIndexOf('/', cut) + 1).split('/')[0] });
         if (lost) return lost;

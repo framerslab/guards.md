@@ -26,6 +26,8 @@
 - **More addresses.** `redis://:password@host`, `postgresql+psycopg2://` and short host names, and keys of OpenRouter.
 - **Long lists.** 40,000 lines with an e-mail address took 24 seconds on our machine and take less than one.
 
+C++ has the same rules for text, except for the one about keys: it still takes out everything behind the first line of a key.
+
 **Your own text stays when the tool writes beside it.**
 
 - A line that you add under our heading in `AGENTS.md` or `llms.txt` goes below the block at the next `init`, `sync` or `uninstall`, and the command names it. It used to be deleted. (`init` looks at `llms.txt` only with `--link-llms-txt`.) In Python, `init` does the same with `AGENTS.md`. In Go, Rust and Java, `init` writes the whole block anew, so put your lines below it. The block in `AGENTS.md` says in its first line whose it is.

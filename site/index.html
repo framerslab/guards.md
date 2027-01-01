@@ -191,7 +191,7 @@
         <div class="hero-words">
           <h1 id="title">A simple, open format for AI agent guardrails</h1>
           <p class="hero-lead">
-            GUARDS.md is a file in your repository that says which files an AI agent may not open. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
+            GUARDS.md is a file in your repository that says which files an AI agent may not open. A program checks the agent's file, shell and MCP calls before they run, so the rules are deterministic and hold in YOLO mode too.
           </p>
           <div class="cmd-box">
             <code id="init-cmd-text">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>
@@ -463,7 +463,7 @@ boundaries:
           <h2 id="questions-title">Questions</h2>
         </div>
         <div class="pairs">
-          <div><h3>How does it go with AGENTS.md?</h3><p>AGENTS.md tells an agent how to work in your project, and the agent does its best. GUARDS.md sets the limits, and a program checks them on every call. <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">How they fit together, with llms.txt</a></p></div>
+          <div><h3>How does it go with AGENTS.md?</h3><p>AGENTS.md tells an agent how to work in your project, and the agent does its best. GUARDS.md sets the limits, and a program holds them, whether the agent has read the file or not. <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">How they fit together, with llms.txt</a></p></div>
           <div><h3>Claude Code already has deny rules. Why use this?</h3><p>Keep them; the installer writes them for you. They are the settings of one agent. GUARDS.md is one set of rules for every agent you use. It also catches a file that is opened by a one-line program or found by a search through the whole project, and the same file works for MCP servers and your own app.</p></div>
           <div><h3>Is this a sandbox?</h3><p>No. The check reads each call before it runs. If your agent can work in a container that has no secrets in it, use that.</p></div>
           <div><h3>What does it write, and how do I take it out?</h3><p>GUARDS.md, a few lines in AGENTS.md, the check in <code>.guards/</code>, and the settings that start it in Claude Code, Codex and OpenCode. <code class="nb">npx guards-md uninstall</code> takes out all of it but GUARDS.md.</p></div>

@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. A program checks every call against it, before the call runs, so the guardrails are deterministic and still apply in YOLO mode.
+**A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. A program checks the agent's file, shell and MCP calls against it before they run, so the guardrails are deterministic and still apply in YOLO mode.
 
 | Where | Set it up | What it does |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ For those, run the agent in a container or a virtual machine with only the repos
 
 ## Next to AGENTS.md
 
-`AGENTS.md` tells a coding agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best. `GUARDS.md` sets the limits, and a program holds them on every call, whether the agent has read the file or not. `llms.txt` is for visitors of a website and says where the documentation is.
+`AGENTS.md` tells a coding agent how to work in your project: how to build it, how to run the tests, which style to follow. The agent reads it and does its best. `GUARDS.md` sets the limits, and a program holds them, whether the agent has read the file or not. `llms.txt` is for visitors of a website and says where the documentation is.
 
 `AGENTS.md` and `GUARDS.md` both sit at the top of the repository. The installer adds a short note to `AGENTS.md` that points at `GUARDS.md`.
 

@@ -8,7 +8,7 @@ Page: https://www.guards.md/
 
 ## A simple, open format for AI agent guardrails
 
-GUARDS.md is a file in your repository that says which files an AI agent may not open. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
+GUARDS.md is a file in your repository that says which files an AI agent may not open. A program checks the agent's file, shell and MCP calls before they run, so the rules are deterministic and hold in YOLO mode too.
 
 ```
 npx guards-md init --hooks
@@ -172,7 +172,7 @@ It also held in GitHub Copilot, in Antigravity and in the ChatGPT app's Codex. C
 
 #### How does it go with AGENTS.md?
 
-AGENTS.md tells an agent how to work in your project, and the agent does its best. GUARDS.md sets the limits, and a program checks them on every call. [How they fit together, with llms.txt](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
+AGENTS.md tells an agent how to work in your project, and the agent does its best. GUARDS.md sets the limits, and a program holds them, whether the agent has read the file or not. [How they fit together, with llms.txt](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
 
 #### Claude Code already has deny rules. Why use this?
 
@@ -210,7 +210,7 @@ Page: https://www.guards.md/agents/
 
 ## Stop AI coding agents from reading .env: agent by agent
 
-GUARDS.md closes `.env` and key files to the coding agents on this page, and a program checks each call before it runs. What differs is what you have to do once before the check counts. We say which agents we have started ourselves and which we have not.
+GUARDS.md closes `.env` and key files to the coding agents on this page, and a program checks their file, shell and MCP calls before they run. What differs is what you have to do once before the check counts. We say which agents we have started ourselves and which we have not.
 
 | Agent | Started by us | Opening `.env` | What you do once |
 | [Claude Code](https://www.guards.md/agents/claude-code/) | Yes, 2.1.358 | Refused | Trust the folder when it asks |
@@ -2044,7 +2044,7 @@ Commit the files that the installer writes, and everybody who opens the reposito
 
 ### How does it fit with AGENTS.md and llms.txt?
 
-`AGENTS.md` tells an agent how to work in your project. `llms.txt` tells a visiting program where your documentation is. Both are read and followed as well as the model can. `GUARDS.md` is checked by a program on every call. [The three files side by side](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
+`AGENTS.md` tells an agent how to work in your project. `llms.txt` tells a visiting program where your documentation is. Both are read and followed as well as the model can. A program holds what `GUARDS.md` says, whether the model has read it or not. [The three files side by side](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
 
 ### Do I still need Gitleaks?
 
@@ -2398,7 +2398,7 @@ Page: https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/
 
 ## AGENTS.md, GUARDS.md and llms.txt: which file does what
 
-AGENTS.md is read by the model, which follows it as well as it can. GUARDS.md is read by a program, which checks each call before it runs. Put working instructions in the first and closed files in the second. This note shows both in one project, and llms.txt as the third.
+AGENTS.md is read by the model, which follows it as well as it can. GUARDS.md is read by a program, which checks the agent's file, shell and MCP calls before they run. Put working instructions in the first and closed files in the second. This note shows both in one project, and llms.txt as the third.
 
 ### The three files
 

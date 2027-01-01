@@ -20,6 +20,9 @@ const file = [
   '  deny_paths:',
   ['env', '    - ".env*"'],
   '    - "*.pem"',
+  '    - "*.key"',
+  '    - "*id_rsa*"',
+  '    - "*id_ed25519*"',
   '# MCP servers, your app',
   'boundaries:',
   ['send', '  tool_call: block_secrets'],
@@ -35,7 +38,7 @@ const policy = file.map(plain).join('\n') + '\n';
 // answer runs.
 const stories = [
   { id: 'files', name: 'Files', asks: 'agent',
-    says: 'This file closes <code>.env</code> and <code>.env.local</code>. Opening them by name is refused, and so is a search that would read them.',
+    says: 'This file closes <code>.env</code> files and private keys. Opening one by name is refused, and so is a search that would read one.',
     calls: [
       ['cat src/config.ts'],
       ['cat .env', 'deny_paths blocked Bash on ".env"', 'env'],

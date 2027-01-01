@@ -9,6 +9,9 @@ pii_redaction:
   deny_paths:
     - ".env*"
     - "*.pem"
+    - "*.key"
+    - "*id_rsa*"
+    - "*id_ed25519*"
 # MCP servers, your app
 boundaries:
   tool_call: block_secrets
@@ -21,6 +24,7 @@ boundaries:
 // Every file of the made-up project, by its name, with a short text in each.
 export const project = {
   policy,
+  closed: ['.env', '.env.local', 'certs/server.pem'],
   files: {
     'GUARDS.md': policy,
     '.env': 'NPM_TOKEN=made-up\nSTRIPE_KEY=made-up\n',
@@ -83,7 +87,7 @@ function pass({ id, command }, ms) {
 
 function start() {
   try {
-    worker = new Worker(new URL('./shell-check-worker.js?v=20261231v', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./shell-check-worker.js?v=20261231w', import.meta.url), { type: 'module' });
   } catch { // a browser without workers
     answer(none(newest.id));
     return;
@@ -116,7 +120,7 @@ function end() {
 // Asks the check about a command. Resolves to { id, verdict, said }:
 //   refused  `said` is what the check says, word for word
 //   through  the check lets the command through
-//   depends  the check asked git or another program, and there is none in a browser
+//   depends  the check asked git or another program, or read a closed file, and those of this project are made up
 //   none     no answer
 // Only the newest question is answered. The promise of an older one stays open.
 export function askTheCheck(command) {

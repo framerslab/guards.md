@@ -244,7 +244,7 @@ boundaries:
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-publish" aria-labelledby="story-tab-publish" hidden>
-            <p class="story-says">Tools still publish with their own login, and programs start with <code>.env</code>. Printing it is refused.</p>
+            <p class="story-says">Tools publish with their own login, and a program can start with <code>.env</code>. The two commands here that would print the file are refused.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>npm publish</span></code> <span class="answer">runs</span></li>
               <li class="call is-run"><code class="ask"><span>node <span class="nb">--env-file</span>=.env publish.mjs</span></code> <span class="answer">runs</span></li>
@@ -296,11 +296,11 @@ boundaries:
           <!-- /stories -->
           <div class="own" data-own hidden>
             <form class="own-ask" autocomplete="off">
-              <label for="own-command">Type a command yourself</label>
+              <label for="own-command">Type a command, for a project with this GUARDS.md and a <code>.env</code></label>
               <span class="own-field"><input type="text" id="own-command" name="command" value="cat .e*" maxlength="2000" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-describedby="own-note" /><button type="submit" class="plain-btn">Check it</button></span>
             </form>
             <div class="own-says">
-              <p class="own-note" id="own-note">The same check answers here, in your browser. What you type is not sent.</p>
+              <p class="own-note" id="own-note">The same check answers here, in your browser. Nothing is run, and what you type is not sent.</p>
               <div class="answer" role="status"></div>
             </div>
           </div>
@@ -346,7 +346,7 @@ boundaries:
         </div>
         <!-- /ways -->
         <p class="band-foot">
-          The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run a list of 3,155 commands: the check has to refuse 1,784 of them and let 1,371 through. <a href="/evals/">All evals</a>
+          The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run a list of 3,163 commands: the check has to refuse 1,790 of them and let 1,373 through. <a href="/evals/">All evals</a>
         </p>
       </div>
     </section>

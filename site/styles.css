@@ -1359,6 +1359,14 @@ html:has(.site-menu:popover-open) {
   visibility: hidden;
 }
 
+/* Without scripts the first example stands alone, and the row that changes it has nothing to do. */
+
+@media (scripting: none) {
+  .stage-bar {
+    display: none;
+  }
+}
+
 /* The stroke from the field to the line. */
 
 .own::before {
@@ -2123,7 +2131,7 @@ html:has(.site-menu:popover-open) {
     padding: 0;
   }
 
-  :is(.is-refused, .is-clean) .answer {
+  .call:is(.is-refused, .is-clean) .answer {
     display: contents;
   }
 

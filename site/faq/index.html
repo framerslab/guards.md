@@ -91,7 +91,15 @@
             "name": "Can my agent still publish and deploy?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. npm publish, git push and cloud tools use their own login and run as before. A program may also start with .env, as in node --env-file=.env publish.mjs. A command that would print the file is refused. How to set it up"
+              "text": "Yes. npm publish, git push and cloud tools use their own login and run as before. A program may also start with .env, as in node --env-file=.env publish.mjs. Commands that would print the file, such as cat .env, are refused. A script that is given a token can still print it. How to set it up"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I let the agent use my tokens directly?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Empty the list in GUARDS.md, or start from the example True YOLO mode in the editor. The agent then reads .env and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of GUARDS.md. Open the example"
             }
           },
           {
@@ -357,7 +365,11 @@
         </article>
         <article id="publish" class="faq-item">
           <h2>Can my agent still publish and deploy?</h2>
-          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login and run as before. A program may also start with <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. A command that would print the file is refused. <a href="/agents/#publish">How to set it up</a></p>
+          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login and run as before. A program may also start with <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. Commands that would print the file, such as <code>cat .env</code>, are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
+        </article>
+        <article id="open-tokens" class="faq-item">
+          <h2>Can I let the agent use my tokens directly?</h2>
+          <p>Yes. Empty the list in <code>GUARDS.md</code>, or start from the example True YOLO mode in the editor. The agent then reads <code>.env</code> and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of <code>GUARDS.md</code>. <a href="/editor/?template=yolo">Open the example</a></p>
         </article>
         <article id="deny" class="faq-item">
           <h2>Claude Code has deny rules already. Why use this?</h2>

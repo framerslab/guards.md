@@ -192,29 +192,42 @@ function initOwn() {
   };
   const words = {
     refused: 'refused',
-    through: 'runs',
+    through: 'let through',
     depends: 'depends on your repository',
     none: 'no answer',
   };
   const more = {
     through: 'It reads the command, not what a script does.',
     depends: 'It asks git or another program, and this page has none.',
-    none: 'It took too long, or the command is too long for this page.',
+    none: 'The check did not load or finish in this browser.',
   };
   let turn = 0;
+  // An answer belongs to the words it was given for.
+  const clear = () => {
+    turn += 1;
+    own.classList.remove('is-refused');
+    own.removeAttribute('data-at');
+    answer.replaceChildren();
+  };
+  // A file that never arrives counts as no answer after a while.
+  const inTime = (work, ms) => new Promise((done, fail) => {
+    const late = window.setTimeout(() => fail(new Error('too late')), ms);
+    work.then(done, fail).finally(() => window.clearTimeout(late));
+  });
+  field.addEventListener('input', clear);
 
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const command = field.value.trim();
+    clear();
     if (!command) return;
-    turn += 1;
     const mine = turn;
-    own.classList.remove('is-refused');
-    answer.replaceChildren();
     own.dataset.at = 'checks';
+    const slow = window.setTimeout(() => { if (mine === turn) answer.textContent = 'checking…'; }, 700);
     const light = new Promise((done) => window.setTimeout(done, still.matches ? 0 : 320));
-    const { verdict, said } = await load().then(({ askTheCheck }) => askTheCheck(command)).catch(() => ({ verdict: 'none' }));
+    const { verdict, said } = await inTime(load(), 15000).then(({ askTheCheck }) => askTheCheck(command)).catch(() => ({ verdict: 'none' }));
     await light;
+    window.clearTimeout(slow);
     if (mine !== turn) return;
     const word = document.createElement('strong');
     const why = document.createElement('span');
@@ -225,7 +238,7 @@ function initOwn() {
     own.classList.toggle('is-refused', verdict === 'refused');
     answer.replaceChildren(word, ' ', why);
     own.dataset.at = 'done';
-    trackGuardsSiteEvent('guards_own_command', { answer: verdict });
+    trackGuardsSiteEvent('guards_own_command'); // that the field was used, and neither the command nor the answer
   });
   field.addEventListener('focus', () => load().catch(() => {}), { once: true });
   own.hidden = false;

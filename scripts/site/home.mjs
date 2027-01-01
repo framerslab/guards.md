@@ -44,7 +44,7 @@ const stories = [
       ['npm test'],
     ] },
   { id: 'publish', name: 'Publishing', asks: 'agent',
-    says: 'Tools still publish with their own login, and programs start with <code>.env</code>. Printing it is refused.',
+    says: 'Tools publish with their own login, and a program can start with <code>.env</code>. The two commands here that would print the file are refused.',
     calls: [
       ['npm publish'],
       ['node --env-file=.env publish.mjs'],

@@ -50,7 +50,8 @@ export const path = {
   },
   join: (...files) => path.normalize(files.filter(Boolean).join('/')),
   resolve(...files) {
-    const from = files.findLastIndex((file) => file.startsWith('/')); // the last one that starts at the top
+    let from = files.length - 1; // the last one that starts at the top
+    while (from >= 0 && !files[from].startsWith('/')) from -= 1;
     return path.normalize([...(from < 0 ? [process.cwd()] : []), ...files.slice(Math.max(from, 0))].join('/')).replace(/(.)\/$/, '$1');
   },
   dirname(file) {

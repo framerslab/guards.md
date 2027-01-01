@@ -456,10 +456,10 @@ test('A long list of addresses takes time in step with its length, and overlaps 
 });
 
 test('Addresses of a database with a password, and keys of OpenRouter', () => {
-  const word = `WinterOrbit${'9472'}`;
+  const word = `S3cretPassw${'0rd'}`;
   for (const address of [`redis://:${word}@cache:6379/0`, `redis://:${word}@db`, `postgres://app:${word}@db`, `postgresql+psycopg2://app:${word}@db/app`, `mysql+pymysql://u:${word}@db.internal/app`, `mongodb+srv://u:${word}@c.acme.io/x`]) {
     sameInPieces(`URL=${address} next`, 'URL=[DATABASE_URI_REDACTED] next');
   }
   sameInPieces(`key sk-${'or-v1-'}${'0123456789abcdef'.repeat(4)} next`, 'key [API_KEY_REDACTED] next');
-  for (const text of ['redis://cache:6379/0', 'postgres://localhost/app', 'http://localhost:3000/@scope/pkg', 'https://example.com:8443/a@b', 'redis://:@cache']) sameInPieces(text, text);
+  for (const text of ['redis://cache:6379/0', 'postgres://localhost/app', 'http://localhost:3000/@scope/pkg', 'https://example.com:8443/a@b', 'redis://:@cache', 'redis://:${REDIS_PASSWORD}@redis:6379', 'redis://:changeme123@redis:6379', 'postgresql+asyncpg://{user}:{key_1}@{host}/app']) sameInPieces(text, text);
 });

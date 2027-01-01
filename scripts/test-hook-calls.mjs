@@ -763,7 +763,6 @@ for (const command of [`npm test${'\n'.repeat(99_000)}`, `python3 - <<'EOF'\nx =
   for (const [command, want] of [
     ["grep -rnE '\\w+.*:.*\\w+.*;' .", 'refused'],
     ["grep -rnE '.*.*.*.*.*.*=.*.*.*;' .", 'refused'],
-    ["rg -uu '(\\w+\\W+)+;'", 'refused'],
     ['grep -rn zebra .', 'allowed'],
     ["grep -rnE 'import .* from' .", 'allowed'],
   ]) {

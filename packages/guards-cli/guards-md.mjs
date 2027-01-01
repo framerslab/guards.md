@@ -7429,6 +7429,67 @@ function checkOfAgent(agent, dir, below) {
   return text.includes(HOOK_FILE) || text.includes('guards-md:managed') ? 'ours' : '';
 }
 
+// The calls by which an agent opens or changes a file. A matcher that leaves one of them out leaves a way to every listed file.
+const ASKED_ABOUT = {
+  claude: ['Read', 'Edit', 'Write', 'Bash'],
+  codex: ['Bash', 'apply_patch'],
+  gemini: ['read_file', 'write_file', 'run_shell_command'],
+  antigravity: ['run_command'],
+};
+// A matcher of plain names stands for exactly these. Any other one is a pattern, and none at all takes every call.
+const takesCall = (matcher, call) => {
+  if (matcher === undefined || matcher === '' || matcher === '*') return true;
+  if (/^[\w|]+$/.test(matcher)) return matcher.split('|').includes(call);
+  try {
+    return new RegExp(matcher).test(call);
+  } catch {
+    return false;
+  }
+};
+
+// Which of these calls the check in an agent's settings is not asked about: '' or what is wrong, and what to do.
+function callsNotAsked(agent, settings, whose, rel) {
+  const isOurs = (h) => whose(h) !== '';
+  const list = (found) => (Array.isArray(found) ? found : []);
+  if (!ASKED_ABOUT[agent]) {
+    const out = (HOOK_EVENTS[agent] || []).filter((event) => !list(settings.hooks?.[event]).some(isOurs));
+    return out.length > 0 ? { reason: `${rel} does not start the check at ${inWords(out)}`, todo: PUT_BACK } : null;
+  }
+  const groups = agent === 'antigravity'
+    ? Object.values(settings).filter((v) => v?.enabled !== false).flatMap((v) => list(v?.PreToolUse))
+    : list(settings.hooks?.[HOOK_EVENTS[agent][0]]);
+  const mine = groups.filter((g) => list(g?.hooks).some(isOurs));
+  const out = ASKED_ABOUT[agent].filter((call) => !mine.some((g) => takesCall(g.matcher, call)));
+  if (out.length === 0) return null;
+  if (mine.length === 0) return { reason: `${rel} does not start the check before a call`, todo: PUT_BACK };
+  const right = { claude: CLAUDE_MATCHER, codex: CODEX_MATCHER, gemini: '.*', antigravity: ANTIGRAVITY_MATCHER }[agent];
+  return { reason: `the matcher of the check in ${rel} is ${inWords(mine.map((g) => JSON.stringify(g.matcher)))}, so ${inWords(out)} ${out.length > 1 ? 'go' : 'goes'} unchecked`, todo: `Put this back there: "matcher": ${JSON.stringify(right)}` };
+}
+
+const PUT_BACK = 'To put the check back: npx guards-md sync';
+
+// What is wrong with the check of an agent that was to be set up here, or null. What it said on the day of the installation does not count: settings
+// are deleted, written over and broken later.
+function lostCheck(agent, dir, below) {
+  const [rel] = AGENT_FILES[agent];
+  const file = path.join(dir, rel);
+  const found = (reason, todo) => ({ agent, file: rel, reason, todo });
+  try {
+    if (readOwnText(file) === null) return found(`${rel} is not there`, PUT_BACK);
+    const settings = HOOK_EVENTS[agent] || agent === 'antigravity' ? openSettings(file, agentComments(agent)).value : null;
+    if (checkOfAgent(agent, dir, below) === '') return found(`${rel} does not start the check`, PUT_BACK);
+    const off = agent === 'claude' ? claudeHooksOff(dir) : '';
+    if (off) return found(`"disableAllHooks" is true in ${off}, so it runs no hook here`, 'Take that out, and the check runs');
+    const part = settings && callsNotAsked(agent, settings, (h) => whoseHook(h, agent, dir, below), rel);
+    return part ? { ...found(part.reason, part.todo), inPart: true } : null;
+  } catch (err) {
+    if (!(err instanceof LeaveAlone)) throw err;
+    const reason = `${rel} cannot be used: ${err.reason}`;
+    return /run this again$/.test(reason) ? found(reason.replace(/run this again$/, 'run npx guards-md sync')) : found(reason, 'Put that right, then run npx guards-md sync');
+  }
+}
+const inFull = ({ reason, todo }) => `${reason}.${todo ? ` ${todo}${/npx guards-md \w+$|[\]}"]$/.test(todo) ? '' : '.'}` : ''}`;
+
 // Claude Code can be told to run no hooks at all, in the project's settings or in a person's own beside them.
 function claudeHooksOff(dir) {
   return ['.claude/settings.json', '.claude/settings.local.json'].find((rel) => {
@@ -7875,9 +7936,10 @@ function readManagedManifest(dir) {
   const standing = ALL_CODING_AGENTS.filter((a) => checkOfAgent(a, dir, below) !== '');
   const installed = standing.length > 0 || fs.existsSync(path.join(dir, HOOK_FILE));
   if (note && (Array.isArray(note.agents) || NOTE_LISTS.some((k) => note[k].length > 0) || !installed)) {
-    return { wereEmpty: {}, ...note, agents: Array.isArray(note.agents) ? note.agents.filter((a) => ALL_CODING_AGENTS.includes(a)) : [], old: !Array.isArray(note.agents) };
+    const known = (list) => (Array.isArray(list) ? list.filter((a) => ALL_CODING_AGENTS.includes(a)) : []);
+    return { wereEmpty: {}, ...note, agents: known(note.agents), notSetUp: known(note.notSetUp), old: !Array.isArray(note.agents) };
   }
-  const empty = { agents: [], claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [], wereEmpty: {} };
+  const empty = { agents: [], notSetUp: [], claudePermissionsDeny: [], openCodePermissions: [], createdFiles: [], wereEmpty: {} };
   if (!installed) return empty;
   let listed = [];
   try {
@@ -7905,8 +7967,9 @@ function readManagedManifest(dir) {
   };
 }
 
-const noteText = ({ agents, claudePermissionsDeny, openCodePermissions, createdFiles, wereEmpty }) => `${JSON.stringify({
-  agents, claudePermissionsDeny, openCodePermissions, createdFiles, ...(Object.keys(wereEmpty).length > 0 ? { wereEmpty } : {}),
+// `notSetUp` holds the agents that were asked for and could not be set up, so that doctor and sync do not call the rest the whole.
+const noteText = ({ agents, notSetUp, claudePermissionsDeny, openCodePermissions, createdFiles, wereEmpty }) => `${JSON.stringify({
+  agents, ...(notSetUp.length > 0 ? { notSetUp } : {}), claudePermissionsDeny, openCodePermissions, createdFiles, ...(Object.keys(wereEmpty).length > 0 ? { wereEmpty } : {}),
 }, null, 2)}\n`;
 
 // The rules 1.3.2 and earlier wrote into opencode.json for a list of denied paths, as the keys the note of what was
@@ -8601,7 +8664,7 @@ function parseRequestedAgents(args) {
     for (const ag of fromComputer) requested.add(ag);
   }
 
-  return { dir, agents: Array.from(requested), installGit, fromComputer };
+  return { dir, agents: Array.from(requested), installGit, fromComputer, explicit };
 }
 
 // ---------------------------------------------------------------------------
@@ -8901,7 +8964,7 @@ const hereIn = (dir) => (p) => {
 // Sets the agents up. An agent whose files cannot be edited safely is left out with the reason, and the others go on.
 function applyHooksInstallation(args, opts = {}) {
   const dryRun = args.includes('--dry-run') || Boolean(opts.dryRun);
-  const { dir, agents, installGit, fromComputer = [] } = opts.explicitAgents
+  const { dir, agents, installGit, fromComputer = [], explicit = false } = opts.explicitAgents
     ? { dir: opts.dir, agents: opts.explicitAgents, installGit: Boolean(opts.installGit) }
     : parseRequestedAgents(args);
 
@@ -8932,6 +8995,7 @@ function applyHooksInstallation(args, opts = {}) {
   const done = [];
   const skipped = [];
   const gitSkipped = [];
+  const inPart = [];
   const byHand = [];
   const gone = [];
   const created = new Set([...note.createdFiles, ...(opts.made || [])]);
@@ -8968,6 +9032,8 @@ function applyHooksInstallation(args, opts = {}) {
         Object.assign(next.wereEmpty, plan.wereEmpty);
         byHand.push(...(plan.byHand || []));
         gone.push(...(plan.gone || []));
+        const part = plan.settings && callsNotAsked(agent, plan.settings, (h) => whoseHook(h, agent, dir, ctx.below), AGENT_FILES[agent][0]);
+        if (part) inPart.push({ agent, file: AGENT_FILES[agent][0], ...part });
       }
       done.push(agent);
     } catch (err) {
@@ -9018,6 +9084,8 @@ function applyHooksInstallation(args, opts = {}) {
     // Versions before 1.3.3 did not note that init made AGENTS.md.
     if (note.old) for (const [doc, header] of OWN_DOCS) if (isOwnDoc(path.join(dir, doc), header)) created.add(doc);
     next.agents = ALL_CODING_AGENTS.filter((a) => note.agents.includes(a) || done.includes(a));
+    // Whoever names the agents has left the others out.
+    next.notSetUp = ALL_CODING_AGENTS.filter((a) => !next.agents.includes(a) && (skipped.some((s) => s.agent === a) || (!explicit && note.notSetUp.includes(a))));
     next.createdFiles = [...created];
     const file = path.join(path.dirname(hookPath), 'managed.json');
     if (!isSameNote(file, noteText(next))) put(file, noteText(next));
@@ -9028,6 +9096,7 @@ function applyHooksInstallation(args, opts = {}) {
   const hooked = done.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a) && !(a === 'claude' && off));
   const said = skipped.map(({ agent, file, reason }) => `${AGENT_NAMES[agent]} is not set up. ${file} is left as it is: ${reason}.`);
   if (gitIn.length === 1) said.push(gitIn[0] === 'pre-commit' ? 'Git is only half set up: the files of a commit are checked, its message is not.' : 'Git is only half set up: the message of a commit is checked, its files are not.');
+  for (const part of inPart) said.push(`${AGENT_NAMES[part.agent]} is checked in part only: ${inFull(part)}`);
   if (off) said.push(`Claude Code runs no hook in this folder: "disableAllHooks" is true in ${off}. Take that out, and the check runs.`);
   if (!opts.silent) {
     const named = (list) => list.map((a) => AGENT_NAMES[a]);
@@ -9072,9 +9141,10 @@ function applyHooksInstallation(args, opts = {}) {
     if (agents.length > 0) console.log('\nCheck it:         npx guards-md doctor\nChange the list:  edit GUARDS.md, then npx guards-md sync\nRemove it:        npx guards-md uninstall');
   }
   for (const line of [...said, ...byHand, ...gitSkipped]) console.error(line);
-  if (skipped.length > 0 || gitSkipped.length > 0) process.exitCode = 1;
+  if (off) inPart.push({ agent: 'claude', file: off, reason: `"disableAllHooks" is true in ${off}, so it runs no hook here` });
+  if (skipped.length > 0 || gitSkipped.length > 0 || inPart.length > 0) process.exitCode = 1;
 
-  return { touched, done, hooked, skipped: [...skipped, ...gitSkipped.map((reason) => ({ agent: 'git', file: '', reason }))], gitDone, gone, guessed: note.guessed };
+  return { touched, done, hooked, inPart, skipped: [...skipped, ...gitSkipped.map((reason) => ({ agent: 'git', file: '', reason }))], gitDone, gone, guessed: note.guessed };
 }
 
 // A checkout that has the settings and not the check they start, or the other way round, comes about when git keeps only one of them.
@@ -9132,10 +9202,12 @@ function cmdSync(args) {
   const git = gitCheckOf(dir, below);
   const standing = (agent) => checkOfAgent(agent, dir, below) !== '';
   // An agent in the note that has lost its hook gets it back. In a checkout without a settings file that git ignores there is nothing to compare.
-  const agents = ALL_CODING_AGENTS.filter((a) => standing(a) || (note.agents.includes(a) && !(checkOnly && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0)));
+  // One that could not be set up gets another try.
+  const agents = ALL_CODING_AGENTS.filter((a) => standing(a) || ([...note.agents, ...note.notSetUp].includes(a) && !(checkOnly && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0)));
   const installGit = Boolean(git.at?.own) && (git.files.length > 0 || git.dead.length > 0);
 
   const warnings = [];
+  const lost = agents.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a)).map((a) => lostCheck(a, dir, below)).filter(Boolean);
   const result = applyHooksInstallation([], { dir, dryRun: effectiveDry, silent: true, explicitAgents: agents, installGit, refresh: true, warnings });
   if (!jsonOut) for (const warning of warnings) console.error(warning);
   const updatedFiles = result.touched;
@@ -9168,22 +9240,26 @@ function cmdSync(args) {
   refresh(path.join(dir, 'AGENTS.md'), (cur) => insertOrUpdateEarlyFence(cur, AGENTS_MD_LINK_BLOCK));
   refresh(path.join(dir, 'llms.txt'), (cur) => computeHtmlFencedContent(cur, buildLlmsTxtLinkBlock(/\[GUARDS\.md\]\(([^)]+)\)/.exec(cur)?.[1] || '/GUARDS.md')));
 
-  const inSync = updatedFiles.length === 0;
+  // What sync would put back is a file out of sync above, and here it gets its agent and its reason.
+  const unchecked = [...result.inPart, ...(checkOnly ? lost.filter((l) => l.todo === PUT_BACK && !result.skipped.some((s) => s.agent === l.agent)) : [])];
+  const inSync = updatedFiles.length === 0 && unchecked.length === 0;
   // A lock that could not follow the policy is no pass and no "ok", and its reason belongs in what is printed, JSON included.
   const lockFollows = lock.left.length === 0;
   if (jsonOut) {
     console.log(JSON.stringify({
-      ok: (checkOnly ? inSync : true) && result.skipped.length === 0 && lockFollows,
+      ok: (checkOnly ? inSync : unchecked.length === 0) && result.skipped.length === 0 && lockFollows,
       inSync: inSync && lockFollows,
       dryRun: effectiveDry,
       warnings,
       syncedAgents: result.done,
       skipped: result.skipped,
+      unchecked: unchecked.map(({ agent, file, reason }) => ({ agent, file, reason })),
       gitHooksSynced: result.gitDone,
       updatedFiles,
       lock: { on: lock.agents, left: lock.left },
     }, null, 2));
   } else if (checkOnly) {
+    for (const l of unchecked) if (l.todo === PUT_BACK) console.error(`${AGENT_NAMES[l.agent]} ${l.inPart ? 'is checked in part only' : 'has no check here'}: ${l.reason}.`);
     if (inSync && !process.exitCode && lockFollows) {
       console.log(`GUARDS.md sync check PASS: all installed hooks and fences match ${guardsPath}`);
     } else if (inSync && !process.exitCode) {
@@ -9689,14 +9765,13 @@ function cmdDoctor(args) {
   const below = gitFolderBelowTop(dir) || '';
   const here = hereIn(dir);
   const off = claudeHooksOff(dir);
+  const noted = readManagedManifest(dir);
   const agents = Object.entries(AGENT_FILES).map(([agent, relFiles]) => {
     const present = relFiles.filter((f) => fs.existsSync(path.join(dir, f)));
     let configured = checkOfAgent(agent, dir, below) !== '';
     let note = '';
-    if (agent === 'claude' && configured && off) {
-      configured = false;
-      note = `runs no hook here: "disableAllHooks" is true in ${off}.`;
-    }
+    const lost = !AGENTS_WITHOUT_HOOK.includes(agent) && (configured || [...noted.agents, ...noted.notSetUp].includes(agent)) ? lostCheck(agent, dir, below) : null;
+    if (agent === 'claude' && off) configured = false;
     if (AGENTS_WITHOUT_HOOK.includes(agent)) configured = configured && present.length === relFiles.length;
     if (agent === 'aider' && configured) configured = fs.readFileSync(path.join(dir, relFiles[0]), 'utf8').includes('deny-paths-hook.mjs');
     if (agent === 'claude' && configured && below === '' && gitTopLevel(dir)) note = 'start it at the top of the repository. Started in a folder below, Claude Code does not see the check.';
@@ -9707,7 +9782,17 @@ function cmdDoctor(args) {
           : approval === 'changed' ? 'NOT APPROVED any more on this computer: the hook has changed since, and Codex skips it. Open /hooks in codex and approve it again.'
             : `NOT APPROVED yet on this computer, so nothing is checked in Codex. ${CODEX_APPROVAL}`;
     }
-    return { agent, configured, files: present, ...(approval ? { approval } : {}), ...(note ? { note } : {}) };
+    if (lost) note = `${lost.inPart ? 'CHECKED IN PART ONLY' : 'NO CHECK'}: ${inFull(lost)}`;
+    // Nobody asked for this agent here as far as the note knows, and a person who works with it should know all the same.
+    else if (!configured && hookVersion && (HOOK_EVENTS[agent] || agent === 'antigravity') && present.includes(relFiles[0])) {
+      try {
+        openSettings(path.join(dir, relFiles[0]), agentComments(agent));
+      } catch (err) {
+        if (!(err instanceof LeaveAlone)) throw err;
+        note = `has no check here, and ${relFiles[0]} cannot be used: ${err.reason.replace(/run this again$/, 'run npx guards-md init --hooks')}.`;
+      }
+    }
+    return { agent, configured, files: present, ...(approval ? { approval } : {}), ...(lost ? { lost: { file: lost.file, reason: lost.reason } } : {}), ...(note ? { note } : {}) };
   });
 
   const git = gitCheckOf(dir, below);
@@ -9757,7 +9842,9 @@ function cmdDoctor(args) {
   const gitHalf = git.files.length > 0 && git.missing.length > 0;
   const lock = lockState(dir);
   const saidOfLock = jsonOut ? '' : tellLock(dir, lock);
-  const ok = tree.ok && (!hookInstalled || selfTest.passed) && !gitHalf && lock.left.every((l) => l.policy) && !/^NOT /.test(saidOfLock);
+  const starts = agents.filter((a) => a.configured && a.agent !== 'git-hooks' && !AGENTS_WITHOUT_HOOK.includes(a.agent)).map((a) => AGENT_NAMES[a.agent]);
+  const isMissing = !hookInstalled && starts.length > 0;
+  const ok = tree.ok && !isMissing && !agents.some((a) => a.lost) && (!hookInstalled || selfTest.passed) && !gitHalf && lock.left.every((l) => l.policy) && !/^NOT /.test(saidOfLock);
   const report = {
     ok,
     rootDir: dir,
@@ -9784,7 +9871,7 @@ function cmdDoctor(args) {
     if (selfTest.ran) {
       console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.`);
     } else {
-      console.log(`  Check:    ${!hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. To have it written again: npx guards-md sync`}`);
+      console.log(`  Check:    ${isMissing ? `MISSING. ${inWords(starts)} should start ${HOOK_FILE}, and it is not there. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. To have it written again: npx guards-md sync`}`);
     }
     if (hookVersion && hookVersion !== CLI_VERSION) console.log(`  Version:  the check in this project is from ${hookVersion}, and this is ${CLI_VERSION}. To bring it up to date: npx guards-md sync`);
     const checked = wired.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a));
@@ -9794,7 +9881,7 @@ function cmdDoctor(args) {
     if (told.length > 0) console.log(`  Told:     ${inWords(told.map((a) => AGENT_NAMES[a]))}. No hook could refuse a call there; ${told.length > 1 ? 'they have' : 'it has'} an ignore file and a line of instructions.`);
     for (const a of agents) if (a.note) console.log(`  ${AGENT_NAMES[a.agent] || 'Git commits'}: ${a.note}`);
     tellStrayGitLines(dir, git);
-    if (checked.length === 0) console.log('  Nothing is refused yet: no agent has the check. Run npx guards-md init --hooks');
+    if (checked.length === 0 && !agents.some((a) => a.lost)) console.log('  Nothing is refused yet: no agent has the check. Run npx guards-md init --hooks');
     if (gitFolderBelowTop(dir) && wired.length > 0) console.log(`  This folder is inside the repository at ${gitTopLevel(dir)}. An agent started there is not covered by what is installed here.`);
   }
   process.exitCode = ok ? 0 : 1;

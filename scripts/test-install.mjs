@@ -437,6 +437,53 @@ await group(async () => {
   is('the value of --agent is no folder', p.cli(p.dir, 'init', '--hooks', '--agent', 'claude').exit === 0);
 });
 
+await group(async () => {
+  // doctor and sync --check after Claude Code could not be set up, or has lost its check.
+  const settings = '.claude/settings.json';
+  const change = (p, work) => fs.writeFileSync(path.join(p.dir, settings), work(fs.readFileSync(path.join(p.dir, settings), 'utf8')));
+  const matcher = (to) => (text) => text.replace(/"matcher": ".*"/, `"matcher": ${JSON.stringify(to)}`);
+  for (const [name, work, why] of [
+    ['deleted', (p) => fs.rmSync(path.join(p.dir, settings)), /is not there/],
+    ['written over', (p) => p.put(settings, '{"model":"opus"}\n'), /does not start the check/],
+    ['broken', (p) => p.put(settings, '{"model":'), /not valid JSON/],
+    ['with a matcher that leaves out Bash', (p) => change(p, matcher('Read|Edit|Write')), /so Bash goes unchecked/],
+    ['with a matcher that leaves out Read', (p) => change(p, matcher('^(Edit|Write|Bash)$')), /so Read goes unchecked/],
+    ['with its hooks switched off', (p) => change(p, (text) => text.replace('{', '{ "disableAllHooks": true,')), /disableAllHooks/],
+  ]) {
+    const p = place(`lost-${name.replaceAll(' ', '-')}`);
+    p.cli(p.dir, 'init', '--hooks');
+    work(p);
+    for (const args of [['doctor'], ['sync', '--check']]) {
+      const r = p.cli(p.dir, ...args);
+      is(`${args.join(' ')} names Claude Code, the file and the reason when the settings are ${name}`, r.exit === 1 && /Claude Code/.test(r.out) && r.out.includes(settings) && why.test(r.out) && !/^OK|PASS/m.test(r.out), r.out);
+      const j = JSON.parse(/^\{[\s\S]*?^\}/m.exec(p.cli(p.dir, ...args, '--json').out)[0]); // what is on the error output stands around it
+      is(`${args.join(' ')} --json says so too when the settings are ${name}`, j.ok === false && /claude/.test(JSON.stringify(args[0] === 'doctor' ? j.agents.filter((a) => a.lost) : [...(j.unchecked || []), ...j.skipped])), JSON.stringify(j));
+    }
+  }
+  // An agent that could not be set up in the first place is remembered, and sync tries again.
+  const p = place('never-set-up');
+  p.put(settings, '{\n  // team\n  "model": "opus"\n}\n');
+  is('init ends with 1 when Claude Code could not be set up', p.cli(p.dir, 'init', '--hooks').exit === 1);
+  for (const args of [['doctor'], ['sync', '--check'], ['sync']]) {
+    const r = p.cli(p.dir, ...args);
+    is(`${args.join(' ')} does not call the rest the whole`, r.exit === 1 && /Claude Code/.test(r.out) && r.out.includes(settings) && !/^OK|PASS/m.test(r.out), r.out);
+  }
+  p.put(settings, '{\n  "model": "opus"\n}\n');
+  is('once the file is right, sync sets Claude Code up', p.cli(p.dir, 'sync').exit === 0 && p.cli(p.dir, 'doctor').exit === 0 && p.cli(p.dir, 'sync', '--check').exit === 0 && !p.json('.guards/managed.json').notSetUp);
+  // Whoever names other agents has not asked for this one.
+  const q = place('not-asked-for');
+  q.put(settings, '{\n  // team\n  "model": "opus"\n}\n');
+  q.cli(q.dir, 'init', '--agent', 'codex');
+  const d = q.cli(q.dir, 'doctor');
+  is('an agent that nobody asked for is named and is no failure', d.exit === 0 && /Claude Code: has no check here/.test(d.out) && q.cli(q.dir, 'sync', '--check').exit === 0, d.out);
+  // The settings are there, and the check they start is not.
+  const n = place('no-check');
+  n.cli(n.dir, 'init', '--hooks');
+  fs.rmSync(path.join(n.dir, '.guards'), { recursive: true });
+  const m = n.cli(n.dir, 'doctor');
+  is('doctor says that the check itself is missing', m.exit === 1 && /Check: +MISSING/.test(m.out), m.out);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

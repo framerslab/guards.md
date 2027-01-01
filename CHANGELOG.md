@@ -2,6 +2,8 @@
 
 ## 1.5.0, 1 January 2027
 
+The [Elixir package](./packages/guards-ex) reads GUARDS.md, checks paths and redacts text as it arrives, with no runtime dependencies.
+
 **GUARDS.md 1.0 is final.** If you have a file from December, check its patterns and move any settings you rely on in subfolders to the file at the top. [Section 8](./SPEC.md#8-files-from-before-10-was-final) lists the changes.
 
 **`deny_paths` stands at the top of the file.** It stood under `pii_redaction`, as if a `.env` were personal data. `init` writes the new form, with short patterns:

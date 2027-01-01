@@ -9,6 +9,7 @@ try() { local name="$1"; shift; echo "::group::$name"; "$@"; local code=$?; echo
 shared() { local out; out="$("$@" 2>&1)"; echo "$out" | tail -n 25; echo "$out" | grep -q "CONFORMANCE PASS: $cases checks"; }
 rust() { (cd packages/guards-rs && "$@"); }
 java() { (cd packages/guards-md-java && "$@"); }
+elixir_package() { (cd packages/guards-ex && MIX_ENV=test mix "$@"); }
 case "$1" in
   javascript)
     try "the $cases shared cases" shared node packages/guards-cli/guards-md.mjs verify-conformance ;;
@@ -18,6 +19,11 @@ case "$1" in
   ruby)
     try "the $cases shared cases" shared ruby packages/guards-rb/exe/guards-md verify-conformance
     try "the package's own tests" ruby packages/guards-rb/test_guards_md.rb ;;
+  elixir)
+    try "the formatting" elixir_package format --check-formatted
+    try "compile without warnings" elixir_package compile --warnings-as-errors
+    try "the package's own tests" elixir_package test
+    try "the $cases shared cases" shared elixir_package guards.verify_conformance --fixtures ../../conformance/guards-md-v1/fixtures.json ;;
   php)
     try "the $cases shared cases and the package's own tests" shared php packages/guards-php/test_guards.php ;;
   go)

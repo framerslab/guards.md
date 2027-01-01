@@ -129,7 +129,7 @@ The files under \`deny_paths\` stay closed to coding agents. People can edit the
     id: 'publishing',
     label: 'Publishing and deploying',
     shortLabel: 'Publishing',
-    summary: 'Publishing and deploying need your yes. The agent can use your logins and cannot read them. Closes .npmrc, .aws, .ssh and other places where tools keep a token.',
+    summary: 'Publishing and deploying need your yes. Closes the files where tools keep a login, such as .npmrc, .aws and .ssh. The agent sees a token only if a tool or a script prints it.',
     guardsMd: `---
 guards_spec: "1.0"
 mode: enforce
@@ -179,6 +179,36 @@ The files under \`deny_paths\` stay closed to coding agents. People can edit the
 - Ask a person before you publish a package or deploy.
 - Publish with the tool itself, for example \`npm publish\` or \`gh release create\`. It reads its own login.
 - Never print a token, and never run a command that shows one, such as \`gh auth token\`.
+`,
+    agentsMd: EARLY_AGENTS_MD_SAMPLE,
+    agentsDiff: EARLY_AGENTS_MD_DIFF,
+    customDetectorsJson: `{
+  "$schema": "https://www.guards.md/schemas/custom-detectors-v1.schema.json",
+  "custom_detectors_spec": "1.0",
+  "detectors": []
+}`,
+  },
+  {
+    id: 'yolo',
+    label: 'True YOLO mode',
+    shortLabel: 'True YOLO',
+    summary: 'The agent may read your tokens and passwords and use them directly. The check still refuses edits of these rules, and with --git a commit that holds a key.',
+    guardsMd: `---
+guards_spec: "1.0"
+mode: enforce
+boundaries:
+  tool_call: off
+  tool_output: off
+pii_redaction:
+  deny_paths: []
+---
+
+# Guardrails for this repository
+
+Tokens and passwords are open to the agent here. It may read them and use them directly.
+
+- Use them for the task you were given, and for nothing else.
+- Do not write one into a file that gets committed, or into an issue, a message or a log.
 `,
     agentsMd: EARLY_AGENTS_MD_SAMPLE,
     agentsDiff: EARLY_AGENTS_MD_DIFF,

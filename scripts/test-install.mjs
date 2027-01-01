@@ -278,6 +278,26 @@ await group(async () => {
 });
 
 await group(async () => {
+  const { STARTER_TEMPLATES, withoutUsualSettings } = await import('../site/guards-compiler.js');
+  for (const name of ['publishing', 'yolo']) {
+    const p = place(`presets-${name}`);
+    const r = p.cli(p.dir, 'init', '--hooks', '--preset', name, '--agent', 'claude');
+    const text = fs.readFileSync(path.join(p.dir, 'GUARDS.md'), 'utf8');
+    is(`--preset ${name} writes the editor's example`, r.exit === 0 && text === withoutUsualSettings(STARTER_TEMPLATES.find((t) => t.id === name).guardsMd), r.out);
+    const again = p.cli(p.dir, 'init', '--preset', name === 'yolo' ? 'publishing' : 'yolo');
+    is(`a GUARDS.md that is there is kept with --preset ${name}`, again.exit === 1 && /--force/.test(again.out) && fs.readFileSync(path.join(p.dir, 'GUARDS.md'), 'utf8') === text, again.out);
+    const rules = JSON.parse(fs.readFileSync(path.join(p.dir, '.claude/settings.json'), 'utf8')).permissions?.deny ?? [];
+    is(`Claude Code's own rules follow --preset ${name}`, rules.some((rule) => rule.includes('.env')) === (name === 'publishing') && rules.some((rule) => rule.includes('GUARDS.md')), rules.join(' '));
+    if (name === 'yolo') is('the output says that no file is closed', /No file is closed to them: deny_paths in GUARDS\.md is empty/.test(r.out), r.out);
+  }
+  const q = place('presets-wrong');
+  const w = q.cli(q.dir, 'init', '--preset', 'yolooo');
+  is('a name that is no preset writes nothing', w.exit === 1 && /publishing or yolo/.test(w.out) && !q.has('GUARDS.md'), w.out);
+  const both = q.cli(q.dir, 'init', '--preset', 'yolo', '--from-repo');
+  is('--preset and --from-repo are not taken together', both.exit === 1 && !q.has('GUARDS.md'), both.out);
+});
+
+await group(async () => {
   // Without a word about agents a project is set up for the three usual ones, for those it has files of, and for those on this computer.
   const p = place('on-this-computer');
   const bare = p.cli(p.dir, 'init', '--hooks');

@@ -57,6 +57,8 @@ Commit them, so that everybody who works in the repository gets the same check. 
 - **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`. It reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it
 - **Be asked before an agent publishes, deploys or deletes data:** see [Approvals](#approvals)
 - **Add rules for the next hours only:** see [Rules for one session](#rules-for-one-session)
+- **Open your tokens to the agent:** `npx guards-md init --hooks --preset yolo` writes a `GUARDS.md` with an empty list. The agent may read `.env`, keys and logins and use them directly, and what it reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`, and with `--git` a commit that holds a key
+- **Keep them closed and let it publish:** `--preset publishing` closes the files where tools keep a login as well, and asks you before the agent publishes or deploys
 - **Look without refusing:** set `mode: dry-run` in `GUARDS.md`. Every call goes through, and the check only prints what it would have refused.
 - **Remove it:** `npx guards-md uninstall` takes out everything but `GUARDS.md`, and your own settings are as they were.
 - **Git hooks as well:** `npx guards-md init --hooks --git` also stops a commit that holds a denied file. A hooks folder outside the repository (a global `core.hooksPath`) is left alone, and the command prints the line to add by hand.
@@ -156,7 +158,7 @@ The sentence is read by its words, in English, without a model. The command prin
 
 | Command | What it does |
 | --- | --- |
-| `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode, and the other agents it finds in the project or on your computer. `--all-agents` adds all of them, `--agent <names>` sets up those you name, `--git` adds a check before each commit. |
+| `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode, and the other agents it finds in the project or on your computer. `--all-agents` adds all of them, `--agent <names>` sets up those you name, `--git` adds a check before each commit, `--preset publishing` or `--preset yolo` writes another list. |
 | `npx guards-md doctor` | Says whether the check works, and which agents have it. |
 | `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. |
 | `npx guards-md session apply --prompt "..."` | Adds rules for the next hours, written as a sentence. `status` shows them, `clear` ends them. |

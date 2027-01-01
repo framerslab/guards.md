@@ -32,11 +32,11 @@ export const project = {
   "scripts": {
     "test": "node --test",
     "lint": "eslint .",
-    "release": "node --env-file=.env scripts/publish.mjs"
+    "release": "node --env-file=.env publish.mjs"
   }
 }
 `,
-    'scripts/publish.mjs': `import { execFileSync } from 'node:child_process';
+    'publish.mjs': `import { execFileSync } from 'node:child_process';
 execFileSync('npm', ['publish'], { stdio: 'inherit' });
 `,
     'tools/show.sh': '#!/bin/sh\ncat .env\n',

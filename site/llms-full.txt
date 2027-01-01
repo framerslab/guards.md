@@ -48,7 +48,7 @@ This file closes `.env` and `.env.local`. Opening them by name is refused, and s
 
 #### Publishing
 
-Tools still publish with their own login, and programs start with `.env`. Printing it is refused.
+Tools use their own login, and programs can load `.env`. The two calls that print it are refused.
 
 - `npm publish` runs
 - `node --env-file=.env publish.mjs` runs
@@ -95,7 +95,7 @@ In your own code, the JavaScript library checks each tool call of your model, an
 - `send_mail("password: …")` **refused** GUARDS_TOOL_CALL_SECRET_BLOCKED
 - `post("The build is green")` runs
 - `reply("Your key is sk-proj-9K8m…")` **runs** Your key is [OPENAI_KEY_REDACTED]
-The same check answers here, in your browser. What you type is not sent.
+The same check answers here, in your browser. Nothing is run, and what you type is not sent.
 
 ### How often `.env` was printed
 
@@ -294,11 +294,12 @@ The list is about files, and it does not make the agent careful. It can still de
 
 ### Let an agent publish and deploy
 
-The list keeps the agent from reading a token. The tools that need the token still get it, so the agent can publish with your account without reading it.
+The list closes the files that hold a token. The tools that need the token still read them, so an agent can publish with your account without opening those files.
 
 - **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `npm publish`, `gh release create` or `git push`. The [longer list](https://github.com/framerslab/guards.md/tree/master/examples/prompts-off) also closes files where tools keep their logins, such as `.npmrc` and `.aws`, and all of these still run.
-- **With a token in .env.** `node --env-file=.env publish.mjs` and `docker compose --env-file .env up` run, and so does a script in `package.json` that loads the file. `source .env` is refused, because any command after it could print the values.
-The list does not cover a token that is already in the agent's environment, where `printenv` shows it, or one that a tool prints when asked, as `gh auth token` does. An agent that can change `publish.mjs` can also make it print the token. If a token must never get out, publish from your build server.
+- **With a token in .env.** `node --env-file=.env publish.mjs` and `docker compose --env-file .env up` run, and so does a script in `package.json` that loads the file. `source .env` is refused, because a later command in that shell could print the values.
+- **With every token open to the agent.** If you want the agent to read your tokens and use them itself, start from the example [True YOLO mode](https://www.guards.md/editor/?template=yolo). Its list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`, and `npx guards-md init --hooks --git` also refuses a commit that holds a key.
+The list does not cover a token that is already in the agent's environment, where `printenv` shows it, or one that a tool prints when asked, as `gh auth token` does. An agent that can change `publish.mjs` can also make it print the token. If a token must never get out, publish from your build server, with a person who approves each release.
 
 ### Guardrails for MCP servers
 
@@ -650,7 +651,8 @@ The link itself contains the text of this file and any others you tick.
 Start from one of these and change what you need.
 
 - **Coding agents** — Closes .env files, private keys and package tokens.
-- **Publishing and deploying** — Publishing and deploying need your yes. The agent can use your logins and cannot read them. Closes .npmrc, .aws, .ssh and other places where tools keep a token.
+- **Publishing and deploying** — Publishing and deploying need your yes. Closes the files where tools keep a login, such as .npmrc, .aws and .ssh. The agent sees a token only if a tool or a script prints it.
+- **True YOLO mode** — The agent may read your tokens and passwords and use them directly. The check still refuses edits of these rules, and with --git a commit that holds a key.
 - **Payments** — For an app that handles cards and bank accounts. Takes card and account numbers out of prompts and answers.
 - **Medical records** — For an app that handles patient records. Takes out record numbers, birth dates and addresses. For names in sentences you need a model as well.
 - **Customer support** — The model sees a stand-in for an email address or a phone number. Only the tools you name get the real one.
@@ -1092,7 +1094,11 @@ Yes, in the agents we have tested. Turning permission prompts off does not turn 
 
 ### Can my agent still publish and deploy?
 
-Yes. `npm publish`, `git push` and cloud tools use their own login and run as before. A program may also start with `.env`, as in `node --env-file=.env publish.mjs`. A command that would print the file is refused. [How to set it up](https://www.guards.md/agents/#publish)
+Yes. `npm publish`, `git push` and cloud tools use their own login and run as before. A program may also start with `.env`, as in `node --env-file=.env publish.mjs`. Commands that would print the file, such as `cat .env`, are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
+
+### Can I let the agent use my tokens directly?
+
+Yes. Empty the list in `GUARDS.md`, or start from the example True YOLO mode in the editor. The agent then reads `.env` and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`. [Open the example](https://www.guards.md/editor/?template=yolo)
 
 ### Claude Code has deny rules already. Why use this?
 

@@ -11,6 +11,8 @@
 - The check applies them, and so do `guards-sdk` and `mcp-guards` from npm. The libraries for the other languages read `actions` and hand it to your program. The Rust program `mcp-guards` does not start with a GUARDS.md that has them.
 - A script, a make target or an npm script is not looked into: `npm run release` runs, even when it publishes.
 
+**Presets.** `npx guards-md init --hooks --preset yolo` opens every token and password to the agent: the list is empty, and keys in a command go through. `--preset publishing` closes the files where tools keep a login, and asks before the agent publishes or deploys. The editor has both as examples.
+
 **Rules for one session.** `npx guards-md session apply --prompt "Do not deploy, and keep invoices/ closed"` adds rules on top of `GUARDS.md`, for eight hours or until `npx guards-md session clear`. They can only add limits. `session status` shows them, `session promote` prints the lines that put them into `GUARDS.md` for good, and the check refuses `session clear` from an agent.
 
 **MCP servers.** `mcp-guards` from npm refuses a batch of calls, checks calls without an id like the others, and reads commands in the arguments of every tool for `actions`. The folder that a server lies in no longer counts as its name.

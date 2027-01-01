@@ -244,7 +244,7 @@ boundaries:
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-publish" aria-labelledby="story-tab-publish" hidden>
-            <p class="story-says">Tools still publish with their own login, and programs start with <code>.env</code>. Printing it is refused.</p>
+            <p class="story-says">Tools use their own login, and programs can load <code>.env</code>. The two calls that print it are refused.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>npm publish</span></code> <span class="answer">runs</span></li>
               <li class="call is-run"><code class="ask"><span>node <span class="nb">--env-file</span>=.env publish.mjs</span></code> <span class="answer">runs</span></li>
@@ -296,11 +296,11 @@ boundaries:
           <!-- /stories -->
           <div class="own" data-own hidden>
             <form class="own-ask" autocomplete="off">
-              <label for="own-command">Type a command yourself</label>
+              <label for="own-command">Type a command, for a project with this GUARDS.md and a <code>.env</code></label>
               <span class="own-field"><input type="text" id="own-command" name="command" value="cat .e*" maxlength="2000" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-describedby="own-note" /><button type="submit" class="plain-btn">Check it</button></span>
             </form>
             <div class="own-says">
-              <p class="own-note" id="own-note">The same check answers here, in your browser. What you type is not sent.</p>
+              <p class="own-note" id="own-note">The same check answers here, in your browser. Nothing is run, and what you type is not sent.</p>
               <div class="answer" role="status"></div>
             </div>
           </div>

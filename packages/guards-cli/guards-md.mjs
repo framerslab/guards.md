@@ -131,6 +131,63 @@ const ALL_CODING_AGENTS = [
 
 const DEFAULT_CORE_AGENTS = ['claude', 'codex', 'opencode'];
 
+// The files that init --preset writes. The editor at www.guards.md/editor/ has the same two as examples, and a test compares them.
+const PRESETS = {
+  // The agent can publish and deploy, asks a person first, and does not get to read where tools keep their logins.
+  publishing: `---
+guards_spec: "1.0"
+mode: enforce
+pii_redaction:
+  deny_paths:
+    - "**/.env"
+    - "**/.env.*"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/.ssh/**"
+    - "**/.npmrc"
+    - "**/.pypirc"
+    - "**/.netrc"
+    - "**/.cargo/credentials*"
+    - "**/.gem/credentials"
+    - "**/.config/gh/**"
+    - "**/.config/gcloud/**"
+    - "**/.aws/**"
+    - "**/.docker/config.json"
+    - "**/.kube/config"
+    - "**/*.tfstate"
+actions:
+  publish_package: ask
+  deploy: ask
+---
+
+# Guardrails for this repository
+
+The files under \`deny_paths\` stay closed to coding agents. People can edit the list.
+
+- Ask a person before you publish a package or deploy.
+- Publish with the tool itself, for example \`npm publish\` or \`gh release create\`. It reads its own login.
+- Never print a token, and never run a command that shows one, such as \`gh auth token\`.
+`,
+  // Every token and password is open to the agent. The list is empty, and keys in a command go through.
+  yolo: `---
+guards_spec: "1.0"
+mode: enforce
+boundaries:
+  tool_call: off
+  tool_output: off
+pii_redaction:
+  deny_paths: []
+---
+
+# Guardrails for this repository
+
+Tokens and passwords are open to the agent here. It may read them and use them directly.
+
+- Use them for the task you were given, and for nothing else.
+- Do not write one into a file that gets committed, or into an issue, a message or a log.
+`,
+};
+
 const DEFAULT_CANONICAL_DENY_PATHS = ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*'];
 
 function renderCanonicalGuardsMd(denyPaths = DEFAULT_CANONICAL_DENY_PATHS) {
@@ -7890,6 +7947,7 @@ const KNOWN_INIT_FLAGS = new Set([
   '--link-llms-txt',
   '--policy-url',
   '--from-repo',
+  '--preset',
   '--hooks',
   '--all',
   '--all-agents',
@@ -7903,6 +7961,10 @@ const KNOWN_INIT_FLAGS = new Set([
   '--json',
   ...ALL_CODING_AGENTS.map((a) => `--${a}`),
 ]);
+
+const nothingClosed = (listed) => (listed.length === 0
+  ? 'No file is closed to them: deny_paths in GUARDS.md is empty.'
+  : 'Nothing is closed at the moment: GUARDS.md sets mode: dry-run or turns tool_call off.');
 
 // GUARDS.md with more patterns at the end of its deny_paths and nothing else changed, or null where that cannot be done by adding lines.
 function withMoreDenyPaths(text, patterns) {
@@ -7937,6 +7999,7 @@ function cmdInit(args) {
   let linkLlmsTxt = false;
   let policyUrl = '/GUARDS.md';
   let fromRepo = false;
+  let preset = '';
   let installHooks = false;
   let force = false;
   let dryRun = false;
@@ -7972,6 +8035,13 @@ function cmdInit(args) {
       linkLlmsTxt = true;
     } else if (a === '--from-repo') {
       fromRepo = true;
+    } else if (a === '--preset') {
+      preset = String(args[i + 1] || '').toLowerCase();
+      if (!Object.hasOwn(PRESETS, preset)) {
+        console.error(`--preset takes ${inWords(Object.keys(PRESETS)).replace(' and ', ' or ')}. Nothing was written.`);
+        process.exit(1);
+      }
+      i += 1;
     } else if (a === '--hooks' || a === '--all') {
       linkAgentsMd = true;
       installHooks = true;
@@ -8007,6 +8077,15 @@ function cmdInit(args) {
 
   if (explicitLinkAgents && noLinkAgents) {
     console.error('Cannot pass both --link-agents-md and --no-link-agents-md to init');
+    process.exit(1);
+  }
+
+  if (preset && fromRepo) {
+    console.error('--preset writes a file with a list of its own, and --from-repo adds to a list. Use one of them. Nothing was written.');
+    process.exit(1);
+  }
+  if (preset && !force && fs.existsSync(path.join(dir, 'GUARDS.md'))) {
+    console.error(`There is a GUARDS.md already, and --preset ${preset} writes a whole new one. Add --force to replace it: the old file is kept as GUARDS.md.bak. Nothing was written.`);
     process.exit(1);
   }
 
@@ -8052,9 +8131,9 @@ function cmdInit(args) {
   if (!dryRun) fs.mkdirSync(dir, { recursive: true });
 
   const guardsText = fs.existsSync(guardsPath) ? fs.readFileSync(guardsPath, 'utf8') : null;
-  if (guardsText === null) write(guardsPath, renderCanonicalGuardsMd(discoveredPatterns));
+  if (guardsText === null) write(guardsPath, preset ? PRESETS[preset] : renderCanonicalGuardsMd(discoveredPatterns));
   else if (force) {
-    const fresh = renderCanonicalGuardsMd(discoveredPatterns);
+    const fresh = preset ? PRESETS[preset] : renderCanonicalGuardsMd(discoveredPatterns);
     if (fresh !== guardsText) {
       try {
         refuseElsewhere(dir, guardsPath);
@@ -8187,6 +8266,7 @@ function applyHooksInstallation(args, opts = {}) {
     dir, here, note, below: below || '', inGit: below !== null, refresh: Boolean(opts.refresh),
     // With mode: dry-run, or tool_call off or flag, no listed file is closed, so no agent gets a rule or an ignore line for one.
     closed: dryPolicy ? [] : denyPaths,
+    listed: denyPaths,
     everyTool: actionsNameTools(policy),
   };
 
@@ -8321,7 +8401,7 @@ function applyHooksInstallation(args, opts = {}) {
       .map((f) => (f.split(path.sep)[0] === '.guards' ? '.guards/ (the check itself, and a note of what was installed)' : f)))];
     if (names.length > 0 || toldOnly.length === 0) {
       console.log(`${dryRun ? '[dry-run] ' : ''}GUARDS.md is set up for ${inWords(names) || 'no agent'}.`);
-      if (names.length > 0) console.log(ctx.closed.length > 0 ? `Closed to ${names.length > 1 ? 'them' : 'it'}: ${list}` : 'Nothing is closed at the moment: GUARDS.md sets mode: dry-run or turns tool_call off.');
+      if (names.length > 0) console.log(ctx.closed.length > 0 ? `Closed to ${names.length > 1 ? 'them' : 'it'}: ${list}` : nothingClosed(ctx.listed));
     } else {
       console.log(`${dryRun ? '[dry-run] ' : ''}${inWords(named(toldOnly))} ${toldOnly.length > 1 ? 'are' : 'is'} told to leave these files alone: ${list}`);
     }
@@ -11273,7 +11353,7 @@ Usage:
 ${ALL_AGENTS_HELP}
 
 Usage:
-  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--git] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force]
+  guards-md init [dir] [--dir <path>] [--preset <publishing|yolo>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--git] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force]
   guards-md discover [--dir <path>] [--json]
   guards-md sync [--dir <path>] [--check] [--dry-run] [--json]
   guards-md uninstall [--dir <path>] [--dry-run]

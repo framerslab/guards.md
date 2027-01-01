@@ -11,7 +11,7 @@
 
 **`git clean -fdx` is refused when it would delete a closed file** that git has no copy of, such as `.env`. The message names the `-e` that keeps it. A folder that two patterns close, such as `dist/secrets`, can't be deleted as a build folder any more.
 
-**Long sign-in tokens are found in every language.** A token with many groups in it, or signed with a 4096-bit key, came out whole. So did a long value behind `Bearer`, and in JavaScript the end of a long value behind `ACCESS_TOKEN=`. In Python a key that touched a letter outside ASCII, such as a Chinese one, was not found at all. Two new shared cases hold every language to it.
+**Long sign-in tokens are found in every language.** A token with many groups in it, or signed with a 4096-bit key, came out whole. So did a long value behind `Bearer`, and the end of a long value behind `ACCESS_TOKEN=` in JavaScript, Ruby, PHP, .NET and Elixir. In Python a key that touched a letter outside ASCII, such as a Chinese one, was not found at all. Ruby, PHP, .NET and Elixir know `Bearer` and `Basic` now. Two new shared cases hold every language to it.
 
 **The JavaScript library and `mcp-guards` find more, and lose less.**
 

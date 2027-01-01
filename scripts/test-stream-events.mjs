@@ -452,3 +452,12 @@ test('A long list of addresses takes time in step with its length, and overlaps 
   assert.ok(long < 30 * Math.max(short, 5), `5,000 lines took ${short} ms and 40,000 took ${long} ms`); // eight times the lines, and 64 times the work if each is compared with all
   assert.equal(redactOnePass(`a 550e8400-e29b-41d4-a716-446655440000 b https://ann:WinterOrbit9472@acme.io/x c ann@acme.io d v1.2.3 e 10.20.30.40`), 'a 550e8400-e29b-41d4-a716-446655440000 b [DATABASE_URI_REDACTED] c [EMAIL] d v1.2.3 e [IP_ADDRESS]');
 });
+
+test('Addresses of a database with a password, and keys of OpenRouter', () => {
+  const word = `WinterOrbit${'9472'}`;
+  for (const address of [`redis://:${word}@cache:6379/0`, `redis://:${word}@db`, `postgres://app:${word}@db`, `postgresql+psycopg2://app:${word}@db/app`, `mysql+pymysql://u:${word}@db.internal/app`, `mongodb+srv://u:${word}@c.acme.io/x`]) {
+    sameInPieces(`URL=${address} next`, 'URL=[DATABASE_URI_REDACTED] next');
+  }
+  sameInPieces(`key sk-${'or-v1-'}${'0123456789abcdef'.repeat(4)} next`, 'key [API_KEY_REDACTED] next');
+  for (const text of ['redis://cache:6379/0', 'postgres://localhost/app', 'http://localhost:3000/@scope/pkg', 'https://example.com:8443/a@b', 'redis://:@cache']) sameInPieces(text, text);
+});

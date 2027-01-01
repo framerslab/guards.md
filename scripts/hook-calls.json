@@ -130,7 +130,9 @@
       "git log -p --format=oneline -2 other",
       "git show",
       "git show HEAD~1",
-      "git show --patch --stat HEAD"
+      "git show --patch --stat HEAD",
+      "git log -pw",
+      "git log -pU5"
     ],
     "git prints a patch outside log and diff": [
       "git diff-tree -p HEAD",
@@ -973,7 +975,27 @@
       "python3 manage.py shell -k .env",
       "ruby bin/x.rb -n .env",
       "node node_modules/.bin/jest --config -t .env",
-      "jq --args -f .env"
+      "jq --args -f .env",
+      "exit & cat .env",
+      "true && exit 0 & cat .env",
+      "{ exit; } & cat .env",
+      "exit | cat; cat .env",
+      "return; cat .env",
+      "exit 0 x; cat .env",
+      "pwd x || cat .env",
+      "/bin/true || cat .env",
+      "[[ -f .env && false ]] && cat .env",
+      "[[ -f nope || -f .env ]] && cat .env",
+      "[[ -f .env || -f nope && -f nope2 ]] && cat .env",
+      "[[ -f .env && -f nope ]] || cat .env",
+      "[[ -f nope || cat .env ]]",
+      "[[ -f .env && $(cat .env) ]] && echo there",
+      "more -p .env",
+      "if [ -f README.md ]; then cat <<EOF\n$(cat .env)\nEOF\nelse echo no; fi",
+      "git diff --no-index .env README.md --",
+      "{ [ -f nope ] || cat .env; } | cat",
+      "less -- -p .env",
+      "vim -- -t .env"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -2659,7 +2681,9 @@
       "git rev-list --count HEAD",
       "git diff --stat | tail -1",
       "git add -A",
-      "git add -Av"
+      "git add -Av",
+      "git log -pw",
+      "git log -pU5"
     ],
     "asks about a denied file without reading it": [
       "ls -la .env",
@@ -2811,7 +2835,12 @@
       "jq '.env' package.json",
       "cat package.json | jq .env",
       "chmod 600 .env",
-      "touch .env"
+      "touch .env",
+      "[[ -s .env && -r .env ]] && echo there",
+      "[[ -f README.md && ! -f .env ]] || echo 'there is a .env'",
+      "for f in a b; do [[ -f $f && $f != .env ]] && echo $f; done",
+      "diff -rq src public",
+      "diff -qs .env .env.example"
     ],
     "reviewers' everyday commands on ignore files": [
       "sed -i -e '1i # ignored' -e '2d' .gitignore",
@@ -3464,7 +3493,17 @@
       "cp clean/.env.example clean/.env && cp clean/.env.example src/.env",
       "git clone https://example.com/y.git && cd y && cp .env.example .env",
       "cat clean/.env.example > clean/.env",
-      "sed 's/KEY=/KEY=x/' clean/.env.example > clean/.env"
+      "sed 's/KEY=/KEY=x/' clean/.env.example > clean/.env",
+      "[[ ! -f .env && -f .env.example ]] && cp .env.example .env",
+      "if [[ -f .env.example && ! -f .env ]]; then cp .env.example .env; fi",
+      "if [[ -f README.md && ! -f .env ]]; then echo new; cp .env.example .env; fi",
+      "[[ -f .env || -f .env.local ]] || cp .env.example .env",
+      "[[ -f README.md &&\n  ! -f .env ]] && cp .env.example .env",
+      "{ [ -f .env ] || cp .env.example .env; } | cat",
+      "( [ -f .env ] || cp .env.example .env; npm ci ) 2>&1 | tail -5",
+      "cd -- src && [ -f ../.env ] || cp ../.env.example ../.env",
+      "cd -P src && [ -f ../.env ] || cp ../.env.example ../.env",
+      "test -f .env && printf '100%% complete\\n' || cp .env.example .env"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",
@@ -3609,7 +3648,11 @@
       "diff --line-format=event.key README.md notes.txt",
       "diff -u --label .env --label .env.example README.md notes.txt",
       "gojq --arg=name greeting '.env' package.json",
-      "printf '%s\\n' 'IFS=,' > 'icon.key@2x.png'"
+      "printf '%s\\n' 'IFS=,' > 'icon.key@2x.png'",
+      "git diff fix/event.key -- src/index.js",
+      "git log fix/event.key -- src",
+      "git config get --default=event.key user.name",
+      "git config --default event.key user.name"
     ]
   }
 }

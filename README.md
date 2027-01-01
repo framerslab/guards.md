@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-**GUARDS.md is an open format for AI agent guardrails.** In one file at the root of your repository, you can block `npm publish`, require approval for `git push` and keep private files such as `.env` closed. A hook checks each call before the coding agent runs it, even in YOLO mode. Your app can use the same file to redact API keys, passwords and personal data from prompts and answers. The MCP wrapper does the same for server replies.
+**Open guardrails for AI coding agents, MCP servers, and streaming LLM apps.** One `GUARDS.md` file at the root of your repository declares closed files (`.env`, private keys, cloud credentials, database dumps), irreversible action gates (`publish_package`, `deploy`, `delete_data`, `delete_files`, `push_code`), and secret/PII redaction rules. Enforcement runs outside the model even with permission prompts off (YOLO mode): A single zero-dependency Node.js pre-tool hook committed in `.guards/deny-paths-hook.mjs` (plus optional macOS Seatbelt, Linux Bubblewrap, and Windows Codex OS sandbox rules via `npx guards-md lock`) for coding agents, `mcp-guards` for local MCP servers, and stdlib-only libraries in 10 languages for app streams.
 
 ## Quick start
 
@@ -15,7 +15,7 @@
 npx guards-md init --hooks
 ```
 
-Run this at the root of your repository (Node 18+). It creates `GUARDS.md`, links it in `AGENTS.md`, and installs pre-tool hooks for Claude Code, Codex, OpenCode, and other detected coding agents (Antigravity, Gemini CLI, GitHub Copilot CLI, Cursor, and Cline).
+Run this at the root of your repository (Node 18+). It writes `GUARDS.md`, links it in `AGENTS.md`, and commits `.guards/deny-paths-hook.mjs` (one readable, zero-dependency JavaScript pre-tool check with zero network calls) wired into Claude Code, Codex, OpenCode, and other detected coding agents (Antigravity, Gemini CLI, GitHub Copilot CLI, Cursor, and Cline).
 
 ```text
 $ cat .env
@@ -78,10 +78,6 @@ GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, d
 
 - **Built-in action classes (9):** `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email`, and `send_message`, plus custom named rules matching `commands` or `tools` patterns ([docs/actions.md](./docs/actions.md), [SPEC.md section 10](./SPEC.md#10-rules-for-actions-11)).
 - **Decisions:** `deny` refuses immediately; `ask` requires per-call confirmation (and refuses when unattended). Dry runs and read-only commands (`npm publish --dry-run`, `terraform plan`) pass through. Run `npx guards-md@latest sync` before adding `1.1` rules to older hook installs.
-- **Who applies the rules:** the check that `npx guards-md init --hooks` sets up, `mcp-guards`, and `guardToolCall` in `guards-sdk`. The libraries for the other languages read the rules since 1.6.1 and hand them to your program. They don't stop a command by themselves.
-- **Who can be asked:** Claude Code, GitHub Copilot, Gemini CLI and Antigravity show the question. In Codex, OpenCode and every other agent `ask` refuses.
-- **Scripts are read:** `npm run release`, `make deploy` and `./release.sh` are refused when a command in them is covered. A script in JavaScript or Python is not opened.
-- **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents`, or `git reset --hard` while there are changes that are not committed. Folders that `.gitignore` names count as build output and can go. If one holds your data, put it under `deny_paths`.
 
 ---
 
@@ -109,7 +105,7 @@ Across [85 shell commands designed to print a closed file](./scripts/agents/ways
 | --- | --- |
 | `npx guards-md init --hooks` | Create `GUARDS.md` and install hooks (`--all-agents` for all supported configs, `--git` to block denied files in commits, `--dry-run` to preview). |
 | `npx guards-md lock` | Add `deny_paths` to Claude Code and Codex OS sandboxes (`lock --off` removes it). |
-| `npx guards-md sync` | Propagate `GUARDS.md` edits to agent configs (`--check` exits 1 in CI if out of sync; from 1.5.3 on, preserves newer hook formats unless `--downgrade` is passed). |
+| `npx guards-md sync` | Propagate `GUARDS.md` edits to agent configs (`--check` exits 1 in CI if out of sync; from 1.6.0 on, preserves newer hook formats unless `--downgrade` is passed). |
 | `npx guards-md doctor` | Verify installed hooks and sandbox lock status (exits 1 if broken). |
 | `npx guards-md check .` | Validate every `GUARDS.md` in the repository against the schema. |
 | `npx guards-md names` | Print variable names from `.env` and `.env.*` without exposing values. |
@@ -179,19 +175,19 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, fetch: guardedFe
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: guardedFetch });
 ```
 
-All 10 language libraries pass the same [268 conformance cases](./conformance/guards-md-v1/fixtures.json) and [45,041 cross-language agreement vectors](./conformance/agree) on Linux, macOS, and Windows:
+All 10 language libraries pass the same [228 conformance cases](./conformance/guards-md-v1/fixtures.json) and [45,041 cross-language agreement vectors](./conformance/agree) on Linux, macOS, and Windows:
 
 | Language | Install | Notes |
 | --- | --- | --- |
 | JavaScript / TypeScript | `npm install guards-sdk` | Zero dependencies; Node 18+, Deno, Bun, Workers, browsers |
 | Python | `pip install guards-md` | Standard library only ([README](./packages/guards-md-py/README.md)) |
-| Go | `go get guards.md@v1.6.1` | Standard library only ([pkg.go.dev](https://pkg.go.dev/guards.md)) |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards` | `regex-lite` only ([README](./packages/guards-rs/crates/guards/README.md)) |
-| Java / Kotlin / Scala | [guards-md-1.6.1.jar](https://github.com/framerslab/guards.md/releases/download/v1.6.1/guards-md-1.6.1.jar) | Standard library only, Java 17+ ([README](./packages/guards-md-java/README.md)) |
+| Go | `go get guards.md@v1.6.0` | Standard library only ([pkg.go.dev](https://pkg.go.dev/guards.md)) |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.0 guards` | `regex-lite` only ([README](./packages/guards-rs/crates/guards/README.md)) |
+| Java / Kotlin / Scala | [guards-md-1.6.0.jar](https://github.com/framerslab/guards.md/releases/download/v1.6.0/guards-md-1.6.0.jar) | Standard library only, Java 17+ ([README](./packages/guards-md-java/README.md)) |
 | .NET / C# | `dotnet add package Guards.Md` | Standard library only, .NET 8+ ([README](./packages/guards-dotnet/Guards.Md/README.md)) |
 | Ruby | `gem install guards-md` | Standard library only, Ruby 3.1+ ([README](./packages/guards-rb/README.md)) |
 | PHP | [packages/guards-php](./packages/guards-php) | Single file, PHP 8.1+ |
-| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.1", sparse: "packages/guards-ex"}` | Zero dependencies ([README](./packages/guards-ex/README.md)) |
+| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.0", sparse: "packages/guards-ex"}` | Zero dependencies ([README](./packages/guards-ex/README.md)) |
 | C++ | [guards.hpp](./packages/guards-cpp/include/guards.hpp) | Single C++17 header + C ABI ([README](./packages/guards-cpp/README.md)) |
 
 ---
@@ -209,7 +205,7 @@ Validate `GUARDS.md` files in GitHub Actions and block staged secrets or closed 
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.6.1
+    rev: v1.6.0
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit

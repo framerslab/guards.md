@@ -8,13 +8,13 @@ Page: https://www.guards.md/
 
 ## A simple, open format for AI agent guardrails
 
-GUARDS.md is a file in your repository that says what an AI agent may not do, which files stay closed to it, and what happens to keys and personal data. A program checks the agent's file, shell and MCP calls before they run, so the rules are deterministic and hold in YOLO mode too.
+GUARDS.md sits next to AGENTS.md and lists closed files, blocked actions, and redaction rules. A zero-dependency Node.js hook (`.guards/`) and native OS sandboxes check file, shell, and MCP calls before they run, even in YOLO mode, alongside stdlib libraries in 10 languages.
 
 ```
 npx guards-md init --hooks
 ```
 
-It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in `/hooks`. To take it out again, run `npx guards-md uninstall`. What it does not stop
+Writes `GUARDS.md`, links it in `AGENTS.md`, and commits one plain JavaScript pre-tool check (`.guards/deny-paths-hook.mjs`, Node 18+, inspectable in `git diff`) for Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Antigravity, and Cursor. In Codex, approve once in `/hooks`; run `npx guards-md lock` for OS sandbox rules or `npx guards-md uninstall` to remove. What it does not stop
 
 GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgphY3Rpb25zOgogIHB1Ymxpc2hfcGFja2FnZTogZGVueQogIGRlbGV0ZV9kYXRhOiBkZW55CiAgZGVsZXRlX2ZpbGVzOiBkZW55CiAgcHVzaF9jb2RlOiBhc2sKZGVueV9wYXRoczoKICAtICIuZW52IgogIC0gIi5lbnYuKiIKICAtICIqLnBlbSIKICAtICIqLmtleSIKIyBNQ1Agc2VydmVycywgeW91ciBhcHAKYm91bmRhcmllczoKICB0b29sX2NhbGw6IGJsb2NrX3NlY3JldHMKICB0b29sX291dHB1dDogcmVkYWN0CiAgc3RyZWFtX291dHB1dDogcmVkYWN0Ci0tLQo)
 

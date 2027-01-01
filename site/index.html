@@ -190,14 +190,14 @@
         <div class="hero-words">
           <h1 id="title">A simple, open format for AI agent guardrails</h1>
           <p class="hero-lead">
-            GUARDS.md is a file in your repository that says what an AI agent may not do, which files stay closed to it, and what happens to keys and personal data. A program checks the agent's file, shell and MCP calls before they run, so the rules are deterministic and hold in YOLO mode too.
+            GUARDS.md sits next to AGENTS.md and lists closed files, blocked actions, and redaction rules. A zero-dependency Node.js hook (<code>.guards/</code>) and native OS sandboxes check file, shell, and MCP calls before they run, even in YOLO mode, alongside stdlib libraries in 10 languages.
           </p>
           <div class="cmd-box">
             <code id="init-cmd-text">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>
             <button type="button" class="copy-key" data-copy-target="#init-cmd-text" aria-label="Copy the command">Copy</button>
           </div>
           <p class="hero-note">
-            It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in <code>/hooks</code>. To take it out again, run <code class="nb">npx guards-md uninstall</code>. <a class="nb" href="#limits">What it does not stop</a>
+            Writes <code>GUARDS.md</code>, links it in <code>AGENTS.md</code>, and commits one plain JavaScript pre-tool check (<code>.guards/deny-paths-hook.mjs</code>, Node 18+, inspectable in <code>git diff</code>) for Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Antigravity, and Cursor. In Codex, approve once in <code>/hooks</code>; run <code class="nb">npx guards-md lock</code> for OS sandbox rules or <code class="nb">npx guards-md uninstall</code> to remove. <a class="nb" href="#limits">What it does not stop</a>
           </p>
         </div>
         <div class="hero-file">

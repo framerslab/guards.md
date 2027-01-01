@@ -2,7 +2,7 @@
 
 ## 1.4.0, 31 December 2026
 
-**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Earlier versions passed several calls in one message on to the server unread.
 
 **New: `npx guards-md lock`** closes the files on your list to scripts too, in Claude Code and Codex.
 

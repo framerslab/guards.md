@@ -420,6 +420,12 @@ function policyTextAt(fsx, file) {
   }
 }
 
+// A GUARDS.md that somebody wrote as plain text has no policy in it, and "line 1" alone helps nobody on.
+const whyNoPolicy = (err) => {
+  const why = err instanceof Error ? err.message : String(err);
+  return /Start the file with ---/.test(why) ? `${why}. There is no policy in it. This writes a new file and keeps the old one as GUARDS.md.bak: npx guards-md init --force` : why;
+};
+
 function validatePolicyTree(targetDir) {
   const warnings = [];
   const files = discoverGuardsFiles(targetDir, warnings);
@@ -463,7 +469,7 @@ function validatePolicyTree(targetDir) {
         vaultEnabled: effective.piiRedaction.vaultEnabled,
       });
     } catch (err) {
-      errors.push(`${rel}: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`${rel}: ${rel === 'GUARDS.md' ? whyNoPolicy(err) : err instanceof Error ? err.message : String(err)}`);
     }
   }
   return {
@@ -518,7 +524,7 @@ function readEffectiveRootPolicyOrExit(dir, { creating = false } = {}) {
     const policy = present ? parseGuardsFile(policyTextAt(fs, guardsPath)) : createDefaultGuardsPolicy();
     return { ...policy, customDetectors: ownDetectorsOrExit(dir) };
   } catch (err) {
-    console.error(`Malformed GUARDS.md at ${guardsPath} (failing closed): ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`Malformed GUARDS.md at ${guardsPath} (failing closed): ${whyNoPolicy(err)}`);
     process.exit(2);
   }
 }
@@ -8144,6 +8150,7 @@ function refuseSubfolder(dir, args) {
   }
   if ((below === '' && there === path.resolve(dir)) || args.includes('--subfolder')) return;
   const top = gitTopLevel(there);
+  folderOrExit(dir);
   stop(`is a folder inside the repository at ${top}. An agent started at the top of that repository would not see a check installed here, and could read the files it lists. Nothing was written. Run this at the top (a GUARDS.md in this folder can still add stricter rules for it), or pass --subfolder to install here all the same.`);
 }
 
@@ -8988,7 +8995,12 @@ function cmdInit(args) {
   if (!installHooks) {
     if (plannedWrites.length > 0) console.log(`Wrote ${inWords(plannedWrites.map((p) => path.relative(dir, p)))} in ${dir}`);
     if (plannedWrites.length > 0 && gitFolderBelowTop(dir) === null) console.log(outsideGit);
+    // install-hooks refuses a folder below the top, so there the next step is one at the top.
+    const top = gitFolderBelowTop(dir) ? gitTopLevel(dir) : '';
+    const next = (command) => `  ${commandWithPath(`npx guards-md ${command}`, top)}`;
     if (signals.hookInstalled) console.log('\nThe check is installed already. To bring the agents up to date with the list:\n  npx guards-md sync');
+    else if (top && fs.existsSync(path.join(top, HOOK_FILE))) console.log(`\nThe check at the top of this repository reads this file as well. To bring the agents up to date with it:\n${next('sync')}`);
+    else if (top) console.log(`\nNothing is refused yet. The check goes to the top of this repository, and reads this file as well:\n${next('init --hooks')}\nThen see that it works:\n${next('doctor')}`);
     else console.log('\nNothing is refused yet. This adds the check to your coding agents:\n  npx guards-md install-hooks\nThen see that it works:\n  npx guards-md doctor');
   }
 }

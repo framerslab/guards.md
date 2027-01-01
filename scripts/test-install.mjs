@@ -638,6 +638,29 @@ await group(async () => {
   is('init in a folder that may not be written says so', plain.exit === 1 && /^Nothing was written\./.test(plain.out) && !/node:/.test(plain.out), plain.out);
 });
 
+await group(async () => {
+  // Each of these named a step that does not work, or none at all.
+  const p = place('the-next-step');
+  spawnSync('git', ['init', '-q'], { cwd: p.dir, env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(p.home, 'none') } });
+  p.put('GUARDS.md', '# Our guards\n\nBe careful.\n');
+  for (const args of [['init', '--hooks'], ['check'], ['doctor'], ['sync']]) {
+    const r = p.cli(p.dir, ...args);
+    is(`${args.join(' ')} says what to do with a GUARDS.md that holds no policy`, r.exit !== 0 && /There is no policy in it\..*GUARDS\.md\.bak: npx guards-md init --force/.test(r.out), r.out);
+  }
+  fs.rmSync(path.join(p.dir, 'GUARDS.md'));
+  for (const args of [['init', '--hooks', '--dir', 'nope'], ['lock', '--dir', 'nope']]) {
+    const r = p.cli(p.dir, ...args);
+    is(`${args.join(' ')} says that there is no such folder`, r.exit === 1 && /There is no folder .*nope\.$/m.test(r.out) && !/is a folder inside/.test(r.out) && !p.has('nope'), r.out);
+  }
+  const api = path.join(p.dir, 'packages/my api');
+  fs.mkdirSync(api, { recursive: true });
+  const first = p.cli(api, 'init');
+  is('plain init below the top names the command that works, with the top in it', first.exit === 0 && !/install-hooks/.test(first.out) && first.out.includes('npx guards-md init --hooks ') && first.out.includes(p.dir), first.out);
+  is('that command does work', p.cli(api, 'init', '--hooks', p.dir).exit === 0);
+  const then = p.cli(api, 'init');
+  is('and once the check is there, it names sync at the top', /The check at the top of this repository reads this file as well/.test(then.out) && then.out.includes('npx guards-md sync ') && p.cli(api, 'sync', p.dir).exit === 0, then.out);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

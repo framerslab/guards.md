@@ -246,11 +246,10 @@
           <pre role="group" id="gr-rule" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
-pii_redaction:
-  deny_paths:
-    - ".env"
-    - ".env.*"
-    - "*.key"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.key"
 ---</pre>
         </div>
         <p>Then set up the check in your coding agents:</p>

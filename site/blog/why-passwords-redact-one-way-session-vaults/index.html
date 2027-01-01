@@ -192,14 +192,14 @@
           <pre role="group" id="ar-vault" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
-pii_redaction:
+deny_paths:
+  - ".env"
+redaction:
   presets: [secrets, pii]
   vault_enabled: true
   vault_allow_tools:
     # may get the real address
     lookup_customer: ["email"]
-  deny_paths:
-    - "**/.env"
 ---</pre>
         </div>
         <p>The library <code class="nb">guards-sdk</code> takes the values out. Remembering the originals is up to your app. <a href="https://agentos.sh">AgentOS</a> has that part built in.</p>

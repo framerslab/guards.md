@@ -44,6 +44,15 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 
 **There is a library for Elixir,** [`guards_md`](./packages/guards-ex/README.md). It is not on Hex yet, so Mix takes it from the repository. It reads the file, says whether a path is closed, and takes keys and personal data out of a text or of an answer that arrives in pieces.
 
+**Your own text stays when the tool writes beside it.**
+
+- A line that you add under our heading in `AGENTS.md` or `llms.txt` goes below the block at the next `init`, `sync` or `uninstall`, and the command names it. It used to be deleted. The block says in its first line whose it is. In Python, `init` does the same. In Go, Rust and Java, `init` writes the whole block anew, so put your lines below it.
+- A line that you add inside our block in `.aider.conf.yml`, such as a second entry under `read:`, stays there at `init` and `sync`, and `uninstall` leaves it in the file.
+- `init --force` writes a new `GUARDS.md` and keeps the old one, byte for byte, as `GUARDS.md.bak`. In Python and Ruby it used to be replaced with no copy. In Node it also names the entries of your `deny_paths` that the new one does not have. With `--link-llms-txt`, `--force` is for a generated `llms.txt` alone and leaves `GUARDS.md` as it is.
+- `init --link-llms-txt` leaves an `llms.txt` alone that leads out of the project, is not UTF-8 or holds one of our marks without the other. It says why and ends with exit code 1. `sync` leaves one alone that leads out of the project.
+- `convert-guardrails` refuses an option it does not know and a header that starts loosely or never ends, and names the files that your text closes and `deny_paths` does not.
+- The check is marked as generated in `.guards/.gitattributes`, so that GitHub folds it in a pull request and does not count it among your languages.
+
 ## 1.4.0, 31 December 2026
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Earlier versions passed several calls in one message on to the server unread.

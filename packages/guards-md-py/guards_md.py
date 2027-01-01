@@ -10,6 +10,7 @@ Uses Python standard library modules only.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import posixpath
@@ -2183,7 +2184,7 @@ async def guard_async_stream(
 
 def convert_guardrails_md(source_markdown: str) -> str:
     """Convert a legacy GUARDRAILS.md document into a valid GUARDS.md 1.0 file."""
-    norm = source_markdown.replace("\r\n", "\n")
+    norm = (source_markdown[1:] if source_markdown.startswith("\ufeff") else source_markdown).replace("\r\n", "\n")
     mode = "enforce"
     extra_deny: List[str] = []
     body = norm.strip()
@@ -2449,6 +2450,7 @@ AGENTS_MD_FENCE_END = "<!-- guards-md:end -->"
 
 AGENTS_MD_LINK_BLOCK = (
     "<!-- guards-md:start -->\n"
+    "<!-- guards-md writes this block. Put your own lines below its end. -->\n"
     "## Guardrails\n\n"
     "- Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this repository: do not open them, and do not print what is in them.\n"
     "- Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.agents/hooks.json`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.\n"
@@ -2456,9 +2458,66 @@ AGENTS_MD_LINK_BLOCK = (
     "<!-- guards-md:end -->\n"
 )
 
+# What stood between the marks in earlier versions: the SHA-256 of each line, shortened. The list in guards-md.mjs is the same.
+_EARLIER_LINES = frozenset(
+    (
+        "c690964e8023ff3e",
+        "1a1fcf3648f40c1f",
+        "c12a232506b0f389",
+        "ac02a7a4f40eb4a8",
+        "a68afa4dea5ba5d6",
+        "47cd6e388fb03eb3",
+        "e9ca3aa1e77fa387",
+        "af4046c1d4625c11",
+        "975eb88437ff9f0e",
+        "023c700bc18c0a06",
+        "21260b99f7451742",
+        "2a65a3ba9487ddbf",
+        "a384c048d2523cf4",
+        "84548ab9cf407ee7",
+        "1bbdd5e1a663ad03",
+        "cde9c14b0e1c7e55",
+        "2a2a09ecc9c81993",
+        "917e67a74b5ac362",
+    )
+)
 
-def insert_or_update_early_fence(existing_text: str) -> str:
-    """Insert or update the canonical GUARDS.md HTML-fenced block near the top of AGENTS.md."""
+
+def _own_lines_in_block(inside: Sequence[str]) -> List[str]:
+    """Return the lines between the marks that a person put there. A formatter may have wrapped ours."""
+
+    def joined(part: Sequence[str]) -> str:
+        return re.sub(r"^[*+] ", "- ", re.sub(r"\s+", " ", " ".join(part)).strip())
+
+    known = {joined([line]) for line in AGENTS_MD_LINK_BLOCK.split("\n")}
+    parts: List[List[str]] = []  # a heading, an entry or a paragraph, with the lines it goes on over
+    for i, line in enumerate(inside):
+        starts = re.match(r"\s*(?:#|[-*+] |>|\||```|~~~|<!--|[0-9]+\. )", line) is not None
+        if i == 0 or starts or not line.strip() or not inside[i - 1].strip():
+            parts.append([line])
+        else:
+            parts[-1].append(line)
+    own: List[str] = []
+    for part in parts:
+        n = len(part)
+        while n > 0:
+            said = joined(part[:n])
+            if said and (said in known or hashlib.sha256(said.encode("utf-8")).hexdigest()[:16] in _EARLIER_LINES):
+                break
+            n -= 1
+        own.extend(part[n:])
+    while own and not own[0].strip():
+        own.pop(0)
+    while own and not own[-1].strip():
+        own.pop()
+    return own
+
+
+def insert_or_update_early_fence(existing_text: str, moved: Optional[List[str]] = None) -> str:
+    """Insert or update the canonical GUARDS.md HTML-fenced block near the top of AGENTS.md.
+
+    The block is written anew as a whole. Lines that a person put into it go below it, and into ``moved``.
+    """
     has_bom = existing_text.startswith("\ufeff")
     raw_body = existing_text[1:] if has_bom else existing_text
     nl = "\r\n" if "\r\n" in raw_body else "\n"
@@ -2516,6 +2575,12 @@ def insert_or_update_early_fence(existing_text: str) -> str:
 
     if len(starts) == 1:
         s0, e0 = starts[0], ends[0]
+        own = _own_lines_in_block(lines[s0 + 1 : e0])
+        if own:
+            if moved is not None:
+                moved.extend(line for line in own if line.strip())
+            rest = lines[e0 + 1 :]
+            lines = lines[: e0 + 1] + [""] + own + ([""] if rest and rest[0].strip() else []) + rest
         fenced_slice = "\n".join(lines[s0 : e0 + 1])
         has_prior_h2 = any(h < s0 for h in h2_outside_fence)
         is_legacy_bottom = (
@@ -2608,6 +2673,24 @@ def _write_text_atomic(dest_path: Path, content: str, existing_mode: Optional[in
         raise
 
 
+def _replace_policy(guards_path: Path, text: str) -> Optional[Path]:
+    """Write a new GUARDS.md. The bytes of the old one are kept beside it, and the name of that copy is returned."""
+    old = guards_path.read_bytes()
+    if old.replace(b"\r\n", b"\n") == text.encode("utf-8"):
+        return None
+    n = 1
+    while True:
+        copy = guards_path.with_name(guards_path.name + (".bak" if n == 1 else f".bak-{n}"))
+        try:
+            with open(copy, "xb") as fh:
+                fh.write(old)
+            break
+        except FileExistsError:
+            n += 1
+    guards_path.write_text(text, encoding="utf-8")
+    return copy
+
+
 def _cmd_py_init(args: Sequence[str]) -> int:
     target_dir = Path.cwd()
     link_agents_md = False
@@ -2670,6 +2753,7 @@ def _cmd_py_init(args: Sequence[str]) -> int:
     agents_dest_path = agents_path
     agents_existing_mode: Optional[int] = None
     agents_action: Optional[Tuple[str, str]] = None
+    moved: List[str] = []
     if not no_link_agents_md:
         agents_is_link = os.path.islink(str(agents_path))
         agents_exists = agents_is_link or agents_path.exists()
@@ -2703,7 +2787,7 @@ def _cmd_py_init(args: Sequence[str]) -> int:
             with open(agents_dest_path, "r", encoding="utf-8", newline="") as fh:
                 existing_agents = fh.read()
             try:
-                next_agents = insert_or_update_early_fence(existing_agents)
+                next_agents = insert_or_update_early_fence(existing_agents, moved)
             except ValueError as exc:
                 sys.stderr.write(f"{exc}\n")
                 return 1
@@ -2716,10 +2800,20 @@ def _cmd_py_init(args: Sequence[str]) -> int:
         target_dir.mkdir(parents=True, exist_ok=True)
 
     guards_path = target_dir / "GUARDS.md"
-    if guards_path.exists() and not force:
-        print(f"GUARDS.md already exists at {guards_path} (pass --force to overwrite)")
+    there = os.path.lexists(str(guards_path))
+    if there and not force:
+        print(f"GUARDS.md already exists at {guards_path} (--force writes it new, and keeps the old one beside it)")
+    elif there and not guards_path.is_file():
+        sys.stderr.write(f"{guards_path} is not a file. Move it away and run this again\n")
+        return 1
+    elif there and Path(os.path.realpath(str(target_dir))) not in Path(os.path.realpath(str(guards_path))).parents:
+        sys.stderr.write(f"{guards_path} is a link that leads out of this folder, so it is left as it is\n")
+        return 1
     elif dry_run:
-        print(f"[dry-run] Would write {guards_path}")
+        print(f"[dry-run] Would write {guards_path}" + (" and keep the old one beside it" if there else ""))
+    elif there:
+        copy = _replace_policy(guards_path, CANONICAL_GUARDS_MD)
+        print(f"Wrote {guards_path}. The old one is kept as {copy}" if copy else f"{guards_path} says what a new one would say")
     else:
         guards_path.write_text(CANONICAL_GUARDS_MD, encoding="utf-8")
         print(f"Wrote {guards_path}")
@@ -2729,10 +2823,14 @@ def _cmd_py_init(args: Sequence[str]) -> int:
         if dry_run:
             verb = "Would write" if kind == "create" else "Would update"
             print(f"[dry-run] {verb} {agents_path}")
+            if moved:
+                print(f"[dry-run] Your own text inside the block that guards-md writes would go below it: {moved[0].strip()}{' ...' if len(moved) > 1 else ''}")
         else:
             _write_text_atomic(agents_dest_path, next_content, agents_existing_mode)
             verb = "Wrote" if kind == "create" else "Updated"
             print(f"{verb} {agents_path}")
+            if moved:
+                print(f"Your own text stood inside the block that guards-md writes, and stands below it now: {moved[0].strip()}{' ...' if len(moved) > 1 else ''}")
 
     return 0
 

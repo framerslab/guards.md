@@ -681,6 +681,41 @@ class GuardsMdConformanceTest(unittest.TestCase):
             joined_neg,
         )
 
+    def test_convert_reads_the_header_behind_a_byte_order_mark(self) -> None:
+        source = '---\nmode: dry-run\ndeny_paths:\n  - "customers.csv"\n---\n# Team\n'
+        converted = guards_md.convert_guardrails_md("\ufeff" + source)
+        self.assertEqual(converted, guards_md.convert_guardrails_md(source))
+        self.assertIn('  - "customers.csv"\n', converted)
+
+    def test_init_force_keeps_the_old_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "app"
+            base.mkdir()
+            policy = base / "GUARDS.md"
+            out = io.StringIO()
+            # Neither is UTF-8, and the second one finds the first name taken.
+            for name, old in (("GUARDS.md.bak", b"# Caf\xe9\r\n"), ("GUARDS.md.bak-2", b"\xff\xfe#\x00")):
+                policy.write_bytes(old)
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(guards_md.main(["init", str(base)]), 0)
+                    self.assertEqual(policy.read_bytes(), old)
+                    self.assertEqual(guards_md.main(["init", str(base), "--force"]), 0)
+                self.assertEqual((base / name).read_bytes(), old)
+                self.assertEqual(policy.read_text(encoding="utf-8"), guards_md.CANONICAL_GUARDS_MD)
+                self.assertIn(name, out.getvalue())
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(guards_md.main(["init", str(base), "--force"]), 0)
+            self.assertEqual((base / "GUARDS.md.bak").read_bytes(), b"# Caf\xe9\r\n")
+            self.assertFalse((base / "GUARDS.md.bak-3").exists())
+            if os.name != "nt":
+                outside = Path(tmp) / "team.md"
+                outside.write_text("# Team\n", encoding="utf-8")
+                policy.unlink()
+                policy.symlink_to(outside)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(guards_md.main(["init", str(base), "--force"]), 1)
+                self.assertEqual(outside.read_text(encoding="utf-8"), "# Team\n")
+
     def test_init_early_agents_md_fenced_editing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -793,6 +828,29 @@ class GuardsMdConformanceTest(unittest.TestCase):
             self.assertIn("\r\n", migrated)
             self.assertLess(migrated.index("<!-- guards-md:start -->"), migrated.index("## Build"))
             self.assertEqual(migrated.count("<!-- guards-md:start -->"), 1)
+
+            # Lines that a person put into the block go below it, and the second run changes nothing
+            start, end = "<!-- guards-md:start -->", "<!-- guards-md:end -->"
+            block = guards_md.AGENTS_MD_LINK_BLOCK
+            self.assertIn(start + "\n<!-- guards-md writes this block. Put your own lines below its end. -->\n", block)
+            earlier = block.replace("<!-- guards-md writes this block. Put your own lines below its end. -->\n", "")
+            wrapped = earlier.replace("in this repository: do", "in\n  this repository: do").replace("\n- ", "\n* ")
+            own_dir = base / "own_lines"
+            own_dir.mkdir()
+            own_agents = own_dir / "AGENTS.md"
+            for nl in ("\n", "\r\n"):
+                for was in (block, earlier, wrapped):
+                    text = ("# Team\n\n" + was.replace(end, "- Own rule.\n\n  make check\n" + end) + "\n## Build\n").replace("\n", nl)
+                    own_agents.write_bytes(text.encode("utf-8"))
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        self.assertEqual(guards_md.main(["init", "--dir", str(own_dir)]), 0)
+                    want = ("# Team\n\n" + block + "\n- Own rule.\n\n  make check\n\n## Build\n").replace("\n", nl)
+                    self.assertEqual(own_agents.read_bytes().decode("utf-8"), want)
+                    self.assertIn("stands below it now: - Own rule. ...", out.getvalue())
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(guards_md.main(["init", "--dir", str(own_dir)]), 0)
+                    self.assertEqual(own_agents.read_bytes().decode("utf-8"), want)
 
             # 9. Out-of-repo symlink rejected; in-repo symlink updated through target without unlinking
             outside_target = base / "outside.md"

@@ -49,18 +49,18 @@ More about it:
 
 ## Install and remove
 
-`npx guards-md init --hooks` asks nothing. Add `--dry-run` to see first what it would write. For Claude Code, Codex and OpenCode it writes the nine files below. Each other agent it finds on your computer adds one or two, such as `.cursor/hooks.json` and `.cursorignore`.
+`npx guards-md init --hooks` asks nothing. Add `--dry-run` to see first what it would write. For Claude Code, Codex and OpenCode it writes the ten files below. Each other agent it finds on your computer adds one or two, such as `.cursor/hooks.json` and `.cursorignore`.
 
 | File | What it is |
 | --- | --- |
 | `GUARDS.md` | The list of files that stay closed, under `deny_paths`. |
 | `AGENTS.md` | A short note that points the agent at `GUARDS.md`. If you have this file already, your text stays. |
-| `.guards/` | The check itself, one file without dependencies, and a note of what was installed, so that `sync` and `uninstall` work in every clone. |
+| `.guards/` | The check itself, one file without dependencies, and a note of what was installed, so that `sync` and `uninstall` work in every clone. Two small files tell git what to keep out and that the check is made by a program, so that GitHub folds it in a pull request and doesn't count it among your languages. |
 | `.claude/settings.json` | For Claude Code: starts the check, and has a few deny rules. They close the top `.env` to reading, and the files on the list to changes. Your own settings stay. |
 | `.codex/hooks.json` | For Codex: starts the check, once you have approved it. See below. |
 | `.opencode/` | For OpenCode 1 and 2: a small plugin that asks the check. |
 
-Commit them, so that everybody who works in the repository gets the same check. It is plain JavaScript in `.guards/` and changes only when you run `sync`, so you can read it and review each change. The check refuses an agent that tries to edit `GUARDS.md`, the check itself or the settings that start it. You edit them as you edit any file. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH. Without it the check cannot start: OpenCode and Antigravity then refuse each call and say why, and with other agents it depends on the agent. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
+Commit them, so that everybody who works in the repository gets the same check. It is plain JavaScript in `.guards/` and changes only when you run `sync`, so you can read it and review each change (`git diff --text .guards` shows every line). The check refuses an agent that tries to edit `GUARDS.md`, the check itself or the settings that start it. You edit them as you edit any file. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH. Without it the check cannot start: OpenCode and Antigravity then refuse each call and say why, and with other agents it depends on the agent. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
 
 A branch that is older than the check does not have these files. In Claude Code the check stays on there all the same: it keeps a copy of itself and of your policies in the git folder (`.git/guards/`).
 

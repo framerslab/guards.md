@@ -11,27 +11,27 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 It is not on Maven Central yet. Download the jar and put it into your project, for example in `libs/`:
 
 ```bash
-curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.0/guards-md-1.6.0.jar
+curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.1/guards-md-1.6.1.jar
 ```
 
 ```kotlin
 // Gradle
 dependencies {
-    implementation(files("libs/guards-md-1.6.0.jar"))
+    implementation(files("libs/guards-md-1.6.1.jar"))
 }
 ```
 
 ```scala
 // sbt
-Compile / unmanagedJars += file("libs/guards-md-1.6.0.jar")
+Compile / unmanagedJars += file("libs/guards-md-1.6.1.jar")
 
 // Scala CLI
-//> using jar libs/guards-md-1.6.0.jar
+//> using jar libs/guards-md-1.6.1.jar
 ```
 
 ## Use it
 
-Save this as `Example.java` next to the jar and run `java -cp guards-md-1.6.0.jar Example.java`.
+Save this as `Example.java` next to the jar and run `java -cp guards-md-1.6.1.jar Example.java`.
 
 ```java
 import md.guards.Guards;
@@ -83,12 +83,12 @@ Parse the root file, then call `Guards.mergeSubfolder(parent, childMarkdown, "ap
 The jar is also a small program:
 
 ```bash
-# Run the 228 test cases that every language version shares
-java -jar guards-md-1.6.0.jar verify-conformance
+# Run the 268 test cases that every language version shares
+java -jar guards-md-1.6.1.jar verify-conformance
 
 # Look for mistakes in every GUARDS.md of the repository
-java -jar guards-md-1.6.0.jar check . --json
+java -jar guards-md-1.6.1.jar check . --json
 
 # Take secrets out of what a command prints
-your-command | java -jar guards-md-1.6.0.jar redact
+your-command | java -jar guards-md-1.6.1.jar redact
 ```

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.1, 1 January 2027
+
+**All ten languages read `guards_spec: "1.1"`.** The libraries for Python, Go, Rust, Java, .NET, Ruby, PHP, Elixir and C++ refused a file with rules for actions in 1.6.0. Now they read it and hand the rules to your program as `actions`, each with its decision, its commands and its tools. They don't stop a command by themselves: that is done by the check in your coding agent, by `mcp-guards`, and by `guardToolCall` in `guards-sdk`. A file that says `"1.0"` is read as before.
+
+The ten share 268 test cases now, 40 of them for version 1.1.
+
 ## 1.6.0, 1 January 2027
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change before you write `actions` into a file. The check of 1.5.3 and older reads only `guards_spec: "1.0"`, and refuses every call while the file says `"1.1"`.

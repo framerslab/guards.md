@@ -2,7 +2,7 @@
 
 > GUARDS.md is an open format for AI agent guardrails. One file in your repository says what an agent may not do (publish, push, deploy, delete, spend, send), which files stay closed, and what happens to keys and personal data in prompts, answers and MCP replies. It works in coding agents, with MCP servers and in your own app.
 
-Install the coding agent hook with `npx guards-md init --hooks`, wrap MCP servers with `npx mcp-guards wrap-config .mcp.json` or add `guards-sdk` to your app with `npm install guards-sdk`. All three check action rules when you set `guards_spec: "1.1"` and add `actions`. The other nine language libraries check paths and redact sensitive data but do not apply action rules in 1.6.0.
+Install the coding agent hook with `npx guards-md init --hooks`, wrap MCP servers with `npx mcp-guards wrap-config .mcp.json` or add `guards-sdk` to your app with `npm install guards-sdk`. All three check action rules when you set `guards_spec: "1.1"` and add `actions`. The other nine language libraries check paths and redact sensitive data but do not apply action rules in 1.6.1.
 
 The hook checks calls before they run, even with permission prompts off. It cannot see inside a script that the agent writes and runs. Give unattended agents a container or a virtual machine. In Codex, approve the hook once in `/hooks`.
 
@@ -32,6 +32,7 @@ The hook checks calls before they run, even with permission prompts off. It cann
 ## For your own app
 
 - [Secrets in streamed replies](https://www.guards.md/redaction/): take keys and passwords out of a model's answer while it is being written
+- [Set up GUARDS.md](https://www.guards.md/docs/): coding agents, rules for actions, MCP servers, your own app and CI, step by step
 - [Packages](https://www.guards.md/packages/): JavaScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++ and Elixir
 - [Run it yourself](https://www.guards.md/self-host/): the site, the web API and the MCP server
 

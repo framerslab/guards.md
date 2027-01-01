@@ -20,20 +20,20 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101h" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101i" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101h" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101i" />
   <meta property="og:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
   <meta property="og:description" content="One file says what an AI agent may not do, which files stay closed to it, and what happens to keys and personal data. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta name="twitter:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
   <meta name="twitter:description" content="One file says what an AI agent may not do, which files stay closed to it, and what happens to keys and personal data. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20270101h"></script>
-  <link rel="modulepreload" href="/ui.js?v=20270101h" />
-  <link rel="stylesheet" href="/styles.css?v=20270101h" />
+  <script src="/theme-init.js?v=20270101i"></script>
+  <link rel="modulepreload" href="/ui.js?v=20270101i" />
+  <link rel="stylesheet" href="/styles.css?v=20270101i" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -79,11 +79,11 @@
         "name": "guards-md",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "macOS, Linux, Windows",
-        "softwareVersion": "1.6.0",
+        "softwareVersion": "1.6.1",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://www.guards.md/",
         "sameAs": "https://www.npmjs.com/package/guards-md",
-        "downloadUrl": "https://registry.npmjs.org/guards-md/-/guards-md-1.6.0.tgz",
+        "downloadUrl": "https://registry.npmjs.org/guards-md/-/guards-md-1.6.1.tgz",
         "author": {
           "@id": "https://frame.dev/#organization"
         },
@@ -131,6 +131,7 @@
         <span class="wordmark-text">GUARDS.md</span>
       </a>
       <nav class="nav-links" aria-label="Main">
+        <a href="/docs/">Docs</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
         <a href="/spec/">Spec</a>
@@ -160,6 +161,7 @@
     <div id="site-menu" class="site-menu" popover>
       <div class="wrap menu-inner">
         <nav class="menu-main" aria-label="Menu">
+          <a href="/docs/"><span class="menu-name">Docs</span> <span class="menu-line">Set it up, step by step</span></a>
           <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
           <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
@@ -190,14 +192,14 @@
         <div class="hero-words">
           <h1 id="title">A simple, open format for AI agent guardrails</h1>
           <p class="hero-lead">
-            GUARDS.md is a file in your repository that says what an AI agent may not do, which files stay closed to it, and what happens to keys and personal data. A program checks the agent's file, shell and MCP calls before they run, so the rules are deterministic and hold in YOLO mode too.
+            GUARDS.md sits next to AGENTS.md and lists closed files, blocked actions, and redaction rules. A zero-dependency Node.js hook (<code>.guards/</code>) and native OS sandboxes check file, shell, and MCP calls before they run, even in YOLO mode, alongside stdlib libraries in 10 languages.
           </p>
           <div class="cmd-box">
             <code id="init-cmd-text">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>
             <button type="button" class="copy-key" data-copy-target="#init-cmd-text" aria-label="Copy the command">Copy</button>
           </div>
           <p class="hero-note">
-            It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in <code>/hooks</code>. To take it out again, run <code class="nb">npx guards-md uninstall</code>. <a class="nb" href="#limits">What it does not stop</a>
+            Writes <code>GUARDS.md</code>, links it in <code>AGENTS.md</code>, and commits one plain JavaScript pre-tool check (<code>.guards/deny-paths-hook.mjs</code>, Node 18+, inspectable in <code>git diff</code>) for Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Antigravity, and Cursor. In Codex, approve once in <code>/hooks</code>; run <code class="nb">npx guards-md lock</code> for OS sandbox rules or <code class="nb">npx guards-md uninstall</code> to remove. <a class="nb" href="#limits">What it does not stop</a>
           </p>
         </div>
         <div class="hero-file">
@@ -487,6 +489,7 @@ boundaries:
         <a href="/" aria-current="page">Overview</a>
         <a href="/agents/">Agents</a>
         <a href="/evals/">Evals</a>
+        <a href="/docs/">Docs</a>
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
@@ -511,7 +514,7 @@ boundaries:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101h"></script>
-  <script type="module" src="/beam.js?v=20270101h"></script>
+  <script type="module" src="/app.js?v=20270101i"></script>
+  <script type="module" src="/beam.js?v=20270101i"></script>
 </body>
 </html>

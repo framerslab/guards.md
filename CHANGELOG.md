@@ -36,6 +36,8 @@
 - `init --link-llms-txt` leaves an `llms.txt` alone that leads out of the project, is not UTF-8 or holds one of our marks without the other. It says why and ends with exit code 1. `sync` leaves one alone that leads out of the project.
 - `convert-guardrails` refuses an option it does not know and a header that starts loosely or never ends, and names the files that your text closes and `deny_paths` does not.
 - The check is marked as generated in `.guards/.gitattributes`, so that GitHub folds it in a pull request and does not count it among your languages.
+- `eslint . --max-warnings=0` and `prettier --check .` pass after an install. The check has a mark for ESLint, and a `.prettierignore` that you have gets lines for the files that `sync` writes again. `uninstall` takes them out. In a project that uses Prettier and has no such file, the command says which line to put in one.
+- `sync` leaves our block in `AGENTS.md` alone when a formatter has only wrapped its lines or put empty ones between them.
 
 **The commands say what is wrong.**
 

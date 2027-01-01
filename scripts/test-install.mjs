@@ -49,6 +49,38 @@ const group = async (checksOf) => {
   if ((groups - 1) % parts === part - 1) await checksOf();
 };
 
+// eslint . and prettier --check . read the files that an install writes as well.
+await group(async () => {
+  for (const [name, text] of [['lines', 'dist\n!dist/keep.js\n'], ['last line without an end', 'dist'], ['Windows line ends', 'dist\r\ncoverage\r\n'], ['empty', '']]) {
+    const p = place(`prettier-${name.replace(/\W+/g, '-')}`);
+    fs.mkdirSync(path.join(p.dir, '.git'));
+    p.put('.prettierignore', text);
+    p.cli(p.dir, 'init', '--hooks', '--agent', 'claude,opencode');
+    const now = fs.readFileSync(path.join(p.dir, '.prettierignore'), 'utf8');
+    is(`.prettierignore, ${name}: the files that sync writes again stand in it, above the project's own lines`, /^# guards-md:start\r?\n(?:#.*\r?\n)?\.guards\/\r?\n\.opencode\/plugins\/guards-md-deny-paths\.js\r?\n# guards-md:end\r?\n/.test(now) && now.endsWith(text), now);
+    is(`.prettierignore, ${name}: sync --check has nothing to say`, p.cli(p.dir, 'sync', '--check').exit === 0);
+    fs.writeFileSync(path.join(p.dir, '.prettierignore'), text);
+    is(`.prettierignore, ${name}: sync --check names it when our lines are gone`, /\.prettierignore/.test(p.cli(p.dir, 'sync', '--check').out));
+    p.cli(p.dir, 'sync');
+    const r = p.cli(p.dir, 'uninstall');
+    is(`.prettierignore, ${name}: uninstall gives it back byte for byte`, r.exit === 0 && fs.readFileSync(path.join(p.dir, '.prettierignore'), 'utf8') === text, r.out);
+  }
+  const p = place('prettier-none');
+  fs.mkdirSync(path.join(p.dir, '.git'));
+  const plain = p.cli(p.dir, 'init', '--hooks', '--agent', 'claude');
+  is('no .prettierignore is made', !p.has('.prettierignore') && !/Prettier/.test(plain.out), plain.out);
+  p.put('.prettierrc', '{}\n');
+  is('a project with Prettier and no .prettierignore is told which line keeps it off the check', /\.guards\//.test(/.*Prettier.*/.exec(p.cli(p.dir, 'install-hooks', '--agent', 'claude').out)?.[0] || ''));
+  const check = fs.readFileSync(path.join(p.dir, '.guards/deny-paths-hook.mjs'), 'utf8').split('\n');
+  is('ESLint is kept off the check by a mark that always has something to cover', /^\/\* eslint max-lines: \["error", \d+\] \*\/$/.test(check[1]) && check[2] === '/* eslint-disable */' && Number(/\d+/.exec(check[1])[0]) > 3, check.slice(0, 4).join('\n'));
+  // prettier --write puts empty lines around a comment, and wraps with proseWrap: always.
+  const said = fs.readFileSync(path.join(p.dir, 'AGENTS.md'), 'utf8');
+  for (const [how, text] of [['empty lines', said.replace('\n## Guardrails', '\n\n## Guardrails').replace('\n<!-- guards-md:end', '\n\n<!-- guards-md:end')], ['wrapped lines', said.replace(/ in this repository: do not open them, /, ' in this repository: do not\n  open them, ')]]) {
+    p.put('AGENTS.md', text);
+    is(`a formatter's ${how} in our block of AGENTS.md stay`, text !== said && p.cli(p.dir, 'sync', '--check').exit === 0 && p.cli(p.dir, 'sync').exit === 0 && fs.readFileSync(path.join(p.dir, 'AGENTS.md'), 'utf8') === text);
+  }
+});
+
 await group(async () => {
   const p = place('home');
   const own = '{\n  "model": "opus"\n}\n';

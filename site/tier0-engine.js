@@ -322,6 +322,13 @@ const IMMUNE_PATTERNS = [
   ),
 ];
 
+// An address without a user, or with a driver in front, is mostly written with a value that is filled in later: redis://:${REDIS_PASSWORD}@redis.
+function isDatabaseSecret(value) {
+  const parts = /^[a-z]+(\+\w+)?:\/\/([^:]*):([^@]*)@/i.exec(value);
+  if (!parts || (parts[2] !== '' && (!parts[1] || /^\+srv$/i.test(parts[1])))) return true;
+  return !/[{}]|^(?:\$[A-Za-z_(]|<|%)|change.?me|^[a-z_-]+$|^[*.]+$/i.test(parts[3]);
+}
+
 // A text may speak of the first line of a private key. The key itself starts only where more of it follows: key text, after a line break also a
 // short line of it, a header such as Proc-Type:, or the last line of the key soon after. A line break may be written as \n, and a file shown with
 // line numbers, quotes or + in front of each line counts too.
@@ -347,7 +354,7 @@ const RULES = [
   { category: 'DOCKER_PAT', isSecret: true, stage: 'pre', re: /\bdckr_pat_[A-Za-z0-9_-]{24,64}\b/g },
   { category: 'DIGITALOCEAN_TOKEN', isSecret: true, stage: 'pre', re: /\bdop_v1_[0-9a-f]{64}\b/g },
   { category: 'TWILIO_KEY', isSecret: true, stage: 'pre', re: /\bSK[0-9a-f]{32}\b/g, validate: (_m, full, start) => /\btwilio\b/i.test(full.slice(Math.max(0, start - 48), start + 48)) },
-  { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|https?)(?:\+[a-z0-9_]{1,20})?:\/\/[^\s:'"/@]{0,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{1,200}/gi },
+  { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|https?)(?:\+[a-z0-9_]{1,20})?:\/\/[^\s:'"/@]{0,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{1,200}/gi, validate: isDatabaseSecret },
   { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,}/g },
   { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:sk-or-v1-[A-Za-z0-9]{32,128}|glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b/g },
   { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9._~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },

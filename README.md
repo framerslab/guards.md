@@ -32,6 +32,8 @@ Of [85 commands that print a closed file](#close-the-files-to-scripts-too), 83 t
 
 **Or a container?** If your agent can do its work in a container that has no secrets in it, use that. What isn't in there can't be read. This is for the repository you work in every day, with the `.env` it needs to run. If nobody is watching the agent, use a container in any case, and this in it, because your project and its `.env` usually sit in the container too.
 
+**Publishing, pushing, deploying and deleting** can be refused too, or wait for your yes. That is a second list in the same file, [`actions`](#rules-for-actions).
+
 The same file is used in two other places:
 
 - **[MCP servers](#mcp-servers):** `npx mcp-guards wrap-config .mcp.json` puts a small program in front of each MCP server on your machine. It refuses a call that gives a closed file as a path, and takes secrets out of what comes back.
@@ -113,11 +115,44 @@ A wider list for unattended runs is in [`examples/prompts-off`](./examples/promp
 - a commit that is only known while the command runs: `git show $(git rev-parse x)` is judged by the files git tracks now;
 - questions about what is in a closed file: a search through a folder is refused only when it would print a line of one, and a search that only counts or names files can go through. An agent that asks many times can work out the text from the answers;
 - secrets that are already in environment variables, the keychain, shell history or logs;
-- anything that is not on the list: destructive commands, pushes, uploads.
+- anything your file has no rule for. For publishing, pushes, deployments and deletions there are [rules for actions](#rules-for-actions).
 
 One thing that surprises people: a command that prints or sources `.env` by name is refused (`source .env`, `npx dotenv -e .env`, `docker compose --env-file .env config`), while `node --env-file=.env server.js`, `npm start` and `npm test` run. A program that is started with `.env` can print what is in it, and the check doesn't read the program.
 
 In Claude Code and Codex, [`npx guards-md lock`](#close-the-files-to-scripts-too) closes the first three. For the rest, run the agent in a container or a virtual machine with only the repository mounted and the network limited. The agents' vendors say the same about their own no-prompt modes.
+
+---
+
+## Rules for actions
+
+With `actions` in `GUARDS.md` an agent can't publish a package, push, deploy or delete, or only after your yes. The rules hold with the prompts off too.
+
+```markdown
+---
+guards_spec: "1.1"
+actions:
+  publish_package: deny
+  delete_data: deny
+  delete_files: deny
+  push_code: ask
+---
+```
+
+This is what the agent gets back:
+
+```text
+$ npm publish
+GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.
+```
+
+- **`deny`** refuses the call. **`ask`** holds it until you have said yes to this one call. Where the agent has no way to ask, or nobody is there to answer, `ask` refuses.
+- **Nine names** are known: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email` and `send_message`. For anything else you write a rule of your own, with the commands or the tools it covers.
+- **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents` or `git reset --hard`.
+- **What goes through:** reading, dry runs and plans (`npm publish --dry-run`, `terraform plan`), a command that no name covers, and a program that does something else than its name says.
+- **Who applies the rules:** in version 1.6.0 the check that `npx guards-md init --hooks` sets up. The libraries for the other languages follow.
+- **With an older check in the project,** run `npx guards-md@latest sync` before you write the first rule. An older check doesn't know `"1.1"` and refuses every call.
+
+[docs/actions.md](./docs/actions.md) lists every command, web address and tool behind each name, and what goes through. How a rule is written is in [section 10 of the specification](./SPEC.md#10-rules-for-actions-11).
 
 ---
 

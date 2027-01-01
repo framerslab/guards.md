@@ -1049,6 +1049,17 @@
     {"rules":"all","want":"let through","tool":"str_replace_editor","args":{"command":"create","path":"a.md","file_text":"npm publish"}},
     {"rules":"all","want":"let through","tool":"mcp__notes__add","args":"npm publish"},
     {"rules":"publish","want":"refused","tool":"Bash","args":"npm publish"},
-    {"rules":"publish","want":"refused","tool":"mcp__iterm__write_to_terminal","args":{"command":"npm publish"}}
+    {"rules":"publish","want":"refused","tool":"mcp__iterm__write_to_terminal","args":{"command":"npm publish"}},
+    {"rules":"post","want":"let through","tool":"mcp__twitter__send_dm","args":{"text":"a"},"note":"a direct message is not public; send_message has it"},
+    {"rules":"message","want":"refused","tool":"mcp__twitter__send_dm","args":{"text":"a"}},
+    {"rules":"message","want":"refused","tool":"mcp__linkedin__send_message","args":{"text":"a"}},
+    {"rules":"post","want":"let through","tool":"mcp__x__upload_media","args":{"path":"a.png"}},
+    {"rules":"post","want":"refused","tool":"mcp__youtube__upload_video","args":{"path":"a.mp4"}},
+    {"rules":"own tools","want":"refused","host":"claude","tool":"SendMessage","args":{"to":"a","message":"hi"},"hook":true,"note":"a rule of the project's own may name it"},
+    {"rules":"publish","want":"refused","command":"set -euo pipefail\ncd packages/a\nnpm publish","hook":true},
+    {"rules":"publish","want":"refused","command":"bash -c 'for p in a b; do (cd $p && npm publish); done'"},
+    {"rules":"publish","want":"refused","command":"docker run --rm -v \"$PWD:/app\" node:20 bash -c \"npm ci && npm publish\""},
+    {"rules":"deploy","want":"refused","command":"\"$(npm bin)/wrangler\" deploy"},
+    {"rules":"delete","want":"refused","command":"psql \"$URL\" <<'SQL'\nBEGIN;\n-- clean up\nDROP TABLE IF EXISTS a;\nCOMMIT;\nSQL"}
   ]
 }

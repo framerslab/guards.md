@@ -12,6 +12,7 @@ const cli = path.join(repo, 'packages/guards-cli/guards-md.mjs');
 const { createGuardPipeline, evaluateActionGate, parseGuardsPolicy } = await import(pathToFileURL(path.join(repo, 'packages/guards-cli/guards-core.mjs')));
 const { rules, calls } = JSON.parse(fs.readFileSync(path.join(repo, 'scripts/action-calls.json'), 'utf8'));
 
+delete process.env.GUARDS_NON_INTERACTIVE; // here somebody can be asked
 let total = 0;
 let wrong = 0;
 const check = (good, what, got = '') => {
@@ -82,9 +83,12 @@ const timed = [...calls.filter((row) => row.within), ...Object.entries({
   'comments without end': `psql -c "${'/* x '.repeat(20000)}"`,
   'flags in one word': `bash -${'c'.repeat(100000)}1`,
   'code in one word': `python3 -${'ce'.repeat(50000)}`,
-  assignments: 'A=$A$A; '.repeat(12000),
-  wrappers: 'sudo '.repeat(20),
-}).map(([note, command]) => ({ rules: 'all', want: 'let through', command, within: 1500, note: `100 KB: ${note}` }))];
+  'a variable that doubles': 'A=$A$A; '.repeat(12000),
+  'a word for printf': `printf '%s\\n' ${'a '.repeat(50000)}| bash`,
+}).map(([note, command]) => ({ rules: 'all', want: 'let through', command, within: note.includes('printf') ? 3000 : 1500, note: `100 KB: ${note}` })),
+// What starts so many commands in one another cannot be read, and is refused.
+{ rules: 'publish', want: 'refused', command: `${'sudo '.repeat(20000)}npm publish`, says: 'separate commands', within: 1500, note: '20,000 times sudo' },
+{ rules: 'publish', want: 'refused', command: `${'$(echo '.repeat(14000)}npm publish`, says: 'separate commands', within: 1500, note: '14,000 times $(' }];
 if (process.argv[2] === '--timed') {
   for (const row of timed) {
     const before = performance.now();

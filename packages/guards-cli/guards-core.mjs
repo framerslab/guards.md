@@ -5279,7 +5279,7 @@ function commandsInCode(code) {
 const shortFlags = (words) => (words.some((word) => word.text.length > 1000 && word.text[0] === '-') ? words.map((word) => (word.text[0] === '-' ? { ...word, text: word.text.slice(0, 1000) } : word)) : words);
 
 // What a command starts itself, each as the words of a command or as a text for a shell.
-function startedBy({ program, words, handed, code }) {
+function startedBy({ program, key, words, handed, code }) {
   if (CONTAINER_RE.test(program)) {
     const { own } = commandOf(words); // docker exec -it db …, kubectl exec pod -- …
     return own.length < words.length ? [{ words: own }] : [];
@@ -5310,7 +5310,7 @@ function startedBy({ program, words, handed, code }) {
     const at = words.findIndex((word, i) => i > 0 && word.text[0] !== '-');
     if (at !== -1 && /(?:^|[\\/])node_modules[\\/]\.bin[\\/][^\\/]+$/.test(words[at].text.slice(-200))) return [{ words: words.slice(at) }];
   }
-  for (const way of [].concat(actionStarters().get(PYTHON_RE.test(program) ? 'python' : program) || [])) {
+  for (const way of [].concat(actionStarters().get(key) || [])) {
     const one = startedOneWay(words, way, program);
     if (one) return [one];
   }
@@ -5378,13 +5378,14 @@ function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget 
     const program = actionProgram(words[0]);
     const it = {
       program,
+      key: PYTHON_RE.test(program) ? 'python' : program, // how the tables name it
       words,
       given,
       to,
       handed,
       line: lazily(() => lineOf(words)),
       args: lazily(() => argumentsOf(words, programSpec(program))),
-      code: lazily(() => (SCRIPT_RUNTIME_RE.test(program) || PYTHON_RE.test(program) ? inlineOf({ head: program, own: shortFlags(words) }).texts : [])),
+      code: lazily(() => (SCRIPT_RUNTIME_RE.test(program) || it.key === 'python' ? inlineOf({ head: program, own: shortFlags(words) }).texts : [])),
       request: lazily(() => requestOf(it)),
     };
     out.push(it);
@@ -5746,14 +5747,17 @@ function destroysData(it) {
     return said ? handedOn(said.trim()) : '';
   }
   // DROP TABLE users as a command of its own: typed into a database client that is open.
-  return /^(?:drop (?:table|database|schema|view|materialized|index|user|role|keyspace|collection)|alter table|delete from|truncate table) /i.test(`${program} ${line().slice(program.length + 1)}`) && destroyingSql(line()) ? line() : '';
+  return /^(?:drop|alter|delete|truncate)$/.test(program)
+    && /^(?:drop (?:table|database|schema|view|materialized|index|user|role|keyspace|collection)|alter table|delete from|truncate table) /i.test(line())
+    && destroyingSql(line()) ? line() : '';
 }
 
 // A mail that a one-line program sends, or a script that is named after it.
 function sendsMailItself({ program, words, args, code }) {
   if (code().some((text) => /\bsmtplib\b/.test(text) && /\.send(?:mail|_message)\s{0,9}\(/.test(text))) return true;
-  const plain = args().plain.filter((word) => word !== 'run');
   const isRun = INTERPRETER_RE.test(program) || SHELL_RE.test(program);
+  if (!isRun && !program.includes('draft')) return false;
+  const plain = args().plain.filter((word) => word !== 'run');
   const name = lastPart(isRun ? plain[0] || '' : words[0].text).toLowerCase();
   return /^send[-_]drafts?(?:\.|$)/.test(name)
     || (/^gmail[-_.]?drafts?(?:\.|$)/.test(name) && (plain.includes('send') || args().flags.some(([flag]) => flag === '--send')));
@@ -5767,7 +5771,7 @@ const writesIntoSettings = ({ program, words, to }) => to.some((word) => SETTING
 
 // How the answer names this command when it does what the action is about, or ''.
 function commandActs(action, it) {
-  const rows = actionRows[action]().get(PYTHON_RE.test(it.program) ? 'python' : it.program);
+  const rows = actionRows[action]().get(it.key);
   if (rows && !asksForHelp(it) && rows.some((row) => rowFits(row, it.args()))) return it.line();
   if (sendsTo(action, it) || (action === 'send_email' && sendsMailItself(it))) return it.line();
   return action === 'delete_data' ? destroysData(it) : '';
@@ -5810,7 +5814,8 @@ const ACTION_TOOLS = {
     { verbs: 'send post broadcast', nouns: 'message messages sms dm dms chat', away: 'mail' },
   ],
   post_public: [
-    { at: 'social', verbs: 'post tweet publish submit reply comment share create upload send' },
+    { at: 'social', verbs: 'post tweet publish submit reply comment share create send', not: 'dm dms message messages' },
+    { at: 'social', verbs: 'upload', nouns: 'video videos' },
     { at: 'code', verbs: 'create write submit open post publish', nouns: 'issue issues pull pr merge mr review reviews comment comments note notes gist gists release releases repository repositories repo discussion discussions snippet reply', not: 'branch label labels milestone webhook hook project link sub' },
     { at: 'code', verbs: 'add', nouns: 'comment comments reply review note' },
     { at: 'code', verbs: 'reply comment' },

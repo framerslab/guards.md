@@ -1501,7 +1501,7 @@ In `mode: enforce` a program that applies the list **MUST** refuse
 - a call that would change a `GUARDS.md`, or the files that start the program.
 It looks at the name that was asked for and at the file this leads to, with links followed. What `boundaries` say doesn't matter here: `tool_call: off` opens no closed file.
 
-A program **MAY** let a closed file be used when nothing of it comes back to the agent, such as an app that loads its own `.env`. It **MAY** let an agent make a closed file that isn't there yet from an example. And it can only judge what it sees: a program **MUST** say what it doesn't look into, for example the inside of a script that a command starts.
+A program **MAY** let a closed file be used when nothing of it comes back to the agent, such as an app that loads its own `.env`. It **MAY** let an agent make a closed file that isn't there yet from an example, and delete a folder that a build makes again, such as `node_modules/`. And it can only judge what it sees: a program **MUST** say what it doesn't look into, for example the inside of a script that a command starts.
 
 #### Subfolders
 
@@ -2631,7 +2631,7 @@ The difference shows when nothing matches. With GUARDS.md, a call that opens no 
 | Agents its makers have started | Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI and Antigravity CLI | Claude Code, Codex, pi and OpenCode |
 | In Codex | A check that you approve once | A check, and a native permission profile made from the read rules |
 | Runs on | Linux, macOS and Windows, with Node 18 or newer | macOS on Apple Silicon and Linux x64 |
-| Outside coding agents | MCP servers, and a library for streamed replies in eight languages | Its specification also has actions such as payments and messages, for programs that build on it |
+| Outside coding agents | MCP servers, and a library for streamed replies in ten languages | Its specification also has actions such as payments and messages, for programs that build on it |
 
 The agents in their column are from [their page of tested agents](https://guardrails.md/compatibility/), and ours are from [our own tests](https://www.guards.md/evals/). The tests differ, so we don't put numbers next to each other.
 

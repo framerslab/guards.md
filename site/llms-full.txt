@@ -2857,7 +2857,7 @@ As far as the law allows, Framers Lab, Inc. is not liable for damage that comes 
 
 ### Our free servers
 
-The web API and the MCP server are for trying things out. They have limits on how much and how often you can send, and we may change them or switch them off at any time. Do not send them real secrets or other people's personal data, and do not try to break them. For a product, [run your own copy](https://www.guards.md/self-host/).
+The web API and the MCP server are for trying things out. They take a limited amount of text at a time, and we may change them or switch them off whenever we have to. Do not send them real secrets or other people's personal data, and do not try to break them. For a product, [run your own copy](https://www.guards.md/self-host/).
 
 ### Names
 

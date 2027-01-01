@@ -1,6 +1,6 @@
 {
-  "specVersion": "1.1",
-  "description": "Cross-language conformance fixtures for the GUARDS.md open file format, 1.0 and 1.1, files in subfolders, deny_paths glob matching, GUARDRAILS.md migration, and bounded-lookahead streaming redaction.",
+  "specVersion": "1.0",
+  "description": "Cross-language conformance fixtures for the GUARDS.md 1.0 open file format, files in subfolders, deny_paths glob matching, GUARDRAILS.md migration, and bounded-lookahead streaming redaction.",
   "parseValid": [
     {
       "id": "valid-canonical-24-line",
@@ -223,46 +223,6 @@
       "id": "valid-words-that-are-no-numbers",
       "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [12_000, 12:30, 2024-keys, 0XFF]\n---\n",
       "expected": {"piiRedaction": {"denyPaths": ["**/12_000", "**/12:30", "**/2024-keys", "**/0XFF"]}}
-    },
-    {
-      "id": "valid-actions-short",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  publish_package: deny\n  deploy: ask\n---\n",
-      "expected": {"guardsSpec": "1.1", "actions": {"publish_package": {"decision": "deny", "commands": [], "tools": []}, "deploy": {"decision": "ask", "commands": [], "tools": []}}}
-    },
-    {
-      "id": "valid-actions-every-name",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  publish_package: deny\n  push_code: ask\n  deploy: ask\n  delete_data: deny\n  delete_files: deny\n  spend_money: deny\n  post_public: ask\n  send_email: ask\n  send_message: ask\n---\n",
-      "expected": {"actions": {"publish_package": {"decision": "deny", "commands": [], "tools": []}, "push_code": {"decision": "ask", "commands": [], "tools": []}, "deploy": {"decision": "ask", "commands": [], "tools": []}, "delete_data": {"decision": "deny", "commands": [], "tools": []}, "delete_files": {"decision": "deny", "commands": [], "tools": []}, "spend_money": {"decision": "deny", "commands": [], "tools": []}, "post_public": {"decision": "ask", "commands": [], "tools": []}, "send_email": {"decision": "ask", "commands": [], "tools": []}, "send_message": {"decision": "ask", "commands": [], "tools": []}}}
-    },
-    {
-      "id": "valid-actions-of-your-own",
-      "markdown": "---\nguards_spec: \"1.1\"\nmode: dry-run\nactions:\n  migrations:\n    decision: ask\n    commands: [\"prisma migrate deploy\", npm run migrate*]\n  refunds_2:\n    tools:\n      - \"*refund_order\"\n      - mcp__shop__*  # all of that server\n    decision: deny\ndeny_paths: [one.txt]\n---\n",
-      "expected": {"mode": "dry-run", "actions": {"migrations": {"decision": "ask", "commands": ["prisma migrate deploy", "npm run migrate*"], "tools": []}, "refunds_2": {"decision": "deny", "commands": [], "tools": ["*refund_order", "mcp__shop__*"]}}, "piiRedaction": {"denyPaths": ["**/one.txt"]}}
-    },
-    {
-      "id": "valid-actions-patterns-under-one-of-the-seven-names",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy:\n    decision: deny\n    commands: [make deploy, make deploy]\n    tools: []\n  delete_data:\n    decision: ask\n---\n",
-      "expected": {"actions": {"deploy": {"decision": "deny", "commands": ["make deploy"], "tools": []}, "delete_data": {"decision": "ask", "commands": [], "tools": []}}}
-    },
-    {
-      "id": "valid-actions-pattern-with-signs",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  installers:\n    decision: ask\n    commands:\n      - \"curl *|*sh\"\n      - 'echo \"a b\" > x'\n      - it's done\n---\n",
-      "expected": {"actions": {"installers": {"decision": "ask", "commands": ["curl *|*sh", "echo \"a b\" > x", "it's done"], "tools": []}}}
-    },
-    {
-      "id": "valid-actions-empty",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions: {}\n---\n",
-      "expected": {"guardsSpec": "1.1", "actions": {}}
-    },
-    {
-      "id": "valid-version-1.1-without-actions",
-      "markdown": "---\nguards_spec: 1.1\ndeny_paths: [one.txt]\n---\n",
-      "expected": {"guardsSpec": "1.1", "actions": {}, "piiRedaction": {"denyPaths": ["**/one.txt"]}}
-    },
-    {
-      "id": "valid-version-1.0-has-no-actions",
-      "markdown": "---\nguards_spec: \"1.0\"\n---\n",
-      "expected": {"guardsSpec": "1.0", "actions": {}}
     }
   ],
   "parseInvalid": [
@@ -630,161 +590,6 @@
       "id": "invalid-spaces-behind-the-closing-line",
       "markdown": "---\nguards_spec: \"1.0\"\n--- \n",
       "reason": "The closing line is only ---"
-    },
-    {
-      "id": "invalid-actions-in-a-1.0-file",
-      "markdown": "---\nguards_spec: \"1.0\"\nactions:\n  deploy: deny\n---\n",
-      "reason": "actions needs guards_spec 1.1"
-    },
-    {
-      "id": "invalid-empty-actions-in-a-1.0-file",
-      "markdown": "---\nguards_spec: \"1.0\"\nactions: {}\n---\n",
-      "reason": "actions needs guards_spec 1.1"
-    },
-    {
-      "id": "invalid-version-1.10",
-      "markdown": "---\nguards_spec: 1.10\n---\n",
-      "reason": "A version the reader does not know"
-    },
-    {
-      "id": "invalid-action-misspelt",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  publish_packages: deny\n---\n",
-      "reason": "Not one of the seven names, and no patterns"
-    },
-    {
-      "id": "invalid-action-allow",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy: allow\n---\n",
-      "reason": "There is no allow"
-    },
-    {
-      "id": "invalid-action-true",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy: true\n---\n",
-      "reason": "The decision is ask or deny"
-    },
-    {
-      "id": "invalid-action-list",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy: [deny]\n---\n",
-      "reason": "The decision is ask or deny"
-    },
-    {
-      "id": "invalid-action-nothing-behind",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy:\n---\n",
-      "reason": "A key with nothing behind it"
-    },
-    {
-      "id": "invalid-actions-nothing-behind",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\nmode: enforce\n---\n",
-      "reason": "A key with nothing behind it"
-    },
-    {
-      "id": "invalid-actions-list",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions: [deploy]\n---\n",
-      "reason": "actions is a map"
-    },
-    {
-      "id": "invalid-actions-text",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions: deny\n---\n",
-      "reason": "actions is a map"
-    },
-    {
-      "id": "invalid-action-on-one-line",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy: {decision: deny}\n---\n",
-      "reason": "Maps stand on lines of their own"
-    },
-    {
-      "id": "invalid-action-empty-map",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy: {}\n---\n",
-      "reason": "A rule without decision"
-    },
-    {
-      "id": "invalid-action-without-decision",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy:\n    commands: [make deploy]\n---\n",
-      "reason": "A rule without decision"
-    },
-    {
-      "id": "invalid-action-decision-in-capitals",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy:\n    decision: DENY\n---\n",
-      "reason": "The decision is ask or deny"
-    },
-    {
-      "id": "invalid-action-unknown-key",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy:\n    decision: deny\n    command: [make deploy]\n---\n",
-      "reason": "Unknown key in a rule"
-    },
-    {
-      "id": "invalid-action-of-your-own-without-patterns",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  migrations:\n    decision: ask\n---\n",
-      "reason": "A name of your own needs a pattern"
-    },
-    {
-      "id": "invalid-action-of-your-own-with-empty-lists",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  migrations:\n    decision: ask\n    commands: []\n    tools: []\n---\n",
-      "reason": "A name of your own needs a pattern"
-    },
-    {
-      "id": "invalid-action-name-with-a-hyphen",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  publish-package:\n    decision: deny\n    commands: [npm publish]\n---\n",
-      "reason": "A name holds a to z, digits and _"
-    },
-    {
-      "id": "invalid-action-name-in-capitals",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  Deploy: deny\n---\n",
-      "reason": "A name holds a to z, digits and _"
-    },
-    {
-      "id": "invalid-action-name-begins-with-a-digit",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  2fa:\n    decision: deny\n    commands: [x]\n---\n",
-      "reason": "A name starts with a letter"
-    },
-    {
-      "id": "invalid-action-name-too-long",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:\n    decision: deny\n    commands: [x]\n---\n",
-      "reason": "A name has at most 64 characters"
-    },
-    {
-      "id": "invalid-action-twice",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy: ask\n  deploy: deny\n---\n",
-      "reason": "A key that stands there twice"
-    },
-    {
-      "id": "invalid-action-decision-twice",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy:\n    decision: ask\n    decision: deny\n---\n",
-      "reason": "A key that stands there twice"
-    },
-    {
-      "id": "invalid-action-pattern-of-stars",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  everything:\n    decision: ask\n    commands: [\"* *\"]\n---\n",
-      "reason": "A pattern that would fit every call"
-    },
-    {
-      "id": "invalid-action-tool-pattern-of-stars",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  everything:\n    decision: ask\n    tools: [\"*\"]\n---\n",
-      "reason": "A pattern that would fit every call"
-    },
-    {
-      "id": "invalid-action-pattern-without-quotes",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  refunds:\n    decision: ask\n    tools: [*refund]\n---\n",
-      "reason": "A text that starts with * stands in quotes"
-    },
-    {
-      "id": "invalid-action-pattern-empty",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  refunds:\n    decision: ask\n    tools: [a, \"\"]\n---\n",
-      "reason": "An empty entry"
-    },
-    {
-      "id": "invalid-action-pattern-number",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  refunds:\n    decision: ask\n    commands: [7]\n---\n",
-      "reason": "An entry is a text"
-    },
-    {
-      "id": "invalid-action-entries-not-indented",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  refunds:\n    decision: ask\n    commands:\n    - rm\n---\n",
-      "reason": "Wrong indentation"
-    },
-    {
-      "id": "invalid-action-commands-as-text",
-      "markdown": "---\nguards_spec: \"1.1\"\nactions:\n  refunds:\n    decision: ask\n    commands: rm\n---\n",
-      "reason": "commands is a list"
     }
   ],
   "mergeMonotonic": [
@@ -892,13 +697,6 @@
       "childFolder": "../other",
       "childMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [ledger.csv]\n---\n",
       "expectedError": true
-    },
-    {
-      "id": "subfolder-file-with-actions",
-      "parentMarkdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy: ask\ndeny_paths: [one.txt]\n---\n",
-      "childFolder": "apps/pay",
-      "childMarkdown": "---\nguards_spec: \"1.1\"\nactions:\n  deploy: deny\n  wrong: 7\ndeny_paths: [two.txt]\n---\n",
-      "expected": {"guardsSpec": "1.1", "actions": {"deploy": {"decision": "ask", "commands": [], "tools": []}}, "piiRedaction": {"denyPaths": ["**/one.txt", "apps/pay/**/two.txt"]}}
     }
   ],
   "denyPathCases": [

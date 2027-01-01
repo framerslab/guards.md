@@ -6,7 +6,7 @@
 
   <groupId>md.guards</groupId>
   <artifactId>guards-md</artifactId>
-  <version>1.5.3</version>
+  <version>1.6.0</version>
   <packaging>jar</packaging>
 
   <name>GUARDS.md Java Runtime</name>

@@ -11177,7 +11177,7 @@ Usage:
   guards-md mcp-wrap [--dir <path>] [--jsonrpc-errors] [--] <command> [args...]
   guards-md mcp-server [--dir <path>]
   guards-md mcp-wrap-config <mcp.json> [--dry-run]
-  guards-md session <apply|status|clear|promote> [--prompt "<text>"] [--session <id>] [--ttl-minutes <n>] [--dir <path>] [--json]
+  guards-md session <apply|status|clear|promote> [--prompt "<text>"] [--ttl-minutes <n>] [--session <id>] [--all] [--dir <path>] [--json]
   guards-md compile "<prompt>" [--out <path>] [--write-custom-detectors] [--json] [--dry-run] [--force]
   guards-md catalog [--catalog <path-or-https-url>] [--json]
   guards-md convert-guardrails <source> [--out <dest>] [--dry-run] [--report] [--force]

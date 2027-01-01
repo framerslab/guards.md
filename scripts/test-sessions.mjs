@@ -359,6 +359,139 @@ about('a folder that stays closed', async () => {
   allowed.forEach((command, i) => is(`let through: ${command}`, answers[refused.length + i].exit === 0, answers[refused.length + i]));
 });
 
+// --- The command -----------------------------------------------------------------------------------------------------------------------
+
+about('what status says is what the check does', async () => {
+  const p = place();
+  const none = await p.session('status');
+  is('without sessions it says so', none.exit === 0 && /No session rules/.test(none.out), none);
+  await p.session('apply', '--prompt', 'do not deploy');
+  await p.session('apply', '--session', 'red', '--prompt', 'keep invoices/ closed', '--ttl-minutes', '60');
+  p.save({ version: '1.0', actions: { publish_package: 'deny' }, expiresAt: inHours(-2) }, 'old');
+  const blue = await p.session('status', '--session', 'blue', '--json');
+  const ship = await p.bash(deploy, { session: 'blue' });
+  is('--session blue with rules for every session shows what the check applies', blue.json?.active === true && blue.json.effectivePolicy.actions.deploy === 'deny' && blue.json.effectivePolicy.actions.send_email === 'ask' && ship.exit === 2, [blue, ship]);
+  const red = await p.session('status', '--session', 'red', '--json');
+  const [closed, open] = await Promise.all([p.read('invoices/1.txt', { session: 'red' }), p.read('invoices/1.txt', { session: 'blue' })]);
+  is('a session of its own counts for that one only', red.json?.effectivePolicy.denyPaths.includes('**/invoices/**') && !blue.json.effectivePolicy.denyPaths.includes('**/invoices/**') && closed.exit === 2 && open.exit === 0, [red, closed, open]);
+  const all = await p.session('status');
+  is('it lists every session with its rules and its end, and no session that is over', /every agent session in this project, until \d{4}-\d\d-\d\d \d\d:\d\d \(8 h from now\)/.test(all.out) && /the session "red", until .* \(1 h from now\)/.test(all.out) && all.out.includes('deploy: deny') && all.out.includes('**/invoices/**') && !all.out.includes('"old"') && !all.out.includes('publish_package'), all);
+  is('in JSON too', all.exit === 0 && red.json.sessions.map(({ sessionId }) => sessionId).join() === 'active,red' && Boolean(Date.parse(red.json.sessions[1].expiresAt)), red);
+  p.save({ denyPaths: ['src/'] }, 'open');
+  const endless = await p.session('status', '--session', 'open');
+  is('a file without an end is said to have none', /until a person clears it/.test(endless.out) && (await p.read('src/a.txt', { session: 'open' })).exit === 2, endless);
+  p.save('{', 'broken');
+  const broken = await p.session('status');
+  is('one that cannot be used is named, the others count on', broken.exit === 1 && /broken\.json cannot be used/.test(broken.out) && /--session broken/.test(broken.out) && /deploy: deny/.test(broken.out), broken);
+});
+
+about('the session of Claude Code', async () => {
+  const p = place();
+  const own = { CLAUDE_CODE_SESSION_ID: '11111111-aaaa' };
+  const inside = await p.sessionWith(own, 'apply', '--prompt', 'do not deploy');
+  is('applied from inside a session, the rules count for that one, and it says so', inside.exit === 0 && p.there('.guards/sessions/11111111-aaaa.json') && !p.there('.guards/sessions/active.json') && inside.out.includes('the session "11111111-aaaa"'), inside);
+  const [mine, other] = await Promise.all([p.bash(deploy, { session: '11111111-aaaa' }), p.bash(deploy, { session: '22222222-bbbb' })]);
+  is('and the check holds only that one to them', mine.exit === 2 && other.exit === 0, [mine, other]);
+  const handedOn = await p.bash(deploy, { session: 'another-agent', more: own });
+  is('an agent that is started from it is held to them as well', handedOn.exit === 2, handedOn);
+  const person = await p.session('apply', '--prompt', 'do not publish');
+  is("a person's own apply counts for every session, and it says so", person.exit === 0 && p.there('.guards/sessions/active.json') && /every agent session in this project/.test(person.out) && (await p.bash('npm publish', { session: '22222222-bbbb' })).exit === 2, person);
+  const cleared = await p.sessionWith(own, 'clear');
+  is('clear ends what counts where it is run', cleared.exit === 0 && !p.there('.guards/sessions'), cleared);
+});
+
+about('applying again', async () => {
+  const p = place();
+  const first = await p.session('apply', '--json', '--prompt', 'do not deploy', '--ttl-minutes', '600');
+  const again = await p.session('apply', '--json', '--prompt', 'do not publish', '--ttl-minutes', '60');
+  is('adds rules and never brings the end nearer', again.json.expiresAt === first.json.expiresAt && again.json.overlay.actions.deploy === 'deny' && again.json.overlay.actions.publish_package === 'deny', [first, again]);
+  is('and it says how long they count, beside what was asked for', again.json.ttlMinutes === 60 && again.json.minutesLeft > 590 && again.json.minutesLeft <= 600, again);
+  const later = await p.session('apply', '--json', '--prompt', 'do not push', '--ttl-minutes', '900');
+  is('a later end counts', Date.parse(later.json.expiresAt) > Date.parse(first.json.expiresAt), later);
+  p.save({ denyPaths: ['src/'] });
+  await p.session('apply', '--prompt', 'do not deploy');
+  const file = JSON.parse(p.text('.guards/sessions/active.json'));
+  is('rules without an end stay without one', file.expiresAt === undefined && file.denyPaths.includes('**/src/**') && file.actions.deploy === 'deny', file);
+  p.save({ actions: { deploy: 'ask' }, expiresAt: inHours(1) });
+  await p.session('apply', '--prompt', 'do not deploy');
+  await p.session('apply', '--prompt', 'ask me before you deploy');
+  is('the stricter answer stays', JSON.parse(p.text('.guards/sessions/active.json')).actions.deploy === 'deny');
+});
+
+about('where the command is run', async () => {
+  const p = place();
+  const below = await run([CLI, 'session', 'apply', '--prompt', 'do not deploy'], { cwd: p.file('src') });
+  is('from a folder below, the rules go where the check looks', below.exit === 0 && p.there('.guards/sessions/active.json') && !p.there('src/.guards') && (await p.bash(deploy)).exit === 2, below);
+  const plain = path.join(root, 'no check');
+  fs.mkdirSync(plain);
+  const without = await run([CLI, 'session', 'apply', '--prompt', 'do not deploy'], { cwd: plain });
+  is('without the check it says who is held to them, and how to set it up', without.exit === 0 && /mcp-guards/.test(without.out) && /init --hooks/.test(without.out), without);
+  p.put('.guards/deny-paths-hook.mjs', '#!/usr/bin/env node\n// generated by guards-md 1.3.5.\n');
+  await p.session('clear');
+  const old = await p.session('apply', '--prompt', 'do not deploy');
+  is('with a check from an older version nothing is written, and it says what to do', old.exit === 1 && /older/.test(old.err) && /npx guards-md sync/.test(old.err) && !p.there('.guards/sessions'), old);
+});
+
+about('doctor knows sessions', async () => {
+  const p = place();
+  await p.session('apply', '--prompt', 'keep src/ closed and do not deploy');
+  const doctor = await p.cli('doctor');
+  is('a session that closes the file doctor asks for is no fault of the check', doctor.exit === 0 && /Check: +works/.test(doctor.out), doctor);
+  is('and its rules are in the answer', /every agent session in this project until/.test(doctor.out) && /deploy: deny/.test(doctor.out), doctor);
+  p.save('{', 'blue');
+  const broken = await p.cli('doctor', '--json');
+  is('a broken file of one session is named as well', broken.exit === 1 && broken.json.sessions.some(({ sessionId, state, why }) => sessionId === 'blue' && state === 'bad' && why), broken);
+  const sync = await p.cli('sync');
+  is('sync leaves sessions alone', sync.exit === 0 && p.there('.guards/sessions/active.json') && p.there('.guards/sessions/blue.json'), sync);
+  const gone = await p.cli('uninstall');
+  is('uninstall takes them out, the broken one too', gone.exit === 0 && !p.there('.guards'), gone);
+});
+
+about('promote', async () => {
+  const p = place();
+  is('without a session it says so', (await p.session('promote')).exit === 1);
+  await p.session('apply', '--prompt', 'never send emails, do not push, and keep invoices/ closed');
+  const before = p.text('GUARDS.md');
+  const r = await p.session('promote');
+  is('it prints the lines and changes nothing', r.exit === 0 && p.text('GUARDS.md') === before && /^#.*GUARDS\.md/.test(r.out), r);
+  // Once as the only rules of a new file, and once put in under the keys that are there.
+  const fresh = parseGuardsPolicy(`---\nguards_spec: "1.0"\n${r.out}---\n`);
+  const lines = r.out.split('\n').filter((line) => line && !line.startsWith('#'));
+  const split = lines.indexOf('actions:');
+  const under = before.replace('    - "**/.env"\n', `    - "**/.env"\n${lines.slice(2, split).join('\n')}\n`).replace('  send_email: ask\n', `${lines.slice(split + 1).join('\n')}\n`);
+  for (const [how, read] of [['in a new file', fresh], ['under the keys that are there', parseGuardsPolicy(under)]]) is(`GUARDS.md reads them ${how}`, read.actions.send_email === 'deny' && read.actions.git_push.commands.includes('git push') && read.piiRedaction.denyPaths.includes('**/invoices/**'), read);
+  p.put('GUARDS.md', '---\nguards_spec: "1.0"\n---\n');
+  const bare = await p.session('promote');
+  const added = parseGuardsPolicy(`---\nguards_spec: "1.0"\n${bare.out}---\n`).piiRedaction.denyPaths;
+  is('where GUARDS.md has no list of its own, the built-in files stay in', added.includes('**/.env') && added.includes('**/*.pem') && added.includes('**/invoices/**'), bare);
+});
+
+about('mistakes are answered with a sentence', async () => {
+  const p = place();
+  const outside = path.join(root, 'elsewhere');
+  fs.mkdirSync(outside, { recursive: true });
+  fs.symlinkSync(outside, p.file('.guards/sessions'));
+  const linked = [await p.session('apply', '--prompt', 'do not deploy'), await p.session('clear'), await p.session('clear', '--all')];
+  is('a sessions folder that is a link out of the project', linked.every(({ exit }) => exit === 1) && fs.readdirSync(outside).length === 0, linked);
+  fs.writeFileSync(path.join(outside, 'active.json'), '{"actions":{"deploy":"deny"}}');
+  const hook = await p.bash('ls');
+  is('and with a file in it every call is refused', hook.exit === 2 && /leads out of this project/.test(hook.err), hook);
+  const sure = [
+    [[], /Usage/], [['apply'], /--prompt/], [['apply', '--prompt'], /--prompt needs a value/], [['apply', '--prompt', '--json'], /--prompt needs a value/], [['apply', '--prompt', ' '], /needs a value/],
+    [['apply', '--prompt', 'do not deploy', '--ttl-minutes', '0'], /1 to 43200/], [['apply', '--prompt', 'do not deploy', '--ttl-minutes', 'soon'], /1 to 43200/], [['status', '--wat'], /--wat/], [['stop'], /apply, status, clear and promote/],
+    [['status', '--dir', path.join(root, 'nowhere')], /There is no folder/], [['apply', '--prompt', 'x'.repeat(5000)], /4,096/], [['status', '--all'], /--all/],
+  ];
+  const answers = await Promise.all(sure.map(([args]) => p.session(...args)));
+  answers.forEach((r, i) => is(`session ${sure[i][0].join(' ').slice(0, 60)}`, r.exit === 1 && sure[i][1].test(r.all) && !/\n\s+at |node:/.test(r.all), r));
+  is('none of them wrote anything', !fs.existsSync(path.join(root, 'nowhere')) && fs.readdirSync(outside).join() === 'active.json');
+  const home = await run([CLI, 'session', 'apply', '--prompt', 'do not deploy', '--dir', root]);
+  is('the home folder is left alone', home.exit === 1 && !fs.existsSync(path.join(root, '.guards')) && !/\n\s+at /.test(home.all), home);
+  const bullets = await place().session('apply', '--prompt', '- do not deploy\n- no emails');
+  is('a list with dashes is a prompt and no option', bullets.exit === 0 && /deploy: deny/.test(bullets.out) && /send_email: deny/.test(bullets.out), bullets);
+  const help = await p.session('--help');
+  is('--help says how it is used', help.exit === 0 && /session apply --prompt/.test(help.out), help);
+});
+
 // --- Run them ---------------------------------------------------------------------------------------------------------------------
 
 const only = process.argv[2];

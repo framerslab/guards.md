@@ -315,6 +315,24 @@ await group(async () => {
 });
 
 await group(async () => {
+  // What 1.5.1 wrote for the agents that go on when their hook fails. sync puts today's line in its place, and uninstall knows it.
+  const p = place('lines-of-151');
+  p.cli(p.dir, 'init', '--hooks', '--agent', 'gemini,windsurf,cline');
+  const files = ['.gemini/settings.json', '.windsurf/hooks.json', '.clinerules/hooks/PreToolUse'];
+  const read = () => files.map((rel) => fs.readFileSync(path.join(p.dir, rel), 'utf8'));
+  const today = read();
+  const end = ' ; exit $((2*!!($?-ne$true)))';
+  const earlier = [...today.slice(0, 2).map((text) => text.replaceAll(end, '')), [...today[2].split('\n').slice(0, 4), 'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre', ''].join('\n')];
+  const back = () => files.forEach((rel, i) => p.put(rel, earlier[i]));
+  is('Gemini CLI, Windsurf and Cline get a line that refuses when it fails', today.every((text, i) => text !== earlier[i]), today.join('\n'));
+  back();
+  is('sync brings the lines of 1.5.1 up to date', p.cli(p.dir, 'sync').exit === 0 && read().every((text, i) => text === today[i]), read().join('\n'));
+  back();
+  const r = p.cli(p.dir, 'uninstall');
+  is('uninstall takes the lines of 1.5.1 out', r.exit === 0 && files.every((rel) => !p.has(rel)), r.out);
+});
+
+await group(async () => {
   // Whose hook is it. A command of the user's that only mentions our file stays; so does their hook in a Gemini group.
   const p = place('whose-hook');
   p.put('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: './scripts/audit.sh .guards/deny-paths-hook.mjs' }] }] } }));

@@ -183,9 +183,9 @@ jobs:
       max-parallel: 6
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        # The list of commands, the installer, what it does to a project's own files, the Git hooks, the lock, files in subfolders,
+        # The list of commands, the lines that start the check in each shell, the installer, what it does to a project's own files, the Git hooks, the lock, files in subfolders,
         # streamed answers, and small shell scripts made at random.
-        test: [hook-calls, random-scripts, windows-paths, install, own-files, git-hooks, lock, policy, stream, stream-events, output, mcp-wrap]
+        test: [hook-calls, random-scripts, windows-paths, start-lines, install, own-files, git-hooks, lock, policy, stream, stream-events, output, mcp-wrap]
     steps:
       - name: Files as they are, with no line ends changed by Git
         run: git config --global core.autocrlf false
@@ -196,6 +196,6 @@ jobs:
         with:
           node-version: '22'
       - name: zsh, which macOS has and Ubuntu has not
-        if: matrix.test == 'random-scripts' && runner.os == 'Linux'
+        if: (matrix.test == 'random-scripts' || matrix.test == 'start-lines') && runner.os == 'Linux'
         run: sudo apt-get install -y -q zsh
       - run: node scripts/test-${{ matrix.test }}.mjs

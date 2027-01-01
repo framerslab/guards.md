@@ -367,6 +367,13 @@ about('the web compiler leaves the rest of GUARDS.md as it is', async () => {
   for (const n of [1, 31, 32, 40]) {
     const r = compileOnSite('keep invoices/ closed', { scope: 'session', projectGuardsMd: many(n) });
     is(`a project with ${n} paths of its own keeps the path of the prompt`, r.sessionOverlay.denyPaths.includes('**/invoices/**') && parseGuardsPolicy(r.effectiveGuardsMd).piiRedaction.denyPaths.length === n + 2, r);
+    const whole = compileOnSite('keep invoices/ closed', { scope: 'project', projectGuardsMd: many(n) });
+    is(`and so does a new GUARDS.md for it`, parseGuardsPolicy(whole.markdown).piiRedaction.denyPaths.join() === [...Array.from({ length: n }, (_, i) => `**/d${i}/**`), '**/invoices/**'].join(), whole);
+  }
+  const folders = Array.from({ length: 60 }, (_, i) => `vault-${i}/`);
+  for (const scope of ['session', 'project']) {
+    const closed = parseGuardsPolicy(compileOnSite(`Never open ${folders.join(', ')}.`, { scope }).markdown).piiRedaction.denyPaths;
+    is(`60 folders in one prompt all stand in the file, scope ${scope}`, folders.every((one) => closed.includes(`**/${one}**`)), closed);
   }
   const dry = compileOnSite('fix the login bug', { scope: 'session', projectGuardsMd: many(1, 'mode: dry-run\n') });
   const whole = parseGuardsPolicy(dry.effectiveGuardsMd);

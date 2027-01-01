@@ -931,14 +931,10 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
       ...(tplPolicy && Array.isArray(tplPolicy.denyPaths) ? tplPolicy.denyPaths : []),
     ];
   const extraGlobs = new Set(floorPaths);
-  const promptGlobs = [];
   const globMatches = scrubbedPrompt.match(/(?:^|[\s'"`(])((?:\*\*\/|\*\.|\.[a-z0-9]{2,16}|[a-z0-9_-]+\/[a-z0-9_*.-]*)[a-z0-9_*./-]*)/gi) || [];
   for (const gm of globMatches) {
     const g = sanitizeExtractedGlob(gm);
-    if (g && extraGlobs.size < 32) {
-      if (!extraGlobs.has(g)) promptGlobs.push(g);
-      extraGlobs.add(g);
-    }
+    if (g) extraGlobs.add(g); // all of them: the length of a prompt is limited
   }
 
   // Extract explicit custom token prefixes like acme_live_, org_pat_, myco_key_
@@ -972,10 +968,7 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
 
   for (const [packId, globs] of Object.entries(STACK_PATH_PACKS)) {
     if (activeFacetIds.has(packId)) {
-      for (const g of globs) {
-        if (!extraGlobs.has(g)) promptGlobs.push(g);
-        extraGlobs.add(g);
-      }
+      for (const g of globs) extraGlobs.add(g);
     }
   }
 

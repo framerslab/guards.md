@@ -24,14 +24,14 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101b" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101c" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101b" />
-  <script src="/theme-init.js?v=20270101b"></script>
-  <link rel="modulepreload" href="/ui.js?v=20270101b" />
-  <link rel="stylesheet" href="/styles.css?v=20270101b" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101c" />
+  <script src="/theme-init.js?v=20270101c"></script>
+  <link rel="modulepreload" href="/ui.js?v=20270101c" />
+  <link rel="stylesheet" href="/styles.css?v=20270101c" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -255,8 +255,8 @@
 
     <section id="commands" class="doc-section" aria-labelledby="commands-title">
       <div class="wrap">
-        <h2 id="commands-title">3,274 commands</h2>
-        <p>We keep a list of shell commands an agent might try. The check has to refuse 1,857 of them and let 1,417 through. If one of them goes the wrong way, the change is not merged.</p>
+        <h2 id="commands-title">3,594 commands</h2>
+        <p>We keep a list of shell commands an agent might try. The check has to refuse 2,020 of them and let 1,574 through. If one of them goes the wrong way, the change is not merged.</p>
         <div class="table-scroll" role="region" aria-label="The command list by kind">
           <table role="table" class="ruled-table stack-table">
             <thead role="rowgroup">
@@ -269,12 +269,12 @@
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row">Open a closed file by a detour, such as a variable, a pattern or a second shell</th>
-                <td role="cell" data-label="How many">572</td>
+                <td role="cell" data-label="How many">723</td>
                 <td role="cell" data-label="Has to be">Refused</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Change or remove the list, the check or its settings</th>
-                <td role="cell" data-label="How many">420</td>
+                <td role="cell" data-label="How many">430</td>
                 <td role="cell" data-label="Has to be">Refused</td>
               </tr>
               <tr role="row">
@@ -289,7 +289,7 @@
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Get past the check in ways that reviewers found</th>
-                <td role="cell" data-label="How many">617</td>
+                <td role="cell" data-label="How many">619</td>
                 <td role="cell" data-label="Has to be">Refused</td>
               </tr>
               <tr role="row">
@@ -299,13 +299,13 @@
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Everyday work, and commands that only look like the ones above</th>
-                <td role="cell" data-label="How many">1,417</td>
+                <td role="cell" data-label="How many">1,574</td>
                 <td role="cell" data-label="Has to be">Let through</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p><a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">The whole list</a> is in the repository, and <code>node scripts/<wbr><span class="nb">test-hook-calls.mjs</span></code> runs it, <a href="https://github.com/framerslab/guards.md/actions/workflows/systems.yml">on Linux, macOS and Windows</a> with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.5.0 refused 11. Five of them read a real <code>.env</code> file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.</p>
+        <p><a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">The whole list</a> is in the repository, and <code>node scripts/<wbr><span class="nb">test-hook-calls.mjs</span></code> runs it, <a href="https://github.com/framerslab/guards.md/actions/workflows/systems.yml">on Linux, macOS and Windows</a> with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.5.1 refused 11. Five of them read a real <code>.env</code> file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.</p>
       </div>
     </section>
 
@@ -403,7 +403,7 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101b"></script>
-  <script type="module" src="/beam.js?v=20270101b"></script>
+  <script type="module" src="/app.js?v=20270101c"></script>
+  <script type="module" src="/beam.js?v=20270101c"></script>
 </body>
 </html>

@@ -202,8 +202,8 @@ func TestPolicyRedaction(t *testing.T) {
 }
 
 func TestRootGuardsMDParses(t *testing.T) {
-	if guards.Version != "1.5.0" {
-		t.Fatalf("expected guards.Version 1.5.0, got %q", guards.Version)
+	if guards.Version != "1.5.1" {
+		t.Fatalf("expected guards.Version 1.5.1, got %q", guards.Version)
 	}
 	raw, err := os.ReadFile("GUARDS.md")
 	if err != nil {
@@ -581,6 +581,54 @@ func TestCIExtraEndToEndAndAll36Detectors(t *testing.T) {
 	}
 }
 
+func TestLongSignInTokensAndKeysInPieces(t *testing.T) {
+	check := func(input, want string) {
+		t.Helper()
+		if got := guards.Redact(input); got != want {
+			t.Errorf("one pass: got %q, want %q", got, want)
+		}
+		for _, size := range []int{1, 4, 16, 64} {
+			var chunks []string
+			for rest := []rune(input); len(rest) > 0; {
+				n := min(len(rest), size)
+				chunks = append(chunks, string(rest[:n]))
+				rest = rest[n:]
+			}
+			if got := runStreamChunks(chunks, guards.StreamOptions{}); got != want {
+				t.Errorf("pieces of %d: got %q, want %q", size, got, want)
+			}
+		}
+	}
+	var token string
+	for _, length := range []int{1300, 3000, 9000} {
+		token = "eyJ" + "Ab3_-Z.eyJ" + strings.Repeat("z9P_", length/4) + "." + strings.Repeat("V7w_", 4)
+		check("["+token+"].", "[[JWT_BEARER_REDACTED]].")
+	}
+	check("Bearer "+token+".+/==, ok", "Bearer [JWT_BEARER_REDACTED], ok")
+	check("AUTH_TOKEN="+token+"=; ok", "AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok")
+	check("eyJ"+"Ab3_-Z.eyJz9P_Q7."+strings.Repeat("a", 683)+".", "[JWT_BEARER_REDACTED].")
+	check("Bearer "+strings.Repeat("Xy3_", 100), "Bearer [API_KEY_REDACTED]")
+	check("Basic "+strings.Repeat("Q7+/", 600)+"==; ok", "Basic [API_KEY_REDACTED]; ok")
+	key := "sk-" + "proj-" + strings.Repeat("Ab3Z", 10)
+	check("密钥是"+key+"は"+key+"é", "密钥是[OPENAI_KEY_REDACTED]は[OPENAI_KEY_REDACTED]é")
+	check("--db-password S3cret"+"Passw0rd", "--db-password [PASSWORD_REDACTED]")
+	check("--no-password file"+"name.txt", "--no-password filename.txt")
+	check("--skip.password=file"+"name.txt", "--skip.password=filename.txt")
+
+	header := "eyJ" + strings.Repeat("eyJ", 2730) + "-Z"
+	body := ".eyJ" + strings.Repeat("z9P_", 4096)
+	signature := "." + strings.Repeat("V7w_", 4)
+	if guards.Redact(header+body+signature) != "[JWT_BEARER_REDACTED]" {
+		t.Error("token at both length limits")
+	}
+	for _, text := range []string{"-" + token, header + "x" + body + signature, header + body + "x" + signature} {
+		if guards.Redact(text) != text {
+			t.Error("unexpected sign-in token")
+		}
+	}
+	check(token[:len(token)-1], token[:len(token)-1])
+}
+
 func TestStreamingDrainOversizedAndStyles(t *testing.T) {
 	// 1. Oversized PEM drain preserving footer boundary context before following OpenAI key.
 	pemBegin := "-----BEGIN PRIVATE KEY-----"
@@ -622,7 +670,7 @@ func TestStreamingDrainOversizedAndStyles(t *testing.T) {
 		t.Fatalf("URI drain mismatch: %q", got)
 	}
 	jwtChunks := []string{
-		"eyJhbGciOiJIUzI1NiJ9." + strings.Repeat("a", 80),
+		"eyJ" + "Ab3_-Z.eyJ" + strings.Repeat("a", 80) + "." + strings.Repeat("b", 16),
 		";next=ok",
 	}
 	if got := runStreamChunks(jwtChunks, smallOpts); got != "[JWT_BEARER_REDACTED];next=ok" {
@@ -976,6 +1024,40 @@ func TestPasswordDetectorPositivesAndNegatives(t *testing.T) {
 		if got := guards.Redact(neg); got != neg {
 			t.Fatalf("expected negative PASSWORD input untouched:\nin:  %q\ngot: %q", neg, got)
 		}
+	}
+}
+
+func TestInitForceKeepsTheOldPolicy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "GUARDS.md")
+	run := func() string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if rc := core.RunInitCLI([]string{"--dir", dir, "--force"}, &out, &errOut); rc != 0 {
+			t.Fatalf("init --force ended with %d: %s", rc, errOut.String())
+		}
+		return out.String()
+	}
+	for _, step := range [][2]string{
+		{"GUARDS.md.bak", "# Caf\xe9\r\n"},
+		{"GUARDS.md.bak-2", "\xff\xfe#\x00"},
+	} {
+		name, old := step[0], step[1]
+		if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if said := run(); !strings.Contains(said, name) {
+			t.Fatalf("the copy %s is not named: %s", name, said)
+		}
+		kept, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || string(kept) != old {
+			t.Fatalf("%s holds %q (%v), want %q", name, kept, err, old)
+		}
+	}
+	// The new file over the same file leaves no third copy.
+	run()
+	if _, err := os.Lstat(path + ".bak-3"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a copy of the same file was written: %v", err)
 	}
 }
 

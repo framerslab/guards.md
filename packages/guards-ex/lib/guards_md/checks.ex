@@ -11,21 +11,19 @@ defmodule GuardsMd.Checks do
     unknown never void nil none null undefined true false optional
     required hidden masked encrypted hashed
   )
-  @env_examples ~w(
-    your_api_key your-api-key your_secret_key your-secret-key
-    your_token your-token redacted replace_me replace-me
-    changeme change_me example dummy none null undefined sk-test-example-0000
-  )
+  @aws_sample "AKIA" <> "IOSFODNN7EXAMPLE"
+  @stripe_sample "sk_test_" <> "4eC39HqLyjWDarjtT1zdp7dc"
+  @env_examples [String.downcase(@aws_sample), String.downcase(@stripe_sample)]
 
-  def valid?("AWS_KEY", value, _, _, _), do: value != "AKIA" <> "IOSFODNN7EXAMPLE"
+  def valid?("AWS_KEY", value, _, _, _), do: value != @aws_sample
+  def valid?("STRIPE_KEY", value, _, _, _), do: value != @stripe_sample
 
-  def valid?("STRIPE_KEY", value, _, _, _) do
-    value != "sk_test_" <> "4eC39HqLyjWDarjtT1zdp7dc"
+  # Only Bearer and Basic have a label before the API key. "Basic internationalization" is a heading.
+  def valid?("API_KEY", value, _, at, [{start, _} | _]) when start < at do
+    env_secret?(value) and not Regex.match?(~r/\A[A-Za-z][a-z]+\z/, value)
   end
 
-  def valid?("ENV_SECRET_ASSIGNMENT", value, _, _, _) do
-    String.downcase(value, :ascii) not in @env_examples
-  end
+  def valid?("ENV_SECRET_ASSIGNMENT", value, _, _, _), do: env_secret?(value)
 
   def valid?("PASSWORD", value, text, at, [_, key | _]) do
     label = binary_part(text, elem(key, 0), elem(key, 1))
@@ -105,6 +103,27 @@ defmodule GuardsMd.Checks do
     |> String.codepoints()
     |> Enum.take(-count)
     |> IO.iodata_to_binary()
+  end
+
+  defp env_secret?(value) do
+    placeholder =
+      ~r"""
+      \A(?:your[_-]?(?:api[_-]?key|secret(?:[_-]?key)?|token)|replace[_-]?me|
+          sk-test-example-0000)\z
+      """xi
+
+    code =
+      ~r"""
+      \A(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|std::env|
+          \$\{?[a-z_]|<[a-z_]|https?://|(?:await|return|typeof|new)(?=[\s(])|
+          (?:null|undefined|true|false)(?=\z|[\s,;)?:\]}])|
+          [a-z_$][\w$]*(?:\.[a-z_$][\w$]*)+(?=\z|[ \t]*[;,)\]}])|
+          [a-z_$][\w$.:]*\()
+      """xi
+
+    String.downcase(value, :ascii) not in @env_examples and
+      not Regex.match?(placeholder, value) and
+      not Regex.match?(code, value)
   end
 
   defp password?(value, quoted) do

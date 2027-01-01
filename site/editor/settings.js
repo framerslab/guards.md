@@ -1,4 +1,4 @@
-import { stripInlineComment } from './reader.js?v=20270101b';
+import { stripInlineComment } from './reader.js?v=20270101c';
 
 // Each row names the control, the setting in the file and the value the reader returns.
 const fields = [

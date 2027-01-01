@@ -304,6 +304,76 @@ assertTrue(str_contains($onePass, $gitSha), 'Git SHA preserved');
 assertTrue(str_contains($onePass, $uuid), 'UUID preserved');
 assertTrue(str_contains($onePass, '127.0.0.1'), 'Loopback IP preserved');
 
+function testLongSignInTokensAndKeysInPieces(): void
+{
+    $check = static function (string $text, string $expected): void {
+        assertSameValue($expected, Guards::redactOnePass($text), 'one pass');
+        foreach ([1, 4, 16, 64] as $size) {
+            $parts = Guards::guardStream(splitChunks($text, $size));
+            assertSameValue($expected, implode('', iterator_to_array($parts, false)), "pieces of {$size}");
+        }
+    };
+    foreach ([1300, 3000, 9000] as $length) {
+        $token = 'eyJ' . 'Ab3_-Z.eyJ' . str_repeat('z9P_', intdiv($length, 4)) . '.' . str_repeat('V7w_', 4);
+        $check("[{$token}].", '[[JWT_BEARER_REDACTED]].');
+    }
+    $check("Bearer {$token}.+/==, ok", 'Bearer [JWT_BEARER_REDACTED], ok');
+    $check("AUTH_TOKEN={$token}=; ok", 'AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok');
+    $check('eyJ' . 'Ab3_-Z.eyJz9P_Q7.' . str_repeat('a', 683) . '.', '[JWT_BEARER_REDACTED].');
+    $check('Bearer ' . str_repeat('Xy3_', 100), 'Bearer [API_KEY_REDACTED]');
+    $check('Basic ' . str_repeat('Q7+/', 600) . '==; ok', 'Basic [API_KEY_REDACTED]; ok');
+    $key = 'sk-' . 'proj-' . str_repeat('Ab3Z', 10);
+    $check("密钥是{$key}は{$key}é", '密钥是[OPENAI_KEY_REDACTED]は[OPENAI_KEY_REDACTED]é');
+    $check('--db-password S3cret' . 'Passw0rd', '--db-password [PASSWORD_REDACTED]');
+    $check('--no-password file' . 'name.txt', '--no-password filename.txt');
+    $check('--skip.password=file' . 'name.txt', '--skip.password=filename.txt');
+
+    $header = 'eyJ' . str_repeat('eyJ', 2730) . '-Z';
+    $body = '.eyJ' . str_repeat('z9P_', 4096);
+    $signature = '.' . str_repeat('V7w_', 4);
+    assertSameValue('[JWT_BEARER_REDACTED]', Guards::redactOnePass($header . $body . $signature), 'both limits');
+    foreach (['-' . $token, $header . 'x' . $body . $signature, $header . $body . 'x' . $signature] as $text) {
+        assertSameValue($text, Guards::redactOnePass($text), 'outside the token rule');
+    }
+    $incomplete = substr($token, 0, -1);
+    $check($incomplete, $incomplete);
+}
+
+testLongSignInTokensAndKeysInPieces();
+
+function testLongAssignmentInPieces(): void
+{
+    $parts = ['ACCESS_TOKEN=' . str_repeat('Az7_', 600), '~Final42, done'];
+    $text = implode('', $parts);
+    $expected = 'ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED], done';
+    assertSameValue($expected, Guards::redactOnePass($text), 'one pass');
+    $check = static function (array $chunks, string $label) use ($expected): void {
+        $output = implode('', iterator_to_array(Guards::guardStream($chunks), false));
+        assertSameValue($expected, $output, $label);
+    };
+    $check([$text], 'one piece');
+    $check($parts, 'cut before tilde');
+    foreach ([1, 16, 64] as $size) {
+        $check(splitChunks($text, $size), "pieces of {$size}");
+    }
+    // A broken character somewhere in the text, and a space from Japanese text.
+    foreach (["Z\xFCrich " => ', ok', 'x ' => "\u{3000}next", 'y ' => "\u{00A0}next"] as $before => $after) {
+        $clean = $before . 'ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED]' . $after;
+        $given = $before . 'ACCESS_TOKEN=' . str_repeat('Az7_', 5) . '~x' . $after;
+        assertSameValue($clean, Guards::redactOnePass($given), 'the text around a value');
+        $output = implode('', iterator_to_array(Guards::guardStream([$given]), false));
+        assertSameValue($clean, $output, 'the text around a value, streamed');
+    }
+}
+
+testLongAssignmentInPieces();
+
+foreach (['Basic internationalization', 'Basic settings.service.key', 'Bearer process.env.ACCESS_TOKEN'] as $words) {
+    assertSameValue($words, Guards::redactOnePass($words), 'words and code behind Basic and Bearer');
+    $output = implode('', iterator_to_array(Guards::guardStream(splitChunks($words, 3)), false));
+    assertSameValue($words, $output, 'the same in pieces');
+}
+
 $streamed3 = '';
 foreach (Guards::guardStream(splitChunks($sample, 3), $parsed) as $piece) {
     $streamed3 .= $piece;

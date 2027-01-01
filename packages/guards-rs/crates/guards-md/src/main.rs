@@ -13,6 +13,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const AGENTS_MD_LINK_BLOCK: &str = concat!(
     "<!-- guards-md:start -->\n",
+    "<!-- guards-md writes this block. Put your own lines below its end. -->\n",
     "## Guardrails\n\n",
     "- Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this repository: do not open them, and do not print what is in them.\n",
     "- Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.agents/hooks.json`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.\n",
@@ -228,6 +229,23 @@ fn insert_or_update_early_fence(existing_text: &str) -> Result<String, &'static 
     Ok(format!("{bom}{}{nl}", out_lines.join(nl)))
 }
 
+/// Copies the GUARDS.md that `init --force` is about to write over, byte for byte, to
+/// GUARDS.md.bak or the next free name. `None` when the new file says the same.
+fn keep_old_policy(path: &Path) -> io::Result<Option<PathBuf>> {
+    let old = fs::read(path)?;
+    if String::from_utf8_lossy(&old).replace("\r\n", "\n") == CANONICAL_GUARDS_MD {
+        return Ok(None);
+    }
+    let mut copy = path.with_file_name("GUARDS.md.bak");
+    let mut n = 2;
+    while fs::symlink_metadata(&copy).is_ok() {
+        copy = path.with_file_name(format!("GUARDS.md.bak-{n}"));
+        n += 1;
+    }
+    fs::copy(path, &copy)?;
+    Ok(Some(copy))
+}
+
 fn cmd_init(args: &[String]) -> u8 {
     let mut target_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut saw_dir = false;
@@ -389,11 +407,32 @@ fn cmd_init(args: &[String]) -> u8 {
         return 1;
     }
     if write_guards {
+        let kept = if guards_exists {
+            match keep_old_policy(&guards_path) {
+                Ok(copy) => copy,
+                Err(err) => {
+                    eprintln!(
+                        "Failed to keep a copy of {}, so nothing was written: {err}",
+                        guards_path.display()
+                    );
+                    return 1;
+                }
+            }
+        } else {
+            None
+        };
         if let Err(err) = fs::write(&guards_path, CANONICAL_GUARDS_MD) {
             eprintln!("Failed to write {}: {err}", guards_path.display());
             return 1;
         }
-        println!("Wrote {}", guards_path.display());
+        match kept {
+            Some(copy) => println!(
+                "Wrote {}. The old one is kept as {}",
+                guards_path.display(),
+                copy.display()
+            ),
+            None => println!("Wrote {}", guards_path.display()),
+        }
     } else {
         println!(
             "GUARDS.md already exists at {} (pass --force to overwrite)",
@@ -882,6 +921,28 @@ mod tests {
         let crlf_prefix = "\u{FEFF}# Agents\r\n\r\n<!-- guards-md:start -->\r\n";
         assert!(crlf_out.starts_with(crlf_prefix));
         assert!(!crlf_out.replace("\r\n", "").contains('\n'));
+    }
+
+    #[test]
+    fn init_force_keeps_the_old_policy() {
+        let tmp_name = format!("guards-md-force-test-{}", std::process::id());
+        let base = env::temp_dir().join(tmp_name);
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let args = to_args(&["--dir", &base.to_string_lossy(), "--force"]);
+        let policy = base.join("GUARDS.md");
+        for (name, old) in [
+            ("GUARDS.md.bak", b"# Caf\xe9\r\n".to_vec()),
+            ("GUARDS.md.bak-2", b"\xff\xfe#\x00".to_vec()),
+        ] {
+            fs::write(&policy, &old).unwrap();
+            assert_eq!(cmd_init(&args), 0);
+            assert_eq!(fs::read(base.join(name)).unwrap(), old);
+        }
+        // The new file over the same file leaves no third copy.
+        assert_eq!(cmd_init(&args), 0);
+        assert!(!base.join("GUARDS.md.bak-3").exists());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

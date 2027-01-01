@@ -38,9 +38,13 @@ final class Detectors {
             Pattern.compile("-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----");
     static final Pattern PENDING_JWT_RE =
             Pattern.compile(
-                    "(?:^|["
-                            + WS
-                            + "\"'`(=,:])(eyJ[A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]*){0,2})$");
+                    "(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\\.[A-Za-z0-9_-]{0,15})?)?)?\\z");
+    static final Pattern AFTER_BEARER_RE =
+            Pattern.compile("(?<![A-Za-z0-9_])(?:Bearer|Basic)[ \\t]{1,8}\\z");
+    static final Pattern AFTER_SECRET_RE =
+            Pattern.compile(
+                    "(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)"
+                            + "[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?\\z");
     static final Pattern PENDING_URI_RE =
             Pattern.compile(
                     "(?:^|["
@@ -64,7 +68,7 @@ final class Detectors {
 
     private static final Pattern CODE_EXPR_VALUE_RE =
             Pattern.compile(
-                    "^(?:process\\.env|import\\.meta\\.env|os\\.environ|os\\.getenv|system\\.getenv|std::env|\\$\\{?[A-Za-z_]|<[A-Za-z_]|https?://|(?:await|return|typeof|new)[ \\t\\r\\n(]|[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)+|[A-Za-z_$][A-Za-z0-9_$.:]*\\()",
+                    "^(?:process\\.env|import\\.meta\\.env|os\\.environ|os\\.getenv|system\\.getenv|std::env|\\$\\{?[A-Za-z_]|<[A-Za-z_]|https?://|(?:await|return|typeof|new)[ \\t\\r\\n(]|[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)++(?=$|[ \\t]*[;,)\\]}])|[A-Za-z_$][A-Za-z0-9_$.:]*\\()",
                     Pattern.CASE_INSENSITIVE);
 
     private static final Pattern SCREAMING_ENV_KEY_RE =
@@ -80,9 +84,14 @@ final class Detectors {
                     "(?<![A-Za-z0-9_.?&-])([A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(?:password|passwd|passphrase|pwd)|(?:password|passwd|passphrase|pwd))[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$",
                     Pattern.CASE_INSENSITIVE);
 
+    private static final String PASSWORD_FLAG =
+            "(?<![^ \\t\\r\\n'\"(`])(?:--(?!(?:no|without|skip|disable|enable|prompt|ask)[-_.])"
+                    + "(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \\t]{1,8})"
+                    + "|-D[A-Za-z0-9_.-]{1,48}\\.(?:password|passwd|passphrase|pwd)=)";
+
     static final Pattern PENDING_PWD_P2A_RE =
             Pattern.compile(
-                    "(?<![^ \\t\\r\\n'\"(])--(?:password|passwd|passphrase|pwd)(?:=|[ \\t]{1,8})(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$",
+                    PASSWORD_FLAG + "(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$",
                     Pattern.CASE_INSENSITIVE);
 
     static final Pattern PENDING_PWD_P2B_RE =
@@ -482,7 +491,7 @@ final class Detectors {
                         true,
                         false,
                         Pattern.compile(
-                                "(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,512}\\.eyJ[A-Za-z0-9_-]{6,1024}\\.[A-Za-z0-9_-]{16,512}(?![A-Za-z0-9_-])"),
+                                "(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,8192}\\.eyJ[A-Za-z0-9_-]{6,16384}\\.[A-Za-z0-9_-]{16,}"),
                         0,
                         null));
         r.add(
@@ -503,7 +512,7 @@ final class Detectors {
                         false,
                         Pattern.compile(
                                 WB
-                                        + "(?:Bearer|Basic)[ \\t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?![A-Za-z0-9._~+/=-])"),
+                                        + "(?:Bearer|Basic)[ \\t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9._~+/=-])"),
                         1,
                         (m, f, s) -> isValidEnvSecretValue(m)));
         r.add(
@@ -518,7 +527,7 @@ final class Detectors {
                                         + WB
                                         + "[\"']?[ \\t]{0,16}[:=][ \\t]{0,16}[\"']?([^"
                                         + WS
-                                        + "'\"`,;]{12,256})[\"']?"),
+                                        + "'\"`,;]{12,})[\"']?"),
                         1,
                         (m, f, s) -> isValidEnvSecretValue(m)));
         String pwdKvPrefix =
@@ -550,14 +559,12 @@ final class Detectors {
                         2,
                         (MatcherValidator) Detectors::validatePasswordKv));
 
-        String pwdCliPrefix =
-                "(?<![^ \\t\\r\\n'\"(])--(?:password|passwd|passphrase|pwd)(?:=|[ \\t]{1,8})";
         r.add(
                 new Rule(
                         "PASSWORD",
                         true,
                         false,
-                        Pattern.compile(pwdCliPrefix + "\"([^\"\\r\\n]{8,512})\"", Pattern.CASE_INSENSITIVE),
+                        Pattern.compile(PASSWORD_FLAG + "\"([^\"\\r\\n]{8,256})\"", Pattern.CASE_INSENSITIVE),
                         1,
                         (m, f, s) -> isValidPasswordValue(m, isQuotedAt(f, s), false)));
         r.add(
@@ -565,7 +572,7 @@ final class Detectors {
                         "PASSWORD",
                         true,
                         false,
-                        Pattern.compile(pwdCliPrefix + "'([^'\\r\\n]{8,512})'", Pattern.CASE_INSENSITIVE),
+                        Pattern.compile(PASSWORD_FLAG + "'([^'\\r\\n]{8,256})'", Pattern.CASE_INSENSITIVE),
                         1,
                         (m, f, s) -> isValidPasswordValue(m, isQuotedAt(f, s), false)));
         r.add(
@@ -574,7 +581,8 @@ final class Detectors {
                         true,
                         false,
                         Pattern.compile(
-                                pwdCliPrefix + "([^" + WS + "'\"`;|&<>]{8,512})",
+                                PASSWORD_FLAG + "([^" + WS + "'\"`;|&<>-][^" + WS
+                                        + "'\"`;|&<>]{7,255})(?![^" + WS + "'\"`;|&<>])",
                                 Pattern.CASE_INSENSITIVE),
                         1,
                         (m, f, s) -> isValidPasswordValue(m, isQuotedAt(f, s), false)));
@@ -1000,6 +1008,20 @@ final class Detectors {
                     pos = Math.max(idx + 1, end);
                 }
             }
+        }
+
+        // A header or assignment can extend a sign-in token past its signature.
+        Set<Integer> tokens = new HashSet<>();
+        for (Hit hit : candidates) {
+            if ("JWT_BEARER".equals(hit.category())) {
+                tokens.add(hit.start());
+            }
+        }
+        if (!tokens.isEmpty()) {
+            candidates.replaceAll(h -> tokens.contains(h.start())
+                            && ("API_KEY".equals(h.category()) || "ENV_SECRET_ASSIGNMENT".equals(h.category()))
+                    ? new Hit("JWT_BEARER", true, h.start(), h.end(), false)
+                    : h);
         }
 
         candidates.sort(

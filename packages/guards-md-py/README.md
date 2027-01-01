@@ -12,7 +12,7 @@ uvx guards-md init
 pipx run guards-md init
 
 # Or install it
-pip install guards-md==1.5.0
+pip install guards-md==1.5.1
 
 # Write a GUARDS.md, and a note in AGENTS.md if there is one
 guards-md init
@@ -28,7 +28,7 @@ your-command | guards-md pipe
 # Look through what is about to be committed
 guards-md pre-commit
 
-# Run the 226 test cases that every language version shares
+# Run the 228 test cases that every language version shares
 guards-md verify-conformance
 ```
 

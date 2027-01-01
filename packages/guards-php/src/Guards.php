@@ -28,7 +28,7 @@ final class GuardsPolicyParseException extends \RuntimeException
  */
 final class Guards
 {
-    public const VERSION = '1.5.0';
+    public const VERSION = '1.5.1';
 
     private const VALID_TOP_KEYS = [
         '$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',
@@ -98,10 +98,20 @@ final class Guards
     private const PEM_END_RE = '~-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----~';
 
     private const PENDING_QUOTED_PWD_RE = '~["\']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:"[^"\r\n]{0,256}|\'[^\'\r\n]{0,256})\z~i';
-    private const PENDING_CLI_PWD_RE = '~--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})(?:"[^"\r\n]{0,256}|\'[^\'\r\n]{0,256})\z~i';
+    private const PASSWORD_FLAG = '(?:--(?!(?:no|without|skip|disable|enable|prompt|ask)[-_.])(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=)';
+    private const PENDING_CLI_PWD_RE = '~' . self::PASSWORD_FLAG . '(?:"[^"\r\n]{0,256}|\'[^\'\r\n]{0,256})\z~i';
     private const PENDING_MYSQL_PWD_RE = '~(?<=[ \t])-p(?:"[^"\r\n]{0,128}|\'[^\'\r\n]{0,128})\z~';
     private const PENDING_URI_RE = '~(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^ \t\r\n\'"]{0,256}\z~i';
-    private const PENDING_JWT_RE = '~(?:^|[ \t\r\n\'"(=,:])(eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2})\z~';
+    private const PENDING_JWT_RE = '~(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?\z~';
+    private const DRAIN_WORD_RE = '~\A[A-Za-z0-9_-]+~';
+    private const DRAIN_BEARER_RE = '~\A[A-Za-z0-9._\~+/=-]+~';
+    // "Basic internationalization" is a heading, and "Bearer settings.service.key" is code.
+    private const READABLE_LOGIN_RE = '~\A(?:[A-Za-z][a-z]+|[A-Za-z_]+(?:\.[A-Za-z_]+)+)\z~';
+    // One character of a value. It ends at white space (Unicode's too), a quote, a comma or a semicolon.
+    // Read byte by byte: with the u flag one broken character anywhere in the text would stop the rule.
+    private const ASSIGNMENT_CHAR = '(?:(?!\xC2\xA0|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]|\xE2\x81\x9F|\xE3\x80\x80|\xEF\xBB\xBF)'
+        . '(?:[^\t-\r \'"`,;\x80-\xFF]|[\xC0-\xFF][\x80-\xBF]*|[\x80-\xBF]))';
+    private const DRAIN_ASSIGNMENT_RE = '~\A' . self::ASSIGNMENT_CHAR . '++~';
     private const ROUTING_CUE_RE = '~(?:routing|aba|rtn|ach|wire|bank)~i';
 
     private const ENV_SECRET_REJECT_LOWER = [
@@ -796,14 +806,18 @@ final class Guards
         $leftLimit = 96;
         $style = (string) ($pr['style'] ?? 'placeholder');
         $counts = [];
-        $pemActive = in_array('PEM_PRIVATE_KEY', self::expandCategories($pr), true);
+        $categories = self::expandCategories($pr);
+        $pemActive = in_array('PEM_PRIVATE_KEY', $categories, true);
+        $jwtActive = in_array('JWT_BEARER', $categories, true);
+        $tokenRoom = 0;
+        $bearerRoom = false;
 
         $leftContext = '';
         $buf = '';
         $utf8Carry = '';
         $drainingPem = false;
         $pemDrainTail = '';
-        $drainingPrefixToken = false;
+        $drain = null;
 
         foreach ($chunks as $rawChunk) {
             $rawStr = (string) $rawChunk;
@@ -815,17 +829,12 @@ final class Guards
                 continue;
             }
 
-            if ($drainingPrefixToken) {
-                $idx = 0;
-                $cLen = strlen($chunk);
-                while ($idx < $cLen && (ctype_alnum($chunk[$idx]) || $chunk[$idx] === '_' || $chunk[$idx] === '-')) {
-                    $idx++;
-                }
-                if ($idx === $cLen) {
+            if ($drain !== null) {
+                $chunk = preg_replace($drain, '', $chunk);
+                if ($chunk === '') {
                     continue;
                 }
-                $drainingPrefixToken = false;
-                $chunk = substr($chunk, $idx);
+                $drain = null;
             }
 
             if ($drainingPem) {
@@ -845,6 +854,13 @@ final class Guards
             }
 
             $buf .= $chunk;
+            $letters = $bearerRoom ? '~\A[A-Za-z0-9._\~+/-]+\z~' : '~\A[A-Za-z0-9_-]+\z~';
+            if (strlen($chunk) < $tokenRoom && preg_match($letters, $chunk) === 1) {
+                $tokenRoom -= strlen($chunk);
+                continue;
+            }
+            $tokenRoom = 0;
+            $bearerRoom = false;
             $safeCut = self::tailStart($buf, $holdback);
             if ($safeCut === 0) {
                 continue;
@@ -897,11 +913,30 @@ final class Guards
                 }
             }
 
+            $tokenStart = strlen($window);
+            if ($jwtActive && preg_match(self::PENDING_JWT_RE, $window, $jwt, PREG_OFFSET_CAPTURE) === 1
+                && $jwt[0][1] >= $base) {
+                $tokenStart = $jwt[0][1];
+                if ($safeCut >= $tokenStart - $base && !isset($jwt[3])) {
+                    if (isset($jwt[2])) {
+                        $tokenRoom = 16384 - strlen($jwt[2][0]);
+                    } elseif (!str_contains($jwt[0][0], '.')) {
+                        $tokenRoom = 8192 - strlen($jwt[1][0]);
+                    }
+                }
+                $safeCut = min($safeCut, $tokenStart - $base);
+            }
+
             $oversizedPrefixEmitted = false;
             foreach ($bufMatches as $m) {
-                if ($m['end'] === strlen($window)) {
-                    if ($m['category'] === 'CUSTOM_DENYLIST' && !empty($m['prefix'])
-                        && $m['end'] - $m['start'] >= $maxToken
+                if ($m['end'] === strlen($window) && $m['start'] < $tokenStart) {
+                    $length = $m['end'] - $m['start'];
+                    if (isset($m['drain']) && $length < $maxToken && $safeCut >= $m['start'] - $base) {
+                        $tokenRoom = $maxToken - $length;
+                        $bearerRoom = $m['drain'] === self::DRAIN_BEARER_RE;
+                    }
+                    if ((isset($m['drain']) || !empty($m['prefix']))
+                        && $length >= $maxToken
                         && self::codePointLength(substr($window, $m['start'])) >= $maxToken) {
                         $prefixLen = $m['start'] - $base;
                         $emitted = '';
@@ -909,10 +944,10 @@ final class Guards
                             $emitted .= self::renderStreamPrefix($buf, $prefixLen, $bufMatches, $base, $style, $counts);
                             $leftContext = self::trimLeftContextUtf8($leftContext . substr($buf, 0, $prefixLen), $leftLimit);
                         }
-                        $sampleMatched = substr($buf, $prefixLen, min(32, strlen($buf) - $prefixLen));
+                        [$sampleMatched] = self::splitCompleteUtf8(substr($buf, $prefixLen, 32));
                         $leftContext = self::trimLeftContextUtf8($leftContext . $sampleMatched, $leftLimit);
                         $emitted .= self::formatTag($m, substr($window, $m['start'], $m['end'] - $m['start']), $style, $counts);
-                        $drainingPrefixToken = true;
+                        $drain = $m['drain'] ?? self::DRAIN_WORD_RE;
                         $buf = '';
                         if ($emitted !== '') {
                             yield $emitted;
@@ -938,12 +973,6 @@ final class Guards
             if (preg_match(self::PENDING_MYSQL_PWD_RE, $window, $pm, PREG_OFFSET_CAPTURE) === 1
                 && $pm[0][1] >= $base && self::hasMysqlContext($window, $pm[0][1])) {
                 $safeCut = min($safeCut, $pm[0][1] - $base);
-            }
-            if (preg_match(self::PENDING_JWT_RE, $window, $pJwt, PREG_OFFSET_CAPTURE) === 1) {
-                $jIdx = $pJwt[1][1];
-                if ($jIdx >= $base && strlen($pJwt[1][0]) <= $maxToken) {
-                    $safeCut = min($safeCut, $jIdx - $base);
-                }
             }
 
             if ($safeCut > 0 && $safeCut < strlen($buf) && !self::isStreamSpace($buf[$safeCut - 1]) && !self::isStreamSpace($buf[$safeCut])) {
@@ -1013,7 +1042,7 @@ final class Guards
             $utf8Carry = '';
         }
 
-        if (!$drainingPem && !$drainingPrefixToken && $buf !== '') {
+        if (!$drainingPem && $drain === null && $buf !== '') {
             $window = $leftContext . $buf;
             $base = strlen($leftContext);
             [$allMatches, ] = self::scanSpans($window, $pr);
@@ -1185,7 +1214,8 @@ final class Guards
                 'category' => 'JWT_BEARER',
                 'secret' => true,
                 'post' => false,
-                're' => '~(?<![A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{10,512}\.eyJ[A-Za-z0-9_-]{10,1024}\.[A-Za-z0-9_-]{10,512})(?![A-Za-z0-9_-])~',
+                're' => '~(?<![A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,})~',
+                'drain' => self::DRAIN_WORD_RE,
                 'group' => 1,
                 'check' => null,
             ],
@@ -1254,10 +1284,20 @@ final class Guards
                 'check' => null,
             ],
             [
-                'category' => 'ENV_SECRET_ASSIGNMENT',
+                'category' => 'API_KEY',
                 'secret' => true,
                 'post' => false,
-                're' => '~(?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["\']?([A-Za-z0-9_./+=-]{12,256})["\']?~',
+                're' => '~(?<![A-Za-z0-9_])(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._\~+/-]{16,}={0,2})(?![A-Za-z0-9_\~+/=-])~',
+                'group' => 1,
+                'check' => 'login',
+                'drain' => self::DRAIN_BEARER_RE,
+            ],
+            [
+                'category' => 'ENV_SECRET_ASSIGNMENT',
+                'drain' => self::DRAIN_ASSIGNMENT_RE,
+                'secret' => true,
+                'post' => false,
+                're' => '~(?<![A-Za-z0-9_])(?:[A-Z0-9_]{1,40}_)?(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET)[ \t]{0,8}=[ \t]{0,8}["\']?(' . self::ASSIGNMENT_CHAR . '{12,}+)["\']?~',
                 'group' => 1,
                 'check' => 'env_secret',
             ],
@@ -1265,7 +1305,7 @@ final class Guards
                 'category' => 'PASSWORD',
                 'secret' => true,
                 'post' => false,
-                're' => '~(?<![A-Za-z0-9_?&-])["\']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}"([^"\r\n]{6,256})"~i',
+                're' => '~(?<![A-Za-z0-9_.?&-])["\']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}"([^"\r\n]{6,256})"~i',
                 'group' => 2,
                 'check' => 'pwd_kv',
             ],
@@ -1273,7 +1313,7 @@ final class Guards
                 'category' => 'PASSWORD',
                 'secret' => true,
                 'post' => false,
-                're' => '~(?<![A-Za-z0-9_?&-])["\']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}\'([^\'\r\n]{6,256})\'~i',
+                're' => '~(?<![A-Za-z0-9_.?&-])["\']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}\'([^\'\r\n]{6,256})\'~i',
                 'group' => 2,
                 'check' => 'pwd_kv',
             ],
@@ -1281,7 +1321,7 @@ final class Guards
                 'category' => 'PASSWORD',
                 'secret' => true,
                 'post' => false,
-                're' => '~(?<![A-Za-z0-9_?&-])["\']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}([^ \t\r\n\'"`,;]{6,256})~i',
+                're' => '~(?<![A-Za-z0-9_.?&-])["\']?([A-Za-z0-9_.-]{0,32}(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}([^ \t\r\n\'"`,;]{6,256})~i',
                 'group' => 2,
                 'check' => 'pwd_kv',
             ],
@@ -1289,7 +1329,7 @@ final class Guards
                 'category' => 'PASSWORD',
                 'secret' => true,
                 'post' => false,
-                're' => '~(?:^|(?<=[ \t\r\n\'"(]))(--(?:password|passwd|passphrase|pwd))(?:=|[ \t]{1,8})(?:"([^"\r\n]{6,256})"|\'([^\'\r\n]{6,256})\'|([^ \t\r\n\'"`;|&<>]{6,256}))~i',
+                're' => '~(?:^|(?<=[ \t\r\n\'"(`]))(' . self::PASSWORD_FLAG . ')(?:"([^"\r\n]{8,256})"|\'([^\'\r\n]{8,256})\'|([^ \t\r\n\'"`;|&<>-][^ \t\r\n\'"`;|&<>]{7,255}(?![^ \t\r\n\'"`;|&<>])))~i',
                 'group' => -1,
                 'check' => 'pwd_val',
             ],
@@ -1489,6 +1529,8 @@ final class Guards
                     $valid = $check($val);
                 } elseif ($check === 'env_secret') {
                     $valid = self::isValidEnvSecretValue($val);
+                } elseif ($check === 'login') {
+                    $valid = self::isValidEnvSecretValue($val) && preg_match(self::READABLE_LOGIN_RE, $val) !== 1;
                 } elseif ($check === 'pwd_kv') {
                     $valid = self::isValidPasswordKv($m[1][0], $val, $text, $m[1][1] + strlen($m[1][0]), $vStart);
                 } elseif ($check === 'pwd_mysql') {
@@ -1517,6 +1559,7 @@ final class Guards
                     'secret' => $rule['secret'],
                     'start' => $vStart,
                     'end' => $vEnd,
+                    'drain' => $rule['drain'] ?? null,
                 ];
                 $pos = $vEnd > $m0Start ? $vEnd : $m0Start + 1;
             }
@@ -1564,6 +1607,22 @@ final class Guards
 
         if ($candidates === []) {
             return [[], $immune];
+        }
+
+        // Keep the sign-in label and the longer end of the two matches.
+        $tokens = [];
+        foreach ($candidates as $i => $hit) {
+            if ($hit['category'] === 'JWT_BEARER') {
+                $tokens[$hit['start']] = $i;
+            }
+        }
+        foreach ($candidates as $i => $hit) {
+            $j = $tokens[$hit['start']] ?? null;
+            if ($j !== null && in_array($hit['category'], ['API_KEY', 'ENV_SECRET_ASSIGNMENT'], true)) {
+                $candidates[$j]['end'] = max($hit['end'], $candidates[$j]['end']);
+                $candidates[$j]['drain'] = $hit['drain'] ?? $candidates[$j]['drain'];
+                unset($candidates[$i]);
+            }
         }
 
         usort($candidates, static function (array $a, array $b): int {
@@ -1690,7 +1749,7 @@ final class Guards
     private static function isValidEnvSecretValue(string $val): bool
     {
         $len = strlen($val);
-        if ($len < 12 || $len > 256) {
+        if ($len < 12) {
             return false;
         }
         if (str_starts_with($val, '$') || isset(self::ENV_SECRET_REJECT_LOWER[strtolower($val)])) {
@@ -1757,7 +1816,7 @@ final class Guards
 
     private static function isValidPasswordKv(string $key, string $val, string $fullText, int $keyEnd, int $valStart): bool
     {
-        if ($key === '' || $key === 'PWD' || $key === 'OLDPWD') {
+        if ($key === '' || $key[0] === '-' || $key[0] === '.' || $key === 'PWD' || $key === 'OLDPWD') {
             return false;
         }
         $lower = strtolower($key);

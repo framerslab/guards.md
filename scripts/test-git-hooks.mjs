@@ -433,7 +433,9 @@ for (const [kind, reason] of [
     fs.writeFileSync(target, withLine);
     if (kind === 'read only') fs.chmodSync(target, 0o555);
   }
-  check('uninstall', p.cli('uninstall'), withLine);
+  const u = p.cli('uninstall');
+  check('uninstall', u, withLine);
+  is(`uninstall ends with ${kind === 'a folder' ? '0, since nothing of ours was there' : '1, since a line of ours stays'}`, u.exit === (kind === 'a folder' ? 0 : 1), u.out);
 });
 
 for (const command of ['set -e; exec true', 'set -e \\\n  -u']) await group(async () => {
@@ -633,6 +635,24 @@ await group(async () => {
   is('install keeps the team command', p.text(pre).includes(own.split('\n')[1]), p.text(pre));
   p.cli('uninstall');
   is('uninstall restores the complete file', p.text(pre) === own, p.text(pre));
+});
+
+await group(async () => {
+  if (process.platform === 'win32' || process.getuid() === 0) return;
+  const p = project('hooks that may not be read or written');
+  p.git('init', '-q');
+  const pre = path.join(p.dir, '.git/hooks/pre-commit');
+  fs.mkdirSync(path.dirname(pre), { recursive: true });
+  fs.writeFileSync(pre, '#!/bin/sh\nexit 0\n');
+  for (const [mode, why] of [[0o200, 'cannot be read'], [0o555, 'cannot be written']]) {
+    fs.chmodSync(pre, mode);
+    const r = p.cli('init', '--hooks', '--git');
+    is(`a hook that ${why} is named with its reason, and the agents are set up`, r.exit === 1 && /pre-commit hook not installed/.test(r.out) && r.out.includes(why) && !/node:/.test(r.out) && fs.existsSync(path.join(p.dir, '.claude/settings.json')), r.out);
+  }
+  fs.chmodSync(pre, 0o200);
+  const off = p.cli('uninstall');
+  is('uninstall says that it could not read the hook, and takes out the rest', off.exit === 1 && /pre-commit could not be read \(EACCES\)/.test(off.out) && !fs.existsSync(path.join(p.dir, '.guards')), off.out);
+  fs.chmodSync(pre, 0o755);
 });
 
 fs.rmSync(root, { recursive: true, force: true });

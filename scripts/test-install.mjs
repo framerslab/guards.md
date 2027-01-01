@@ -38,6 +38,9 @@ const place = (name) => {
   return { home, dir, cli, put, json, has: (rel) => fs.existsSync(path.join(dir, rel)) };
 };
 
+// The JSON in what a command printed, with what it wrote to its error output around it.
+const jsonIn = (out) => JSON.parse(/^\{[\s\S]*?^\}/m.exec(out)?.[0] || '{}');
+
 // PART=2/3 runs every third group of checks, starting with the second, so that the groups can run side by side.
 const [part, parts] = (process.env.PART || '1/1').split('/').map(Number);
 let groups = 0;
@@ -45,6 +48,38 @@ const group = async (checksOf) => {
   groups += 1;
   if ((groups - 1) % parts === part - 1) await checksOf();
 };
+
+// eslint . and prettier --check . read the files that an install writes as well.
+await group(async () => {
+  for (const [name, text] of [['lines', 'dist\n!dist/keep.js\n'], ['last line without an end', 'dist'], ['Windows line ends', 'dist\r\ncoverage\r\n'], ['empty', '']]) {
+    const p = place(`prettier-${name.replace(/\W+/g, '-')}`);
+    fs.mkdirSync(path.join(p.dir, '.git'));
+    p.put('.prettierignore', text);
+    p.cli(p.dir, 'init', '--hooks', '--agent', 'claude,opencode');
+    const now = fs.readFileSync(path.join(p.dir, '.prettierignore'), 'utf8');
+    is(`.prettierignore, ${name}: the files that sync writes again stand in it, above the project's own lines`, /^# guards-md:start\r?\n(?:#.*\r?\n)?\.guards\/\r?\n\.opencode\/plugins\/guards-md-deny-paths\.js\r?\n# guards-md:end\r?\n/.test(now) && now.endsWith(text), now);
+    is(`.prettierignore, ${name}: sync --check has nothing to say`, p.cli(p.dir, 'sync', '--check').exit === 0);
+    fs.writeFileSync(path.join(p.dir, '.prettierignore'), text);
+    is(`.prettierignore, ${name}: sync --check names it when our lines are gone`, /\.prettierignore/.test(p.cli(p.dir, 'sync', '--check').out));
+    p.cli(p.dir, 'sync');
+    const r = p.cli(p.dir, 'uninstall');
+    is(`.prettierignore, ${name}: uninstall gives it back byte for byte`, r.exit === 0 && fs.readFileSync(path.join(p.dir, '.prettierignore'), 'utf8') === text, r.out);
+  }
+  const p = place('prettier-none');
+  fs.mkdirSync(path.join(p.dir, '.git'));
+  const plain = p.cli(p.dir, 'init', '--hooks', '--agent', 'claude');
+  is('no .prettierignore is made', !p.has('.prettierignore') && !/Prettier/.test(plain.out), plain.out);
+  p.put('.prettierrc', '{}\n');
+  is('a project with Prettier and no .prettierignore is told which line keeps it off the check', /\.guards\//.test(/.*Prettier.*/.exec(p.cli(p.dir, 'install-hooks', '--agent', 'claude').out)?.[0] || ''));
+  const check = fs.readFileSync(path.join(p.dir, '.guards/deny-paths-hook.mjs'), 'utf8').split('\n');
+  is('ESLint is kept off the check by a mark that always has something to cover', /^\/\* eslint max-lines: \["error", \d+\] \*\/$/.test(check[1]) && check[2] === '/* eslint-disable */' && Number(/\d+/.exec(check[1])[0]) > 3, check.slice(0, 4).join('\n'));
+  // prettier --write puts empty lines around a comment, and wraps with proseWrap: always.
+  const said = fs.readFileSync(path.join(p.dir, 'AGENTS.md'), 'utf8');
+  for (const [how, text] of [['empty lines', said.replace('\n## Guardrails', '\n\n## Guardrails').replace('\n<!-- guards-md:end', '\n\n<!-- guards-md:end')], ['wrapped lines', said.replace(/ in this repository: do not open them, /, ' in this repository: do not\n  open them, ')]]) {
+    p.put('AGENTS.md', text);
+    is(`a formatter's ${how} in our block of AGENTS.md stay`, text !== said && p.cli(p.dir, 'sync', '--check').exit === 0 && p.cli(p.dir, 'sync').exit === 0 && fs.readFileSync(path.join(p.dir, 'AGENTS.md'), 'utf8') === text);
+  }
+});
 
 await group(async () => {
   const p = place('home');
@@ -435,6 +470,334 @@ await group(async () => {
   }
   p.put('claude', 'x\n');
   is('the value of --agent is no folder', p.cli(p.dir, 'init', '--hooks', '--agent', 'claude').exit === 0);
+});
+
+await group(async () => {
+  // doctor and sync --check after Claude Code could not be set up, or has lost its check.
+  const settings = '.claude/settings.json';
+  const names = (out) => out.replaceAll('\\', '/').includes(settings);
+  const change = (p, work) => fs.writeFileSync(path.join(p.dir, settings), work(fs.readFileSync(path.join(p.dir, settings), 'utf8')));
+  const matcher = (to) => (text) => text.replace(/"matcher": ".*"/, `"matcher": ${JSON.stringify(to)}`);
+  for (const [name, work, why] of [
+    ['deleted', (p) => fs.rmSync(path.join(p.dir, settings)), /is not there/],
+    ['written over', (p) => p.put(settings, '{"model":"opus"}\n'), /does not start the check/],
+    ['broken', (p) => p.put(settings, '{"model":'), /not valid JSON/],
+    ['with a matcher that leaves out Bash', (p) => change(p, matcher('Read|Edit|Write')), /so Bash goes unchecked/],
+    ['with a matcher that leaves out Read', (p) => change(p, matcher('^(Edit|Write|Bash)$')), /so Read goes unchecked/],
+    ['with its hooks switched off', (p) => change(p, (text) => `{ "disableAllHooks": true,${text.slice(text.indexOf('{') + 1)}`), /disableAllHooks/],
+  ]) {
+    const p = place(`lost-${name.replaceAll(' ', '-')}`);
+    p.cli(p.dir, 'init', '--hooks');
+    work(p);
+    for (const args of [['doctor'], ['sync', '--check']]) {
+      const r = p.cli(p.dir, ...args);
+      is(`${args.join(' ')} names Claude Code, the file and the reason when the settings are ${name}`, r.exit === 1 && /Claude Code/.test(r.out) && names(r.out) && why.test(r.out) && !/^OK|PASS/m.test(r.out), r.out);
+      const j = jsonIn(p.cli(p.dir, ...args, '--json').out);
+      is(`${args.join(' ')} --json says so too when the settings are ${name}`, j.ok === false && /claude/.test(JSON.stringify(args[0] === 'doctor' ? j.agents.filter((a) => a.lost) : [...(j.unchecked || []), ...j.skipped])), JSON.stringify(j));
+    }
+  }
+  // init --hooks over settings like these: the JSON has the reason as well, in the same place as that of sync.
+  for (const [name, work, file, why] of [
+    ['hooks switched off', (p) => p.put('.claude/settings.local.json', '{"disableAllHooks":true}\n'), '.claude/settings.local.json', /disableAllHooks/],
+    ['a matcher of Bash alone', (p) => change(p, matcher('Bash')), settings, /so Read, Edit and Write go unchecked/],
+  ]) {
+    const p = place(`init-json-${name.replaceAll(' ', '-')}`);
+    p.cli(p.dir, 'init', '--hooks');
+    is('a whole installation has nothing in unchecked', jsonIn(p.cli(p.dir, 'init', '--hooks', '--json').out).unchecked?.length === 0);
+    work(p);
+    const r = p.cli(p.dir, 'init', '--hooks', '--json');
+    const j = jsonIn(r.out);
+    is(`init --hooks --json gives the agent, the file and the reason with ${name}`, r.exit === 1 && j.ok === false && j.unchecked?.length === 1 && j.unchecked[0].agent === 'claude' && j.unchecked[0].file === file && why.test(j.unchecked[0].reason), r.out);
+  }
+  // An agent that could not be set up in the first place is remembered, and sync tries again.
+  const p = place('never-set-up');
+  p.put(settings, '{\n  // team\n  "model": "opus"\n}\n');
+  is('init ends with 1 when Claude Code could not be set up', p.cli(p.dir, 'init', '--hooks').exit === 1);
+  for (const args of [['doctor'], ['sync', '--check'], ['sync']]) {
+    const r = p.cli(p.dir, ...args);
+    is(`${args.join(' ')} does not call the rest the whole`, r.exit === 1 && /Claude Code/.test(r.out) && names(r.out) && !/^OK|PASS/m.test(r.out), r.out);
+  }
+  p.put(settings, '{\n  "model": "opus"\n}\n');
+  is('once the file is right, sync sets Claude Code up', p.cli(p.dir, 'sync').exit === 0 && p.cli(p.dir, 'doctor').exit === 0 && p.cli(p.dir, 'sync', '--check').exit === 0 && !p.json('.guards/managed.json').notSetUp);
+  // Where sync would leave the settings alone, doctor gives its reason and not the command alone.
+  if (process.platform !== 'win32') {
+    const l = place('settings-that-lead-out');
+    fs.writeFileSync(path.join(l.home, 'claude.json'), '{}\n');
+    fs.mkdirSync(path.join(l.dir, '.claude'));
+    fs.symlinkSync(path.join(l.home, 'claude.json'), path.join(l.dir, settings));
+    l.cli(l.dir, 'init', '--hooks');
+    const says = [l.cli(l.dir, 'doctor'), l.cli(l.dir, 'sync')];
+    is('doctor and sync both say that the settings lead out of the project', says.every((r) => r.exit === 1 && /it leads to .*claude\.json, outside this project/.test(r.out)) && !/To put the check back/.test(says[0].out), says.map((r) => r.out).join('\n'));
+    if (process.getuid() !== 0) {
+      const c = place('settings-that-may-not-be-written');
+      fs.mkdirSync(path.join(c.dir, '.claude'), { mode: 0o555 });
+      c.cli(c.dir, 'init', '--hooks');
+      const r = c.cli(c.dir, 'doctor');
+      const s = c.cli(c.dir, 'sync');
+      fs.chmodSync(path.join(c.dir, '.claude'), 0o755);
+      is('doctor and sync both say that the settings cannot be written', [r, s].every((x) => x.exit === 1 && /it cannot be written \(EACCES\)/.test(x.out)) && !/To put the check back/.test(r.out), `${r.out}\n${s.out}`);
+      is('once they may be, sync does what doctor says', /Put that right, then run npx guards-md sync$/m.test(r.out) && c.cli(c.dir, 'sync').exit === 0 && c.cli(c.dir, 'doctor').exit === 0);
+    }
+  }
+  // Settings that git ignores are not in every checkout. Where they are, they count.
+  const g = place('ignored-settings');
+  spawnSync('git', ['init', '-q'], { cwd: g.dir, env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(g.home, 'none') } });
+  g.put('.gitignore', '.claude/\n');
+  for (const [text, why] of [['{"model":"opus",}\n', /a comma too many/], ['{"model":"opus"}\n', /does not start the check/]]) {
+    g.put(settings, text);
+    if (text.includes(',')) g.cli(g.dir, 'init', '--agent', 'claude,codex');
+    for (const args of [['doctor'], ['sync', '--check']]) {
+      const r = g.cli(g.dir, ...args);
+      is(`${args.join(' ')} does not pass over settings because git ignores them: ${text.trim()}`, r.exit === 1 && names(r.out) && why.test(r.out) && !/^OK|PASS/m.test(r.out), r.out);
+    }
+    const j = jsonIn(g.cli(g.dir, 'sync', '--check', '--json').out);
+    is('and the JSON says so', j.ok === false && j.inSync === false && [...j.skipped, ...j.unchecked].some((s) => s.agent === 'claude' && why.test(s.reason)), JSON.stringify(j));
+  }
+  fs.rmSync(path.join(g.dir, '.claude'), { recursive: true });
+  is('in a checkout without them sync --check has nothing to compare', g.cli(g.dir, 'sync', '--check').exit === 0);
+  // Whoever names other agents has not asked for this one.
+  const q = place('not-asked-for');
+  q.put(settings, '{\n  // team\n  "model": "opus"\n}\n');
+  q.cli(q.dir, 'init', '--agent', 'codex');
+  const d = q.cli(q.dir, 'doctor');
+  is('an agent that nobody asked for is named and is no failure', d.exit === 0 && /Claude Code: has no check here/.test(d.out) && q.cli(q.dir, 'sync', '--check').exit === 0, d.out);
+  // 1.5.0 and older kept no note of an agent that they left out. doctor names its settings file, and what it says to do has to work.
+  const o = place('left-out-by-an-earlier-version');
+  o.put(settings, '{"model":"opus",}\n');
+  o.cli(o.dir, 'init', '--hooks');
+  const { notSetUp, ...older } = o.json('.guards/managed.json');
+  o.put('.guards/managed.json', JSON.stringify(older));
+  const named = o.cli(o.dir, 'doctor');
+  is('doctor names the settings that an earlier version passed over, and init --hooks', notSetUp.join() === 'claude' && /Claude Code: has no check here, and \.claude\/settings\.json cannot be used: it has a comma too many in line 1, .*run npx guards-md init --hooks\./.test(named.out), named.out);
+  o.put(settings, '{"model":"opus"}\n');
+  is('which sets that agent up once the comma is out', o.cli(o.dir, 'init', '--hooks').exit === 0 && JSON.stringify(o.json(settings)).includes('deny-paths-hook') && o.cli(o.dir, 'doctor').exit === 0);
+  // The settings are there, and the check they start is not.
+  const n = place('no-check');
+  n.cli(n.dir, 'init', '--hooks');
+  fs.rmSync(path.join(n.dir, '.guards'), { recursive: true });
+  const m = n.cli(n.dir, 'doctor');
+  is('doctor says that the check itself is missing', m.exit === 1 && /Check: +not installed, and Claude Code, Codex and OpenCode would start it/.test(m.out), m.out);
+});
+
+await group(async () => {
+  // A folder that this user may not open, such as the one a database in Docker keeps its files in. Windows and root have no such folder.
+  if (process.platform === 'win32' || process.getuid() === 0) return;
+  const p = place('folder-of-another-user');
+  p.cli(p.dir, 'init', '--hooks');
+  fs.mkdirSync(path.join(p.dir, 'db/data'), { recursive: true });
+  p.put('web/GUARDS.md', '---\nguards_spec: "1.0"\ndeny_paths: [drafts]\n---\n');
+  fs.chmodSync(path.join(p.dir, 'db/data'), 0);
+  const runs = [['doctor'], ['check'], ['check', '--json'], ['doctor', '--json']].map((args) => [args.join(' '), p.cli(p.dir, ...args)]);
+  fs.chmodSync(path.join(p.dir, 'db/data'), 0o755);
+  for (const [name, r] of runs) is(`${name} passes over a folder that cannot be read, and names it once`, r.exit === 0 && r.out.split('db/data: this folder cannot be read').length === 2 && !/node:/.test(r.out), r.out);
+  is('the rest of the project is read all the same', /Verified 2 GUARDS\.md/.test(runs[1][1].out) && JSON.parse(runs[2][1].out).filesChecked === 2, runs[1][1].out);
+});
+
+await group(async () => {
+  // The folders that the installer makes can be on the list themselves. They count from the first run on.
+  for (const agents of [[], ['--all-agents']]) {
+    const p = place(`list-of-dot-names${agents.join('')}`);
+    p.put('GUARDS.md', '---\nguards_spec: "1.0"\ndeny_paths: [".*"]\n---\n');
+    p.cli(p.dir, 'init', '--hooks', ...agents);
+    const check = p.cli(p.dir, 'sync', '--check');
+    is('a list that closes the folders of the agents is in line after the first run', check.exit === 0, check.out);
+    is('and the second run changes nothing', /Everything was in place already/.test(p.cli(p.dir, 'init', '--hooks', ...agents).out));
+  }
+});
+
+await group(async () => {
+  // doctor asks the check for a closed file and for an open one, whatever the list is.
+  for (const [name, list, says] of [
+    ['the names doctor used to ask for', '["src", "*.txt", "*.sample", "*.md"]', /Check: +works.*Reading src was refused, reading \S+ was let through/],
+    ['every file', '["*"]', /Check: +works.*was refused\. The list closes every file that doctor knows to ask for/],
+  ]) {
+    const p = place(`list-of-${name.replaceAll(' ', '-')}`);
+    p.put('GUARDS.md', `---\nguards_spec: "1.0"\ndeny_paths: ${list}\n---\n`);
+    p.cli(p.dir, 'init', '--hooks');
+    const r = p.cli(p.dir, 'doctor');
+    is(`doctor says that the check works with a list of ${name}`, r.exit === 0 && says.test(r.out), r.out);
+  }
+  const p = place('list-in-src');
+  p.put('src/GUARDS.md', '---\nguards_spec: "1.0"\ndeny_paths: ["*.ts"]\n---\n');
+  p.cli(p.dir, 'init', '--hooks');
+  const r = p.cli(p.dir, 'doctor');
+  is('a list in src counts when doctor looks for an open file there', r.exit === 0 && /reading README\.md was let through/.test(r.out), r.out);
+});
+
+await group(async () => {
+  // What sync prints, what it says in JSON and its exit code are one answer.
+  const p = place('sync-says-one-thing');
+  p.cli(p.dir, 'init', '--hooks');
+  const doc = path.join(p.dir, 'AGENTS.md');
+  const whole = fs.readFileSync(doc, 'utf8');
+  p.put('AGENTS.md', '# Team\n<!-- guards-md:start -->\n');
+  for (const args of [['sync', '--check'], ['sync']]) {
+    const r = p.cli(p.dir, ...args);
+    is(`${args.join(' ')} fails over a broken block in AGENTS.md without counting 0 files`, r.exit === 1 && /AGENTS\.md/.test(r.out) && !/\b0 file|PASS|in place already/.test(r.out), r.out);
+    const j = p.cli(p.dir, ...args, '--json');
+    const said = jsonIn(j.out);
+    is(`${args.join(' ')} --json says false in both places, and why`, j.exit === 1 && said.ok === false && said.inSync === false && /AGENTS\.md/.test(said.warnings.join()), j.out);
+  }
+  if (process.platform !== 'win32' && process.getuid() !== 0) {
+    fs.writeFileSync(doc, whole.replace('## Guardrails', '## Older words'), 'utf8');
+    fs.chmodSync(doc, 0o444);
+    const r = p.cli(p.dir, 'sync');
+    is('a file that could not be written is not in the list of those that were', r.exit === 1 && /AGENTS\.md is left as it is: it cannot be written/.test(r.out) && !/Synced/.test(r.out), r.out);
+    fs.chmodSync(doc, 0o644);
+  }
+  // init passes over a text that is not UTF-8 with a word on it, and so does sync.
+  const q = place('agents-md-in-utf-16');
+  q.put('AGENTS.md', Buffer.from('\uFEFF# Team\r\n', 'utf16le'));
+  const first = q.cli(q.dir, 'init', '--hooks');
+  const check = q.cli(q.dir, 'sync', '--check');
+  is('sync --check passes where init did, and names the file', first.exit === 0 && check.exit === 0 && /AGENTS\.md.*not a text file in UTF-8/.test(check.out) && /PASS/.test(check.out), check.out);
+  is('and its JSON says so', jsonIn(q.cli(q.dir, 'sync', '--check', '--json').out).ok === true);
+});
+
+await group(async () => {
+  // Help after any command, and a word that no command knows.
+  const p = place('help-and-unknown-words');
+  for (const command of ['init', 'discover', 'sync', 'uninstall', 'check', 'doctor', 'names', 'lock', 'unlock', 'install-hooks', 'gate', 'pipe', 'pre-commit', 'commit-msg', 'mcp-server', 'mcp-wrap-config', 'compile', 'catalog', 'convert-guardrails', 'verify-conformance']) {
+    const r = p.cli(p.dir, command, command.length % 2 ? '--help' : '-h');
+    is(`${command} prints the help when it is asked for`, r.exit === 0 && /^Usage:/m.test(r.out), r.out);
+  }
+  is('and does nothing else', fs.readdirSync(p.dir).length === 0, fs.readdirSync(p.dir).join(' '));
+  // pre-commit gets file names, and a file may have any name.
+  for (const args of [['--files', '.env', '-h'], ['--files', '--help', '.env'], ['.env', '-h'], ['--dir', '.', '--files', '.env', '--help']]) {
+    const r = p.cli(p.dir, 'pre-commit', ...args);
+    is(`pre-commit ${args.join(' ')} looks at the files`, r.exit === 1 && /\.env: file path matches GUARDS\.md deny_paths/.test(r.out) && !/^Usage:/m.test(r.out), r.out);
+  }
+  const before = p.cli(p.dir, 'pre-commit', '--dir', '.', '-h', '--files', '.env');
+  is('pre-commit prints the help for a -h in front of the files', before.exit === 0 && /^Usage:/m.test(before.out), before.out);
+  p.put('server.sh', 'echo "got $1" >&2\n');
+  if (process.platform !== 'win32') is('behind mcp-wrap the word belongs to the other program', /got --help/.test(p.cli(p.dir, 'mcp-wrap', '--', 'sh', 'server.sh', '--help').out));
+  const wrong = p.cli(p.dir, 'instal', '--hooks');
+  is('an unknown command is named', wrong.exit === 1 && /Unknown command "instal"/.test(wrong.out), wrong.out);
+  for (const command of ['check', 'names']) {
+    const r = p.cli(p.dir, command, '--jsno');
+    is(`${command} refuses an option it does not know`, r.exit === 1 && r.out.includes(`Unknown option "--jsno" for ${command}`), r.out);
+  }
+  for (const command of ['doctor', 'check', 'sync', 'uninstall', 'discover', 'names', 'install-hooks', 'pipe']) {
+    const r = p.cli(p.dir, command, '--dir', 'nope');
+    is(`${command} says that a folder is not there`, r.exit === 1 && /There is no folder .*nope/.test(r.out), r.out);
+  }
+  // The word behind an option that a command does not have is no folder.
+  for (const [command, option] of [...['uninstall', 'sync', 'doctor', 'check', 'discover'].map((c) => [c, '--agent']), ['gate', '--boundary'], ['pipe', '--colour'], ['install-hooks', '--boundary']]) {
+    const r = p.cli(p.dir, command, option, 'codex');
+    is(`${command} ${option} codex names the option`, r.exit === 1 && r.out.includes(`Unknown option "${option}" for ${command}`) && !/There is no folder/.test(r.out), r.out);
+  }
+});
+
+await group(async () => {
+  // A comment or a comma too many is the usual reason why settings cannot be read. The person reads that first, and in plain words.
+  for (const [what, text, says] of [
+    ['a comment', '{\n  // team\n  "model": "opus"\n}\n', /^Claude Code is not set up\. \.claude.settings\.json is left as it is: it has a comment in line 2, .*Take it out and run this again\.$/m],
+    ['a comma too many', '{\n  "model": "opus",\n}\n', /: it has a comma too many in line 2, .*Take it out and run this again\.$/m],
+  ]) {
+    const p = place(`settings-with-${what.replaceAll(' ', '-')}`);
+    p.put('.claude/settings.json', text);
+    const r = p.cli(p.dir, 'init', '--hooks');
+    is(`${what} is named with its line and what to do`, r.exit === 1 && says.test(r.out) && !/position \d|Expected/.test(r.out), r.out);
+    is('the agent that was left out stands in the first line on what was set up', /^GUARDS\.md is set up for Codex and OpenCode, and not for Claude Code\.$/m.test(r.out), r.out);
+    is('doctor says what to do as well', /Take it out and run npx guards-md sync\./.test(p.cli(p.dir, 'doctor').out));
+    is('the file is as it was', fs.readFileSync(path.join(p.dir, '.claude/settings.json'), 'utf8') === text);
+  }
+  const p = place('failures-first');
+  p.put('.claude/settings.json', '{ // team\n}\n');
+  const env = { ...process.env, PATH: PLAIN_PATH, HOME: p.home, USERPROFILE: p.home, GIT_CONFIG_GLOBAL: path.join(p.home, 'none') };
+  // Both outputs into one file, in the order a terminal shows them.
+  const shown = path.join(p.home, 'shown.txt');
+  const to = fs.openSync(shown, 'w');
+  spawnSync(process.execPath, [CLI, 'init', '--hooks'], { cwd: p.dir, env, stdio: ['ignore', to, to] });
+  fs.closeSync(to);
+  is('what could not be set up is the first thing a person reads', fs.readFileSync(shown, 'utf8').startsWith('Claude Code is not set up.'), fs.readFileSync(shown, 'utf8'));
+});
+
+await group(async () => {
+  // A file that may not be written is found before the first write. The rest is set up, and the file is named in one sentence.
+  if (process.platform === 'win32' || process.getuid() === 0) return;
+  const mode = (p, rel, to) => fs.chmodSync(path.join(p.dir, rel), to);
+  for (const [rel, more, exit] of [['AGENTS.md', [], 0], ['AGENTS.md', ['--link-agents-md'], 1], ['llms.txt', ['--link-llms-txt'], 1], ['.guards/.gitignore', [], 0]]) {
+    const p = place(`read-only-${rel.replaceAll('/', '-')}-${exit}`);
+    const own = rel.startsWith('.guards') ? 'managed.json\n' : '# Team\n';
+    p.put(rel, own);
+    mode(p, rel, 0o444);
+    const plan = p.cli(p.dir, 'init', '--hooks', ...more, '--dry-run');
+    const r = p.cli(p.dir, 'init', '--hooks', ...more);
+    is(`a read-only ${rel} is left alone and named, and the agents are set up${exit ? ', and since it was asked for the run ends with 1' : ''}`, r.exit === exit && r.out.includes(`${rel} is left as it is: it cannot be written`) && !/node:|^ +at /m.test(r.out) && p.has('.guards/managed.json') && p.has('.claude/settings.json') && fs.readFileSync(path.join(p.dir, rel), 'utf8') === own, r.out);
+    is('the preview says so too', plan.exit === exit && plan.out.includes(`${rel} is left as it is: it cannot be written`), plan.out);
+    is('and sync --check is content afterwards', p.cli(p.dir, 'sync', '--check').exit === 0);
+  }
+  const p = place('read-only-note');
+  p.cli(p.dir, 'init', '--agent', 'codex');
+  mode(p, '.guards/managed.json', 0o444);
+  const r = p.cli(p.dir, 'init', '--agent', 'claude');
+  is('without its note nothing is installed, since uninstall would not know it', r.exit === 1 && /managed\.json is left as it is: it cannot be written/.test(r.out) && !p.has('.claude'), r.out);
+  for (const rel of ['.guards/deny-paths-hook.mjs', '.codex/hooks.json']) mode(p, rel, 0o444);
+  is('sync --check writes nothing, so it passes in a read-only copy', p.cli(p.dir, 'sync', '--check').exit === 0);
+  // Without what the note says nobody knows what is installed, or what was there before. So each command stops at it, in one line.
+  const u = place('unreadable-note');
+  u.cli(u.dir, 'init', '--agent', 'codex');
+  mode(u, '.guards/managed.json', 0o200);
+  for (const args of [['init', '--agent', 'claude'], ['init', '--agent', 'claude', '--json'], ['sync'], ['sync', '--check'], ['uninstall'], ['doctor']]) {
+    const said = u.cli(u.dir, ...args);
+    is(`${args.join(' ')} says that the note cannot be read, and ends with 1`, said.exit === 1 && /managed\.json.* cannot be read \(EACCES\)/.test(said.out) && !/node:|^ +at /m.test(said.out) && (args[0] === 'doctor' || said.out.trim().split('\n').length === 1), said.out);
+  }
+  mode(u, '.guards/managed.json', 0o644);
+  is('and none of them wrote anything or took anything out', !u.has('.claude') && u.has('.codex/hooks.json') && u.json('.guards/managed.json').agents.join() === 'codex');
+  is('once it may be read, uninstall does its work', u.cli(u.dir, 'uninstall').exit === 0 && !u.has('.guards') && !u.has('.codex'));
+  const q = place('read-only-folder');
+  mode(q, '.', 0o555);
+  const plain = q.cli(q.dir, 'init');
+  mode(q, '.', 0o755);
+  is('init in a folder that may not be written says so', plain.exit === 1 && /^Nothing was written\./.test(plain.out) && !/node:/.test(plain.out), plain.out);
+});
+
+await group(async () => {
+  // Each of these named a step that does not work, or none at all.
+  const p = place('the-next-step');
+  spawnSync('git', ['init', '-q'], { cwd: p.dir, env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(p.home, 'none') } });
+  p.put('GUARDS.md', '# Our guards\n\nBe careful.\n');
+  for (const args of [['init', '--hooks'], ['check'], ['doctor'], ['sync']]) {
+    const r = p.cli(p.dir, ...args);
+    is(`${args.join(' ')} says what to do with a GUARDS.md that holds no policy`, r.exit !== 0 && /There is no policy in it\..*GUARDS\.md\.bak: npx guards-md init --force/.test(r.out), r.out);
+  }
+  fs.rmSync(path.join(p.dir, 'GUARDS.md'));
+  for (const args of [['init', '--hooks', '--dir', 'nope'], ['lock', '--dir', 'nope']]) {
+    const r = p.cli(p.dir, ...args);
+    is(`${args.join(' ')} says that there is no such folder`, r.exit === 1 && /There is no folder .*nope\.$/m.test(r.out) && !/is a folder inside/.test(r.out) && !p.has('nope'), r.out);
+  }
+  const api = path.join(p.dir, 'packages/my api');
+  fs.mkdirSync(api, { recursive: true });
+  const first = p.cli(api, 'init');
+  is('plain init below the top names the command that works, with the top in it', first.exit === 0 && !/install-hooks/.test(first.out) && /npx guards-md init --hooks .*app["']?$/m.test(first.out), first.out);
+  is('that command does work', p.cli(api, 'init', '--hooks', p.dir).exit === 0);
+  const then = p.cli(api, 'init');
+  is('and once the check is there, it names sync at the top', /The check at the top of this repository reads this file as well/.test(then.out) && then.out.includes('npx guards-md sync ') && p.cli(api, 'sync', p.dir).exit === 0, then.out);
+});
+
+await group(async () => {
+  // A policy whose first line is not a bare --- is still the person's list. init --force would take it out of the file, so nobody is sent there.
+  const policy = 'guards_spec: "1.0"\npii_redaction:\n  deny_paths:\n    - "payroll/**"\n';
+  const p = place('a-policy-that-starts-too-late');
+  for (const [what, text, says, mended] of [
+    ['a space behind the first ---', `--- \n${policy}---\n# G\n`, /Take out the space beside the --- in line 1$/m, `---\n${policy}---\n# G\n`],
+    ['a mark at the start, a tab and CRLF', `\uFEFF---\t\n${policy}---\n`.replaceAll('\n', '\r\n'), /Take out the space beside the --- in line 1$/m, `---\n${policy}---\n`.replaceAll('\n', '\r\n')],
+    ['a title above it', `# Ours\n\n---\n${policy}---\n# G\n`, /Take out everything above the --- in line 3, blank lines too$/m, `---\n${policy}---\n# G\n`],
+    ['a blank line above it', `\n---\n${policy}---\n`, /Take out everything above the --- in line 2, blank lines too$/m, `---\n${policy}---\n`],
+    ['a comment and no first ---', `# Ours\n${policy}---\n# G\n`, /Put a line with --- above the policy, as the first line of the file$/m, `---\n# Ours\n${policy}---\n# G\n`],
+    ['no --- at all', policy, /Put a line with --- above the policy, as the first line of the file$/m, `---\n${policy}---\n`],
+    ['the line ends of an old Mac', `---\n${policy}---\n`.replaceAll('\n', '\r'), /Save the file with the line ends of Linux or Windows$/m, `---\n${policy}---\n`],
+  ]) {
+    p.put('GUARDS.md', text);
+    for (const args of [['check'], ['doctor'], ['sync'], ['init', '--hooks']]) {
+      const r = p.cli(p.dir, ...args);
+      is(`${args.join(' ')} says what to mend in a policy with ${what}, and nothing of a new file`, r.exit !== 0 && says.test(r.out) && !/no policy in it|--force/.test(r.out), r.out);
+    }
+    p.put('GUARDS.md', mended);
+    const then = p.cli(p.dir, 'check', '--json');
+    is(`and once that is done the list counts (${what})`, then.exit === 0 && jsonIn(then.out).policies[0].denyPathsCount === 1, then.out);
+  }
 });
 
 fs.rmSync(root, { recursive: true, force: true });

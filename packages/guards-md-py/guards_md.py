@@ -10,6 +10,7 @@ Uses Python standard library modules only.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import posixpath
@@ -886,47 +887,52 @@ def match_deny_path(file_path: Union[str, bytes], patterns: Sequence[str]) -> bo
 _DOC_STRIPE = "_".join(("sk", "test", "4eC39HqLyjWDarjtT1zdp7dc"))
 _DOC_AWS = "".join(("AKIA", "IOSFODNN7EXAMPLE"))
 
+def _detector(pattern: str, flags: int = 0) -> re.Pattern[str]:
+    # A key can touch a letter in another script.
+    return re.compile(pattern, flags | re.ASCII)
+
+
 _IMMUNE_RES = (
-    re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b", re.I),
-    re.compile(r"\bsha(?:256|384|512)-[A-Za-z0-9+/]{43,88}={0,2}(?![A-Za-z0-9+/=])"),
-    re.compile(r"\b(?:index [0-9a-f]{7,64}\.\.[0-9a-f]{7,64}(?: \d{6})?|commit [0-9a-f]{40})\b", re.I),
-    re.compile(r"@@ -\d{1,7}(?:,\d{1,7})? \+\d{1,7}(?:,\d{1,7})? @@"),
-    re.compile(r"(?<![.\d])(?:v|\^|~|@)?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[A-Za-z0-9.-]{1,32})?(?![.\d])"),
-    re.compile(r"(?<![0-9A-Za-z_=-])(?:[0-9a-f]{40}|[0-9a-f]{64})\b"),
-    re.compile(
+    _detector(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b", re.I),
+    _detector(r"\bsha(?:256|384|512)-[A-Za-z0-9+/]{43,88}={0,2}(?![A-Za-z0-9+/=])"),
+    _detector(r"\b(?:index [0-9a-f]{7,64}\.\.[0-9a-f]{7,64}(?: \d{6})?|commit [0-9a-f]{40})\b", re.I),
+    _detector(r"@@ -\d{1,7}(?:,\d{1,7})? \+\d{1,7}(?:,\d{1,7})? @@"),
+    _detector(r"(?<![.\d])(?:v|\^|~|@)?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[A-Za-z0-9.-]{1,32})?(?![.\d])"),
+    _detector(r"(?<![0-9A-Za-z_=-])(?:[0-9a-f]{40}|[0-9a-f]{64})\b"),
+    _detector(
         r"\b(?:127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)"
         r"|0\.0\.0\.0|192\.0\.2\.(?:25[0-5]|2[0-4]\d|1?\d?\d)"
         r"|198\.51\.100\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|203\.0\.113\.(?:25[0-5]|2[0-4]\d|1?\d?\d))\b"
     ),
-    re.compile(rf"\b(?:YOUR_API_KEY|YOUR_SECRET_KEY|sk-test-example-0000|{re.escape(_DOC_STRIPE)}|{re.escape(_DOC_AWS)})\b"),
+    _detector(rf"\b(?:YOUR_API_KEY|YOUR_SECRET_KEY|sk-test-example-0000|{re.escape(_DOC_STRIPE)}|{re.escape(_DOC_AWS)})\b"),
 )
 
-_SYNTH_RE = re.compile(
+_SYNTH_RE = _detector(
     r"^(?:YOUR[_-]?API[_-]?KEY|YOUR[_-]?SECRET(?:[_-]?KEY)?|YOUR[_-]?TOKEN|sk-test-example-0000|REPLACE[_-]?ME|process\.env\.[\w.]+)$",
     re.I,
 )
-_CODE_EXPR_VALUE_RE = re.compile(
-    r"^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|system\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?://|(?:await|return|typeof|new)[ \t\r\n(]|[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+|[A-Za-z_$][A-Za-z0-9_$.:]*\()",
+_CODE_EXPR_VALUE_RE = _detector(
+    r"^(?:process\.env|import\.meta\.env|os\.environ|os\.getenv|system\.getenv|std::env|\$\{?[A-Za-z_]|<[A-Za-z_]|https?://|(?:await|return|typeof|new)[ \t\r\n(]|[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+(?=$|[ \t]*[;,)\]}])|[A-Za-z_$][A-Za-z0-9_$.:]*\()",
     re.I,
 )
-_SCREAMING_ENV_KEY_RE = re.compile(r"^[A-Z0-9_]*[A-Z][A-Z0-9_]*$")
-_SCREAMING_ENV_CODE_REF_RE = re.compile(
+_SCREAMING_ENV_KEY_RE = _detector(r"^[A-Z0-9_]*[A-Z][A-Z0-9_]*$")
+_SCREAMING_ENV_CODE_REF_RE = _detector(
     r"^(?:process\.env\.|import\.meta\.env\.|os\.environ|os\.getenv\(|std::env::|system\.getenv\()",
     re.I,
 )
-_RUST_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+")
-_CAMEL_IDENT_RE = re.compile(r"[a-z]+(?:[A-Z][a-z]+)+")
-_WIN_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
-_PASSWORD_MASK_RE = re.compile(r"(?:\*+|[xX]+|\.+|\u2022+|_+|-+)")
-_PERCENT_PLACEHOLDER_RE = re.compile(r"%[A-Za-z0-9_]+%")
-_CAMEL_PASSWORD_KEY_RE = re.compile(r"[a-z][A-Za-z0-9]{0,31}(?:Password|Passwd|Passphrase)")
-_SEP_PWD_KEY_RE = re.compile(
+_RUST_PATH_RE = _detector(r"^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+")
+_CAMEL_IDENT_RE = _detector(r"[a-z]+(?:[A-Z][a-z]+)+")
+_WIN_DRIVE_PATH_RE = _detector(r"^[A-Za-z]:[\\/]")
+_PASSWORD_MASK_RE = _detector(r"(?:\*+|[xX]+|\.+|\u2022+|_+|-+)")
+_PERCENT_PLACEHOLDER_RE = _detector(r"%[A-Za-z0-9_]+%")
+_CAMEL_PASSWORD_KEY_RE = _detector(r"[a-z][A-Za-z0-9]{0,31}(?:Password|Passwd|Passphrase)")
+_SEP_PWD_KEY_RE = _detector(
     r"(?:db|database|mysql|postgres|pg|redis|mongo|smtp|ldap|bind|auth|user|admin|root|svc|api)[_.-]pwd"
 )
-_CAMEL_PWD_KEY_RE = re.compile(
+_CAMEL_PWD_KEY_RE = _detector(
     r"(?:db|database|mysql|postgres|pg|redis|mongo|smtp|ldap|bind|auth|user|admin|root|svc|api)Pwd"
 )
-_MYSQL_CLI_CONTEXT_RE = re.compile(
+_MYSQL_CLI_CONTEXT_RE = _detector(
     r"(?:^|[^A-Za-z0-9_])(?:mysql|mysqldump|mysqladmin|mariadb)(?:$|[^A-Za-z0-9_])",
     re.I,
 )
@@ -1000,10 +1006,20 @@ _IBAN_COUNTRY_LENGTHS: Dict[str, int] = {
     "SK": 24, "SI": 19, "ES": 24, "SD": 18, "SE": 24, "CH": 21, "TN": 24, "TR": 26,
     "UA": 29, "AE": 23, "GB": 22, "VA": 22, "VG": 24,
 }
-_PEM_BEGIN_RE = re.compile(r"-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----")
-_PEM_END_RE = re.compile(r"-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----")
-_PENDING_JWT_RE = re.compile(r"(?:^|[\s\"'`(=,:])(eyJ[A-Za-z0-9_-]{0,512}(?:\.[A-Za-z0-9_-]{0,1024}){0,2})$")
-_PENDING_URI_RE = re.compile(
+_PEM_BEGIN_RE = _detector(r"-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----")
+_PEM_END_RE = _detector(r"-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----")
+_PENDING_JWT_RE = _detector(r"(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?\Z")
+_AFTER_BEARER_RE = _detector(r"\b(?:Bearer|Basic)[ \t]{1,8}\Z")
+_AFTER_SECRET_NAME_RE = _detector(
+    r"(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)"
+    r"[\"']?[ \t]{0,16}[:=][ \t]{0,16}[\"']?\Z"
+)
+_CLI_PASSWORD = (
+    r"(?:^|(?<=[ \t\r\n'\"(`]))(?:--(?!(?:no|without|skip|disable|enable|prompt|ask)[-_.])"
+    r"(?:[A-Za-z0-9]+[-_.]){0,4}(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})"
+    r"|-D[A-Za-z0-9_.-]{1,48}\.(?:password|passwd|passphrase|pwd)=)"
+)
+_PENDING_URI_RE = _detector(
     r"(?:^|[\s\"'`(=,])((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^\s'\"]{0,300})$",
     re.I,
 )
@@ -1086,7 +1102,7 @@ def _extract_valid_iban_end(text: str, start: int) -> Optional[int]:
             prev_space = False
             if len(alnum_chars) == expected_len:
                 end_pos = i + 1
-                if end_pos < len(text) and text[end_pos].isalnum():
+                if end_pos < len(text) and text[end_pos].isascii() and text[end_pos].isalnum():
                     return None
                 return end_pos if _is_valid_iban("".join(alnum_chars)) else None
         elif ch == " " and not prev_space and len(alnum_chars) >= 4:
@@ -1105,7 +1121,7 @@ def _is_valid_ssn(val: str, full_text: str = "", start: int = 0) -> bool:
         a, g, s = (int(p) for p in parts)
     elif len(val) == 9 and val.isdigit():
         left = full_text[max(0, start - 32) : start]
-        if not re.search(r"\b(?:ssn|social[ \t]+security(?:[ \t]+number)?)\b[ \t:=#-]{0,12}$", left, re.I):
+        if not re.search(r"\b(?:ssn|social[ \t]+security(?:[ \t]+number)?)\b[ \t:=#-]{0,12}$", left, re.I | re.ASCII):
             return False
         a, g, s = int(val[:3]), int(val[3:5]), int(val[5:9])
     else:
@@ -1248,7 +1264,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PEM_PRIVATE_KEY",
         True,
         "pre",
-        re.compile(_PEM_BEGIN_RE.pattern + r".*?(?:" + _PEM_END_RE.pattern + r"|\Z)", re.DOTALL),
+        _detector(_PEM_BEGIN_RE.pattern + r".*?(?:" + _PEM_END_RE.pattern + r"|\Z)", re.DOTALL),
         None,
         None,
     ),
@@ -1256,7 +1272,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "ANTHROPIC_KEY",
         True,
         "pre",
-        re.compile(r"\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b"),
+        _detector(r"\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b"),
         None,
         None,
     ),
@@ -1264,65 +1280,65 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "OPENAI_KEY",
         True,
         "pre",
-        re.compile(r"\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b"),
+        _detector(r"\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b"),
         None,
         lambda m, _f, _s, _m2: not _SYNTH_RE.match(m),
     ),
-    ("GITHUB_PAT", True, "pre", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b"), None, None),
-    ("AWS_KEY", True, "pre", re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b"), None, lambda m, _f, _s, _m2: m != _DOC_AWS),
+    ("GITHUB_PAT", True, "pre", _detector(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b"), None, None),
+    ("AWS_KEY", True, "pre", _detector(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b"), None, lambda m, _f, _s, _m2: m != _DOC_AWS),
     (
         "AWS_KEY",
         True,
         "pre",
-        re.compile(
+        _detector(
             r"[\"']?\b(?:aws_secret_access_key|aws_session_token|SecretAccessKey)\b[\"']?[ \t]{0,16}[:=][ \t]{0,16}[\"']?([A-Za-z0-9+/=_-]{24,512})[\"']?",
             re.I,
         ),
         1,
         lambda m, _f, _s, _m2: _is_valid_env_secret_value(m),
     ),
-    ("GCP_API_KEY", True, "pre", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), None, None),
-    ("STRIPE_KEY", True, "pre", re.compile(r"\b(?:sk_live|rk_live|sk_test|rk_test|whsec)_[A-Za-z0-9]{16,120}\b"), None, lambda m, _f, _s, _m2: m != _DOC_STRIPE),
+    ("GCP_API_KEY", True, "pre", _detector(r"\bAIza[0-9A-Za-z_-]{35}\b"), None, None),
+    ("STRIPE_KEY", True, "pre", _detector(r"\b(?:sk_live|rk_live|sk_test|rk_test|whsec)_[A-Za-z0-9]{16,120}\b"), None, lambda m, _f, _s, _m2: m != _DOC_STRIPE),
     (
         "SLACK_TOKEN",
         True,
         "pre",
-        re.compile(
+        _detector(
             r"\bxox[abprs]-[0-9A-Za-z-]{16,120}\b|https://hooks\.slack\.com/services/T[A-Z0-9]{8,12}/B[A-Z0-9]{8,12}/[A-Za-z0-9]{20,40}\b"
         ),
         None,
         None,
     ),
-    ("NPM_TOKEN", True, "pre", re.compile(r"\bnpm_[A-Za-z0-9]{30,60}\b"), None, None),
-    ("SENDGRID_KEY", True, "pre", re.compile(r"\bSG\.[A-Za-z0-9_-]{16,40}\.[A-Za-z0-9_-]{30,64}\b"), None, None),
-    ("HUGGINGFACE_TOKEN", True, "pre", re.compile(r"\bhf_[A-Za-z0-9]{24,64}\b"), None, None),
-    ("DOCKER_PAT", True, "pre", re.compile(r"\bdckr_pat_[A-Za-z0-9_-]{24,64}\b"), None, None),
-    ("DIGITALOCEAN_TOKEN", True, "pre", re.compile(r"\bdop_v1_[a-f0-9]{64}\b"), None, None),
+    ("NPM_TOKEN", True, "pre", _detector(r"\bnpm_[A-Za-z0-9]{30,60}\b"), None, None),
+    ("SENDGRID_KEY", True, "pre", _detector(r"\bSG\.[A-Za-z0-9_-]{16,40}\.[A-Za-z0-9_-]{30,64}\b"), None, None),
+    ("HUGGINGFACE_TOKEN", True, "pre", _detector(r"\bhf_[A-Za-z0-9]{24,64}\b"), None, None),
+    ("DOCKER_PAT", True, "pre", _detector(r"\bdckr_pat_[A-Za-z0-9_-]{24,64}\b"), None, None),
+    ("DIGITALOCEAN_TOKEN", True, "pre", _detector(r"\bdop_v1_[a-f0-9]{64}\b"), None, None),
     (
         "TWILIO_KEY",
         True,
         "pre",
-        re.compile(r"\bSK[0-9a-f]{32}\b"),
+        _detector(r"\bSK[0-9a-f]{32}\b"),
         None,
-        lambda _m, f, s, _m2: bool(re.search(r"\btwilio\b", f[max(0, s - 48) : s + 48], re.I)),
+        lambda _m, f, s, _m2: bool(re.search(r"\btwilio\b", f[max(0, s - 48) : s + 48], re.I | re.ASCII)),
     ),
     (
         "DATABASE_URI",
         True,
         "pre",
-        re.compile(
+        _detector(
             r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|https?)://[^:\s'\"/@]{1,64}:[^\s'\"/@]{8,128}@[^\s'\"`<>]{3,200}",
             re.I,
         ),
         None,
         None,
     ),
-    ("JWT_BEARER", True, "pre", re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,512}\.eyJ[A-Za-z0-9_-]{6,1024}\.[A-Za-z0-9_-]{16,512}(?![A-Za-z0-9_-])"), None, None),
+    ("JWT_BEARER", True, "pre", _detector(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,}"), None, None),
     (
         "API_KEY",
         True,
         "pre",
-        re.compile(
+        _detector(
             r"\b(?:glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b"
         ),
         None,
@@ -1332,7 +1348,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "API_KEY",
         True,
         "pre",
-        re.compile(r"\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?![A-Za-z0-9._~+/=-])"),
+        _detector(r"\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9._~+/=-])"),
         1,
         lambda m, _f, _s, _m2: _is_valid_env_secret_value(m),
     ),
@@ -1340,8 +1356,8 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "ENV_SECRET_ASSIGNMENT",
         True,
         "pre",
-        re.compile(
-            r"[\"']?\b[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)\b[\"']?[ \t]{0,16}[:=][ \t]{0,16}[\"']?([^\s'\"`,;]{12,256})[\"']?"
+        _detector(
+            r"[\"']?\b[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)\b[\"']?[ \t]{0,16}[:=][ \t]{0,16}[\"']?([^\s'\"`,;]{12,})[\"']?"
         ),
         1,
         lambda m, _f, _s, _m2: _is_valid_env_secret_value(m),
@@ -1350,7 +1366,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PASSWORD",
         True,
         "pre",
-        re.compile(
+        _detector(
             r'(?<![A-Za-z0-9_.?&-])["\']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}"([^"\r\n]{8,256})"',
             re.I,
         ),
@@ -1361,7 +1377,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PASSWORD",
         True,
         "pre",
-        re.compile(
+        _detector(
             r"(?<![A-Za-z0-9_.?&-])[\"']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?(?:password|passwd|passphrase|pwd))[\"']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}'([^'\r\n]{8,256})'",
             re.I,
         ),
@@ -1372,7 +1388,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PASSWORD",
         True,
         "pre",
-        re.compile(
+        _detector(
             r"(?<![A-Za-z0-9_.?&-])[\"']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?(?:password|passwd|passphrase|pwd))[\"']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}([^ \t\r\n\x0b\x0c'\"`,;]{8,256})",
             re.I,
         ),
@@ -1383,8 +1399,8 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PASSWORD",
         True,
         "pre",
-        re.compile(
-            r'(?:^|(?<=[ \t\r\n\'"(]))--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})"([^"\r\n]{8,256})"',
+        _detector(
+            _CLI_PASSWORD + r'"([^"\r\n]{8,256})"',
             re.I,
         ),
         1,
@@ -1394,8 +1410,8 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PASSWORD",
         True,
         "pre",
-        re.compile(
-            r"(?:^|(?<=[ \t\r\n'\"(]))--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})'([^'\r\n]{8,256})'",
+        _detector(
+            _CLI_PASSWORD + r"'([^'\r\n]{8,256})'",
             re.I,
         ),
         1,
@@ -1405,8 +1421,9 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PASSWORD",
         True,
         "pre",
-        re.compile(
-            r"(?:^|(?<=[ \t\r\n'\"(]))--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})([^ \t\r\n\x0b\x0c'\"`;|&<>]{8,256})",
+        _detector(
+            _CLI_PASSWORD + r"([^ \t\r\n\x0b\x0c'\"`;|&<>-][^ \t\r\n\x0b\x0c'\"`;|&<>]{7,255})"
+            r"(?![^ \t\r\n\x0b\x0c;|&<>'\"`])",
             re.I,
         ),
         1,
@@ -1416,7 +1433,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PASSWORD",
         True,
         "pre",
-        re.compile(r'(?<=[ \t])-p"([^"\r\n]{8,128})"'),
+        _detector(r'(?<=[ \t])-p"([^"\r\n]{8,128})"'),
         1,
         _validate_password_p2b,
     ),
@@ -1424,7 +1441,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PASSWORD",
         True,
         "pre",
-        re.compile(r"(?<=[ \t])-p'([^'\r\n]{8,128})'"),
+        _detector(r"(?<=[ \t])-p'([^'\r\n]{8,128})'"),
         1,
         _validate_password_p2b,
     ),
@@ -1432,7 +1449,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PASSWORD",
         True,
         "pre",
-        re.compile(
+        _detector(
             r"(?<=[ \t])-p([^ \t\r\n\x0b\x0c'\"`;|&<>-][^ \t\r\n\x0b\x0c'\"`;|&<>]{7,127})"
         ),
         1,
@@ -1442,7 +1459,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PASSWORD",
         True,
         "pre",
-        re.compile(
+        _detector(
             r"[?&](?:password|passwd|passphrase|pwd)=([^&# \t\r\n\x0b\x0c'\"`<>]{8,256})",
             re.I,
         ),
@@ -1453,7 +1470,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "CREDIT_CARD",
         False,
         "post",
-        re.compile(r"(?<![\dA-Za-z_-])(?:\d[ -]?){13,18}\d(?![\dA-Za-z_-])"),
+        _detector(r"(?<![\dA-Za-z_-])(?:\d[ -]?){13,18}\d(?![\dA-Za-z_-])"),
         None,
         lambda m, _f, _s, _m2: (lambda d: not re.match(r"^1[6-9]\d{11}$", d) and _is_valid_luhn(d))(re.sub(r"\D", "", m)),
     ),
@@ -1461,7 +1478,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "IBAN",
         False,
         "post",
-        re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9 ]{11,38}"),
+        _detector(r"\b[A-Z]{2}\d{2}[A-Z0-9 ]{11,38}"),
         None,
         None,
     ),
@@ -1469,31 +1486,31 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "ROUTING_NUMBER",
         False,
         "post",
-        re.compile(r"(?<!\d)(\d{9})(?!\d)"),
+        _detector(r"(?<!\d)(\d{9})(?!\d)"),
         None,
-        lambda m, f, s, _m2: bool(re.search(r"\b(?:routing|aba|rtn|wire|ach|bank)\b", f[max(0, s - 36) : s], re.I)) and _is_valid_aba(m),
+        lambda m, f, s, _m2: bool(re.search(r"\b(?:routing|aba|rtn|wire|ach|bank)\b", f[max(0, s - 36) : s], re.I | re.ASCII)) and _is_valid_aba(m),
     ),
     (
         "TIN_EIN",
         False,
         "post",
-        re.compile(r"\b(\d{2}-\d{7})\b"),
+        _detector(r"\b(\d{2}-\d{7})\b"),
         None,
-        lambda m, f, s, _m2: m[:2] in _VALID_EIN_PREFIXES and bool(re.search(r"\b(?:ein|tin|tax\s*id|employer\s*id|fein)\b", f[max(0, s - 48) : s], re.I)),
+        lambda m, f, s, _m2: m[:2] in _VALID_EIN_PREFIXES and bool(re.search(r"\b(?:ein|tin|tax\s*id|employer\s*id|fein)\b", f[max(0, s - 48) : s], re.I | re.ASCII)),
     ),
     (
         "NPI",
         False,
         "post",
-        re.compile(r"(?<!\d)([12]\d{9})(?!\d)"),
+        _detector(r"(?<!\d)([12]\d{9})(?!\d)"),
         None,
-        lambda m, f, s, _m2: bool(re.search(r"\b(?:npi|provider\s*(?:id|number|#))\b", f[max(0, s - 32) : s], re.I)) and _is_valid_npi(m),
+        lambda m, f, s, _m2: bool(re.search(r"\b(?:npi|provider\s*(?:id|number|#))\b", f[max(0, s - 32) : s], re.I | re.ASCII)) and _is_valid_npi(m),
     ),
     (
         "MRN",
         False,
         "post",
-        re.compile(r"\b(?:mrn|medical[ \t]+record(?:[ \t]+number|[ \t]+id)?|patient[ \t]+id)[ \t]{0,4}[:#-]?[ \t]{0,8}([A-Z]{0,3}\d{5,12})\b", re.I),
+        _detector(r"\b(?:mrn|medical[ \t]+record(?:[ \t]+number|[ \t]+id)?|patient[ \t]+id)[ \t]{0,4}[:#-]?[ \t]{0,8}([A-Z]{0,3}\d{5,12})\b", re.I),
         1,
         None,
     ),
@@ -1501,7 +1518,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "SSN",
         False,
         "post",
-        re.compile(r"(?<![\dA-Za-z-])(?:\d{3}[-\s]\d{2}[-\s]\d{4}|\d{9})(?![\dA-Za-z-])"),
+        _detector(r"(?<![\dA-Za-z-])(?:\d{3}[-\s]\d{2}[-\s]\d{4}|\d{9})(?![\dA-Za-z-])"),
         None,
         lambda m, f, s, _m2: _is_valid_ssn(m, f, s),
     ),
@@ -1509,17 +1526,17 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "EMAIL",
         False,
         "post",
-        re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,16}\b"),
+        _detector(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,16}\b"),
         None,
-        lambda m, f, s, _m2: not re.search(r"@(?:example\.(?:com|org|net)|localhost|test\.local)$", m, re.I)
+        lambda m, f, s, _m2: not re.search(r"@(?:example\.(?:com|org|net)|localhost|test\.local)$", m, re.I | re.ASCII)
         and not (m.lower().startswith("git@") and f[s + len(m) : s + len(m) + 1] == ":")
-        and not re.search(r"@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)$", m, re.I),
+        and not re.search(r"@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)$", m, re.I | re.ASCII),
     ),
     (
         "PHONE",
         False,
         "post",
-        re.compile(r"(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-.\s][2-9]\d{2}[-.\s]\d{4}(?!\d)"),
+        _detector(r"(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-.\s][2-9]\d{2}[-.\s]\d{4}(?!\d)"),
         None,
         None,
     ),
@@ -1527,7 +1544,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "IP_ADDRESS",
         False,
         "post",
-        re.compile(r"(?<![.\dA-Za-z])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![.\dA-Za-z])"),
+        _detector(r"(?<![.\dA-Za-z])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![.\dA-Za-z])"),
         None,
         None,
     ),
@@ -1535,7 +1552,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "MAC_ADDRESS",
         False,
         "post",
-        re.compile(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b"),
+        _detector(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b"),
         None,
         None,
     ),
@@ -1543,7 +1560,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "DATE_OF_BIRTH",
         False,
         "post",
-        re.compile(r"\b(?:dob|date[ \t]{1,4}of[ \t]{1,4}birth|born(?:[ \t]{1,4}on)?)[ \t]{0,4}[:=-]?[ \t]{0,8}(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4})\b", re.I),
+        _detector(r"\b(?:dob|date[ \t]{1,4}of[ \t]{1,4}birth|born(?:[ \t]{1,4}on)?)[ \t]{0,4}[:=-]?[ \t]{0,8}(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4})\b", re.I),
         1,
         None,
     ),
@@ -1551,23 +1568,23 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PASSPORT",
         False,
         "post",
-        re.compile(r"\bpassport(?:[ \t]{0,4}(?:no\.?|number|#|id))?[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9]{6,12})\b", re.I),
+        _detector(r"\bpassport(?:[ \t]{0,4}(?:no\.?|number|#|id))?[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9]{6,12})\b", re.I),
         1,
-        lambda m, _f, _s, _m2: bool(re.search(r"\d{4,}", m)),
+        lambda m, _f, _s, _m2: bool(re.search(r"\d{4,}", m, re.ASCII)),
     ),
     (
         "DRIVERS_LICENSE",
         False,
         "post",
-        re.compile(r"\b(?:driver'?s?[ \t]{1,4}license|dl(?:[ \t]{0,4}#|[ \t]{0,4}no\.?)?)[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9-]{6,16})\b", re.I),
+        _detector(r"\b(?:driver'?s?[ \t]{1,4}license|dl(?:[ \t]{0,4}#|[ \t]{0,4}no\.?)?)[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9-]{6,16})\b", re.I),
         1,
-        lambda m, _f, _s, _m2: bool(re.search(r"\d{4,}", m)),
+        lambda m, _f, _s, _m2: bool(re.search(r"\d{4,}", m, re.ASCII)),
     ),
     (
         "STREET_ADDRESS",
         False,
         "post",
-        re.compile(r"\b\d{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\.?(?:[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?\b"),
+        _detector(r"\b\d{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\.?(?:[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?\b"),
         None,
         None,
     ),
@@ -1575,7 +1592,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "SOCIAL_HANDLE",
         False,
         "post",
-        re.compile(r"\b(?:https?://(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|tiktok\.com|linkedin\.com/in)/[A-Za-z0-9_.-]{2,40}|u/[A-Za-z0-9_-]{3,24})\b"),
+        _detector(r"\b(?:https?://(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|tiktok\.com|linkedin\.com/in)/[A-Za-z0-9_.-]{2,40}|u/[A-Za-z0-9_-]{3,24})\b"),
         None,
         None,
     ),
@@ -1583,22 +1600,22 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "CRYPTO_ADDRESS",
         False,
         "post",
-        re.compile(r"\b(?:bc1[ac-hj-np-z02-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40})\b"),
+        _detector(r"\b(?:bc1[ac-hj-np-z02-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40})\b"),
         None,
-        lambda m, f, s, _m2: bool(re.search(r"\b(?:eth|ethereum|wallet|address|crypto|usdc|usdt)\b", f[max(0, s - 48) : s + 48], re.I)) if m.startswith("0x") else True,
+        lambda m, f, s, _m2: bool(re.search(r"\b(?:eth|ethereum|wallet|address|crypto|usdc|usdt)\b", f[max(0, s - 48) : s + 48], re.I | re.ASCII)) if m.startswith("0x") else True,
     ),
 )
 
 
-_PENDING_PWD_P1_RE = re.compile(
+_PENDING_PWD_P1_RE = _detector(
     r'(?<![A-Za-z0-9_.?&-])["\']?((?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?(?:password|passwd|passphrase|pwd))["\']?[ \t]{0,16}(?::=|=|:)[ \t]{0,16}(?:"([^"\r\n]*)|\'([^\'\r\n]*))$',
     re.I,
 )
-_PENDING_PWD_P2A_RE = re.compile(
-    r'(?:^|(?<=[ \t\r\n\'"(]))--(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})(?:"([^"\r\n]*)|\'([^\'\r\n]*))$',
+_PENDING_PWD_P2A_RE = _detector(
+    _CLI_PASSWORD + r'(?:"([^"\r\n]*)|\'([^\'\r\n]*))$',
     re.I,
 )
-_PENDING_PWD_P2B_RE = re.compile(
+_PENDING_PWD_P2B_RE = _detector(
     r'(?<=[ \t])-p(?:"([^"\r\n]*)|\'([^\'\r\n]*))$',
 )
 
@@ -1728,6 +1745,12 @@ def _scan_deterministic(
             if m.group(0) not in allowed:
                 candidates.append(_Match("CUSTOM_DENYLIST", True, m.start(), m.end(), is_prefix))
 
+    # Keep the sign-in label even when a header or assignment includes a suffix.
+    tokens = {m.start for m in candidates if m.category == "JWT_BEARER"}
+    for i, m in enumerate(candidates):
+        if m.start in tokens and m.category in ("API_KEY", "ENV_SECRET_ASSIGNMENT"):
+            candidates[i] = m._replace(category="JWT_BEARER")
+
     candidates.sort(key=lambda c: (not c.secret, -(c.end - c.start), c.start))
     kept: List[_Match] = []
     for cand in candidates:
@@ -1846,6 +1869,8 @@ class StreamRedactor:
         self._eff_max_block = min(self._eff_holdback, resolved_max_block)
         self._left_context = ""
         self._buf = ""
+        self._token_room = 0
+        self._bearer_room = False
         self._drain_mode: Optional[str] = None
         self._drain_tail = ""
 
@@ -1932,6 +1957,13 @@ class StreamRedactor:
                 self._drain_tail = ""
             else:
                 return ""
+        elif self._drain_mode in ("bearer", "assignment"):
+            stop = r"[^A-Za-z0-9._~+/=-]" if self._drain_mode == "bearer" else r"[\s'\"\x60,;]"
+            stop_m = re.search(stop, chunk, re.ASCII)
+            if not stop_m:
+                return ""
+            chunk = chunk[stop_m.start():]
+            self._drain_mode = None
         elif self._drain_mode in ("token", "identifier"):
             stop = r"[^A-Za-z0-9_-]" if self._drain_mode == "identifier" else r"[\s\"'`<>()\[\]{},;]"
             stop_m = re.search(stop, chunk)
@@ -1943,6 +1975,13 @@ class StreamRedactor:
                 return ""
 
         self._buf += chunk
+        # No new decision is possible until a dot, a separator or the part limit.
+        letters = r"[A-Za-z0-9._~+/-]+" if self._bearer_room else r"[A-Za-z0-9_-]+"
+        if len(chunk) < self._token_room and re.fullmatch(letters, chunk):
+            self._token_room -= len(chunk)
+            return ""
+        self._token_room = 0
+        self._bearer_room = False
         if len(self._buf) < self._eff_holdback:
             return ""
         win = self._left_context + self._buf
@@ -1974,15 +2013,30 @@ class StreamRedactor:
             self._buf = ""
             return "".join(emitted)
 
+        pending = _PENDING_JWT_RE.search(win) if self._jwt_active else None
+        token_start = len(win)
+        if pending and pending.start() >= base:
+            token_start = pending.start()
+            if safe_cut >= token_start - base and pending[3] is None:
+                if pending[2] is not None:
+                    self._token_room = 16384 - len(pending[2])
+                elif "." not in pending[0]:
+                    self._token_room = 8192 - len(pending[1])
+            safe_cut = min(safe_cut, token_start - base)
+
         oversized_hit: Optional[_Match] = None
         for m in buf_matches:
-            if m.end == len(win):
+            if m.end == len(win) and m.start < token_start:
                 if m.category == "CUSTOM_DENYLIST" and not m.is_prefix:
                     continue
                 # A PEM block ends at its footer, never at a token separator.
                 if m.category != "PEM_PRIVATE_KEY" and m.end - m.start >= self._eff_max_token:
                     oversized_hit = m
                     break
+                if m.category in ("JWT_BEARER", "API_KEY") and safe_cut >= m.start - base:
+                    self._bearer_room = bool(_AFTER_BEARER_RE.search(win[max(0, m.start - 96):m.start]))
+                    if self._bearer_room or m.category == "JWT_BEARER":
+                        self._token_room = self._eff_max_token - (m.end - m.start)
                 safe_cut = min(safe_cut, m.start - base)
 
         if oversized_hit is not None:
@@ -1997,11 +2051,18 @@ class StreamRedactor:
             emitted.append(
                 _replacement(category, oversized_hit.secret, win[start:], self._style, self._style_counts)
             )
-            if category == "DATABASE_URI":
+            left = win[max(0, start - 96):start]
+            if category in ("JWT_BEARER", "API_KEY") and _AFTER_BEARER_RE.search(left):
+                self._drain_mode = "bearer"
+            elif category == "JWT_BEARER":
+                self._drain_mode = "assignment" if _AFTER_SECRET_NAME_RE.search(left) else "identifier"
+            elif category == "ENV_SECRET_ASSIGNMENT":
+                self._drain_mode = "assignment"
+            elif category == "DATABASE_URI":
                 self._drain_mode = "uri"
             elif category == "CUSTOM_DENYLIST":
                 self._drain_mode = "identifier"
-            elif category in ("ENV_SECRET_ASSIGNMENT", "PASSWORD"):
+            elif category == "PASSWORD":
                 if start > 0 and win[start - 1] == '"':
                     self._drain_mode = "env_val_double"
                 elif start > 0 and win[start - 1] == "'":
@@ -2044,27 +2105,6 @@ class StreamRedactor:
                             return "".join(emitted)
                     elif pq_len <= pq_max_len:
                         safe_cut = min(safe_cut, max(0, pq_match_start - base))
-
-        if self._jwt_active:
-            jwt_p = _PENDING_JWT_RE.search(win)
-            if jwt_p and jwt_p.group(1):
-                start = len(win) - len(jwt_p.group(1))
-                if start >= base:
-                    if len(jwt_p.group(1)) > self._eff_max_token:
-                        emitted = []
-                        prefix_len = start - base
-                        if prefix_len > 0:
-                            piece = self._render_buf_prefix(prefix_len, buf_matches, base)
-                            if piece:
-                                emitted.append(piece)
-                        emitted.append(self._drained("JWT_BEARER", win[start:]))
-                        self._drain_mode = "token"
-                        self._left_context = (self._left_context + self._buf[:prefix_len])[
-                            -self._eff_left:
-                        ]
-                        self._buf = ""
-                        return "".join(emitted)
-                    safe_cut = min(safe_cut, start - base)
 
         if self._uri_active:
             uri_p = _PENDING_URI_RE.search(win)
@@ -2112,6 +2152,8 @@ class StreamRedactor:
             tail = self._buf
             self._buf = ""
             return tail
+        self._token_room = 0
+        self._bearer_room = False
         if self._buf and self._drain_mode is None:
             win = self._left_context + self._buf
             base = len(self._left_context)
@@ -2183,7 +2225,7 @@ async def guard_async_stream(
 
 def convert_guardrails_md(source_markdown: str) -> str:
     """Convert a legacy GUARDRAILS.md document into a valid GUARDS.md 1.0 file."""
-    norm = source_markdown.replace("\r\n", "\n")
+    norm = (source_markdown[1:] if source_markdown.startswith("\ufeff") else source_markdown).replace("\r\n", "\n")
     mode = "enforce"
     extra_deny: List[str] = []
     body = norm.strip()
@@ -2449,6 +2491,7 @@ AGENTS_MD_FENCE_END = "<!-- guards-md:end -->"
 
 AGENTS_MD_LINK_BLOCK = (
     "<!-- guards-md:start -->\n"
+    "<!-- guards-md writes this block. Put your own lines below its end. -->\n"
     "## Guardrails\n\n"
     "- Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this repository: do not open them, and do not print what is in them.\n"
     "- Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.agents/hooks.json`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.\n"
@@ -2456,9 +2499,63 @@ AGENTS_MD_LINK_BLOCK = (
     "<!-- guards-md:end -->\n"
 )
 
+# What stood between the marks before: a row for each earlier version, the last one first, with the SHA-256 of each line, shortened.
+# guards-md.mjs has the same rows.
+_EARLIER_BLOCKS = (
+    ("912452e7a8d72e14", "e3c9458fb881fbb5", "af4046c1d4625c11", "901a411e44cd9a0a"),
+    ("912452e7a8d72e14", "ac02a7a4f40eb4a8", "e9ca3aa1e77fa387", "47cd6e388fb03eb3"),
+    ("912452e7a8d72e14", "ac02a7a4f40eb4a8", "a68afa4dea5ba5d6", "47cd6e388fb03eb3"),
+    ("912452e7a8d72e14", "c690964e8023ff3e", "1a1fcf3648f40c1f", "c12a232506b0f389"),
+    ("912452e7a8d72e14", "1bbdd5e1a663ad03", "cde9c14b0e1c7e55", "2a2a09ecc9c81993", "917e67a74b5ac362", "84548ab9cf407ee7"),
+    ("912452e7a8d72e14", "023c700bc18c0a06", "21260b99f7451742", "2a65a3ba9487ddbf", "a384c048d2523cf4", "84548ab9cf407ee7"),
+)
 
-def insert_or_update_early_fence(existing_text: str) -> str:
-    """Insert or update the canonical GUARDS.md HTML-fenced block near the top of AGENTS.md."""
+
+def _own_lines_in_block(inside: Sequence[str]) -> List[str]:
+    """Return the lines between the marks that a person put there.
+
+    Ours are the lines of one version of the block, the one it has the most of, and each of them once. A formatter may have wrapped them.
+    """
+
+    def line_sum(part: Sequence[str]) -> str:
+        said = re.sub(r"^[*+] ", "- ", re.sub(r"\s+", " ", " ".join(part)).strip())
+        return hashlib.sha256(said.encode("utf-8")).hexdigest()[:16]
+
+    marks = (AGENTS_MD_FENCE_START, AGENTS_MD_FENCE_END)
+    now = tuple(line_sum([line]) for line in AGENTS_MD_LINK_BLOCK.split("\n") if line and line not in marks)
+    parts: List[List[str]] = []  # a heading, an entry or a paragraph, with the lines it goes on over
+    for i, line in enumerate(inside):
+        starts = re.match(r"\s*(?:#|[-*+] |>|\||```|~~~|<!--|[0-9]+\. )", line) is not None
+        if i == 0 or starts or not line.strip() or not inside[i - 1].strip():
+            parts.append([line])
+        else:
+            parts[-1].append(line)
+    sums = [[line_sum(part[: n + 1]) for n in range(len(part))] for part in parts]
+    ours: Dict[int, int] = {}  # a part, and how many of its lines the line of ours takes up
+    for version in (now, *_EARLIER_BLOCKS):
+        found: Dict[int, int] = {}
+        below = -1
+        for one in reversed(version):
+            at = [i for i, said in enumerate(sums) if i not in found and one in said]
+            if at:
+                # Of two with the same words, ours is the one in front of our next line, or else the first.
+                below = max((i for i in at if i < below), default=at[0])
+                found[below] = sums[below].index(one) + 1
+        if len(found) > len(ours):
+            ours = found
+    own = [line for i, part in enumerate(parts) for line in part[ours.get(i, 0) :]]
+    while own and not own[0].strip():
+        own.pop(0)
+    while own and not own[-1].strip():
+        own.pop()
+    return own
+
+
+def insert_or_update_early_fence(existing_text: str, moved: Optional[List[str]] = None) -> str:
+    """Insert or update the canonical GUARDS.md HTML-fenced block near the top of AGENTS.md.
+
+    The block is written anew as a whole. Lines that a person put into it go below it, and into ``moved``.
+    """
     has_bom = existing_text.startswith("\ufeff")
     raw_body = existing_text[1:] if has_bom else existing_text
     nl = "\r\n" if "\r\n" in raw_body else "\n"
@@ -2516,6 +2613,12 @@ def insert_or_update_early_fence(existing_text: str) -> str:
 
     if len(starts) == 1:
         s0, e0 = starts[0], ends[0]
+        own = _own_lines_in_block(lines[s0 + 1 : e0])
+        if own:
+            if moved is not None:
+                moved.extend(line for line in own if line.strip())
+            rest = lines[e0 + 1 :]
+            lines = lines[: e0 + 1] + [""] + own + ([""] if rest and rest[0].strip() else []) + rest
         fenced_slice = "\n".join(lines[s0 : e0 + 1])
         has_prior_h2 = any(h < s0 for h in h2_outside_fence)
         is_legacy_bottom = (
@@ -2608,6 +2711,24 @@ def _write_text_atomic(dest_path: Path, content: str, existing_mode: Optional[in
         raise
 
 
+def _replace_policy(guards_path: Path, text: str) -> Optional[Path]:
+    """Write a new GUARDS.md. The bytes of the old one are kept beside it, and the name of that copy is returned."""
+    old = guards_path.read_bytes()
+    if old.replace(b"\r\n", b"\n") == text.encode("utf-8"):
+        return None
+    n = 1
+    while True:
+        copy = guards_path.with_name(guards_path.name + (".bak" if n == 1 else f".bak-{n}"))
+        try:
+            with open(copy, "xb") as fh:
+                fh.write(old)
+            break
+        except FileExistsError:
+            n += 1
+    guards_path.write_text(text, encoding="utf-8")
+    return copy
+
+
 def _cmd_py_init(args: Sequence[str]) -> int:
     target_dir = Path.cwd()
     link_agents_md = False
@@ -2670,6 +2791,7 @@ def _cmd_py_init(args: Sequence[str]) -> int:
     agents_dest_path = agents_path
     agents_existing_mode: Optional[int] = None
     agents_action: Optional[Tuple[str, str]] = None
+    moved: List[str] = []
     if not no_link_agents_md:
         agents_is_link = os.path.islink(str(agents_path))
         agents_exists = agents_is_link or agents_path.exists()
@@ -2703,7 +2825,7 @@ def _cmd_py_init(args: Sequence[str]) -> int:
             with open(agents_dest_path, "r", encoding="utf-8", newline="") as fh:
                 existing_agents = fh.read()
             try:
-                next_agents = insert_or_update_early_fence(existing_agents)
+                next_agents = insert_or_update_early_fence(existing_agents, moved)
             except ValueError as exc:
                 sys.stderr.write(f"{exc}\n")
                 return 1
@@ -2716,10 +2838,20 @@ def _cmd_py_init(args: Sequence[str]) -> int:
         target_dir.mkdir(parents=True, exist_ok=True)
 
     guards_path = target_dir / "GUARDS.md"
-    if guards_path.exists() and not force:
-        print(f"GUARDS.md already exists at {guards_path} (pass --force to overwrite)")
+    there = os.path.lexists(str(guards_path))
+    if there and not force:
+        print(f"GUARDS.md already exists at {guards_path} (--force writes it new, and keeps the old one beside it)")
+    elif there and not guards_path.is_file():
+        sys.stderr.write(f"{guards_path} is not a file. Move it away and run this again\n")
+        return 1
+    elif there and Path(os.path.realpath(str(target_dir))) not in Path(os.path.realpath(str(guards_path))).parents:
+        sys.stderr.write(f"{guards_path} is a link that leads out of this folder, so it is left as it is\n")
+        return 1
     elif dry_run:
-        print(f"[dry-run] Would write {guards_path}")
+        print(f"[dry-run] Would write {guards_path}" + (" and keep the old one beside it" if there else ""))
+    elif there:
+        copy = _replace_policy(guards_path, CANONICAL_GUARDS_MD)
+        print(f"Wrote {guards_path}. The old one is kept as {copy}" if copy else f"{guards_path} says what a new one would say")
     else:
         guards_path.write_text(CANONICAL_GUARDS_MD, encoding="utf-8")
         print(f"Wrote {guards_path}")
@@ -2729,10 +2861,14 @@ def _cmd_py_init(args: Sequence[str]) -> int:
         if dry_run:
             verb = "Would write" if kind == "create" else "Would update"
             print(f"[dry-run] {verb} {agents_path}")
+            if moved:
+                print(f"[dry-run] Your own text inside the block that guards-md writes would go below it: {moved[0].strip()}{' ...' if len(moved) > 1 else ''}")
         else:
             _write_text_atomic(agents_dest_path, next_content, agents_existing_mode)
             verb = "Wrote" if kind == "create" else "Updated"
             print(f"{verb} {agents_path}")
+            if moved:
+                print(f"Your own text stood inside the block that guards-md writes, and stands below it now: {moved[0].strip()}{' ...' if len(moved) > 1 else ''}")
 
     return 0
 
@@ -3600,7 +3736,7 @@ def _cmd_py_mcp_server(args: Sequence[str], server_name: str = "guards-md") -> i
                     "result": {
                         "protocolVersion": req_ver or "2024-11-05",
                         "capabilities": {"tools": {"listChanged": False}},
-                        "serverInfo": {"name": server_name, "version": "1.5.0"},
+                        "serverInfo": {"name": server_name, "version": "1.5.1"},
                     },
                 }, framing)
             continue
@@ -3768,26 +3904,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if bin_base.startswith("create-"):
         if args and args[0] in ("-h", "--help"):
-            print(f"{bin_base} v1.5.0 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
+            print(f"{bin_base} v1.5.1 (GUARDS.md 1.0 Python project initializer)\n\nUsage:\n  {bin_base} [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]")
             return 0
         if args and args[0] in ("-v", "--version"):
-            print("1.5.0")
+            print("1.5.1")
             return 0
         forward = args[1:] if args and args[0] == "init" else args
         return _cmd_py_init(forward)
 
     if "mcp" in bin_base:
         if args and args[0] in ("-v", "--version"):
-            print("1.5.0")
+            print("1.5.1")
             return 0
         if (args and args[0] in ("-h", "--help")) or (not args and sys.stdin.isatty()):
-            print(f"{bin_base} v1.5.0 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
+            print(f"{bin_base} v1.5.1 (GUARDS.md 1.0 Python stdio MCP server)\n\nUsage:\n  {bin_base} [--server] [--dir <path>]")
             return 0
         return _cmd_py_mcp_server(args, server_name=bin_base)
 
     if not args or args[0] in ("-h", "--help"):
         print(
-            "guards-md v1.5.0 (Python standard-library CLI)\n\n"
+            "guards-md v1.5.1 (Python standard-library CLI)\n\n"
             "Usage:\n"
             "  guards-md init [dir] [--dir <path>] [--link-agents-md] [--no-link-agents-md] [--force] [--dry-run]\n"
             "  guards-md check [dir] [--json]\n"
@@ -3800,7 +3936,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     cmd, rest = args[0], args[1:]
     if cmd in ("-v", "--version"):
-        print("1.5.0")
+        print("1.5.1")
         return 0
     if cmd == "init":
         return _cmd_py_init(rest)

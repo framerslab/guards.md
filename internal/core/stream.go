@@ -9,10 +9,12 @@ import (
 )
 
 var (
-	pendingJWTRe    = regexp.MustCompile("(?:^|[ \\t\\r\\n\\v\\f\"'`(=,:])(eyJ[A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]*){0,2})$")
+	pendingJWTRe    = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(eyJ([A-Za-z0-9_-]*)(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]*)(\.[A-Za-z0-9_-]{0,15})?)?)?)$`)
+	afterBearerRe   = regexp.MustCompile(`\b(?:Bearer|Basic)[ \t]{1,8}$`)
+	afterSecretRe   = regexp.MustCompile(`(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)["']?[ \t]{0,16}[:=][ \t]{0,16}["']?$`)
 	pendingURIRe    = regexp.MustCompile("(?i)(?:^|[ \\t\\r\\n\\v\\f\"'`(=,])((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?)://[^ \\t\\r\\n\\v\\f'\"]*)$")
 	pendingPwdP1Re  = regexp.MustCompile("[\"']?([A-Za-z0-9_.-]{0,32}(?i:password|passwd|passphrase|pwd))[\"']?[ \\t]{0,16}(?::=|=|:)[ \\t]{0,16}(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$")
-	pendingPwdP2aRe = regexp.MustCompile("(--(?i:password|passwd|passphrase|pwd))(?:=|[ \\t]{1,8})(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$")
+	pendingPwdP2aRe = regexp.MustCompile(passwordFlag + "(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$")
 	pendingPwdP2bRe = regexp.MustCompile("(-p)(?:\"([^\"\\r\\n]*)|'([^'\\r\\n]*))$")
 	partialANSIRe   = regexp.MustCompile(`\x1b(?:\[[0-9;]*)?$`)
 )
@@ -123,6 +125,8 @@ type StreamRedactor struct {
 	stripANSI   bool
 	pemActive   bool
 	jwtActive   bool
+	tokenRoom   int
+	bearerRoom  bool
 	uriActive   bool
 	pwdActive   bool
 	leftContext []rune
@@ -425,9 +429,15 @@ func (s *StreamRedactor) applyDrain(incoming []rune) ([]rune, bool) {
 			}
 		}
 		return nil, true
-	case "custom_ident":
+	case "custom_ident", "bearer", "assignment":
 		for i, r := range incoming {
-			if !isCustomIdentRune(r) {
+			keep := isCustomIdentRune(r)
+			if s.drainMode == "bearer" {
+				keep = keep || strings.ContainsRune("._~+/=", r)
+			} else if s.drainMode == "assignment" {
+				keep = !strings.ContainsRune(" \t\r\n\v\f'\"`,;", r)
+			}
+			if !keep {
 				s.drainMode = ""
 				s.drainTail = nil
 				return incoming[i:], false
@@ -565,6 +575,20 @@ func (s *StreamRedactor) Push(chunk string) string {
 	}
 
 	s.buf = append(s.buf, incomingRunes...)
+	if len(incomingRunes) < s.tokenRoom {
+		for _, r := range incomingRunes {
+			if !isCustomIdentRune(r) && !(s.bearerRoom && strings.ContainsRune(".~+/", r)) {
+				s.tokenRoom = 0
+				break
+			}
+		}
+		if s.tokenRoom > 0 {
+			s.tokenRoom -= len(incomingRunes)
+			return ""
+		}
+	}
+	s.tokenRoom = 0
+	s.bearerRoom = false
 	open := -1
 	if s.pemActive {
 		open = openPEMStart(s.buf)
@@ -607,8 +631,35 @@ func (s *StreamRedactor) Push(chunk string) string {
 		return out.String()
 	}
 
+	// Go limits counted repetitions, so check the two parts here as in the full rule.
+	tokenStart := len(winRunes)
+	if s.jwtActive {
+		for tail := winStr; len(tail) > 0; {
+			loc := pendingJWTRe.FindStringSubmatchIndex(tail)
+			if loc == nil {
+				break
+			}
+			first, second := loc[5]-loc[4], loc[7]-loc[6]
+			start := len(winRunes) - (loc[3] - loc[2])
+			if start >= base && first <= 8192 && second <= 16384 {
+				tokenStart = start
+				if safeCut >= start-base && loc[8] < 0 {
+					if loc[6] >= 0 {
+						s.tokenRoom = 16384 - second
+					} else if loc[5] == loc[3] {
+						s.tokenRoom = 8192 - first
+					}
+				}
+				safeCut = min(safeCut, start-base)
+				break
+			}
+			// An overlong first part can be followed by a new token.
+			tail = tail[loc[5]:]
+		}
+	}
+
 	for _, rm := range bufMatches {
-		if rm.endRune == len(winRunes) {
+		if rm.endRune == len(winRunes) && rm.startRune < tokenStart {
 			// Only the block limit above may start a PEM drain.
 			if rm.match.Category == "PEM_PRIVATE_KEY" {
 				continue
@@ -617,14 +668,30 @@ func (s *StreamRedactor) Push(chunk string) string {
 			if !canGrow {
 				continue
 			}
-			if rm.endRune-rm.startRune >= s.effMaxToken {
+			length := rm.endRune - rm.startRune
+			cat := rm.match.Category
+			left := winStr[max(0, rm.match.Start-96):rm.match.Start]
+			bearer := (cat == "JWT_BEARER" || cat == "API_KEY") && afterBearerRe.MatchString(left)
+			if length < s.effMaxToken && safeCut >= rm.startRune-base && (bearer || cat == "JWT_BEARER") {
+				s.tokenRoom = s.effMaxToken - length
+				s.bearerRoom = bearer
+			}
+			if length >= s.effMaxToken {
 				prefixLen := rm.startRune - base
 				var out strings.Builder
 				if prefixLen > 0 {
 					out.WriteString(s.renderPrefix(prefixLen, bufMatches, base))
 				}
 				out.WriteString(FormatTag(rm.match, rm.rawValue, s.scanOpts.Style, s.styleCounts))
-				s.drainMode = drainModeForCategory(rm.match.Category)
+				s.drainMode = drainModeForCategory(cat)
+				switch {
+				case bearer:
+					s.drainMode = "bearer"
+				case cat == "ENV_SECRET_ASSIGNMENT" || (cat == "JWT_BEARER" && afterSecretRe.MatchString(left)):
+					s.drainMode = "assignment"
+				case cat == "JWT_BEARER":
+					s.drainMode = "custom_ident"
+				}
 				if s.drainMode == "env_val" && rm.startRune > 0 {
 					if winRunes[rm.startRune-1] == '"' {
 						s.drainMode = "env_val_double"
@@ -688,34 +755,6 @@ func (s *StreamRedactor) Push(chunk string) string {
 					if holdCut < safeCut {
 						safeCut = holdCut
 					}
-				}
-			}
-		}
-	}
-
-	if s.jwtActive {
-		if loc := pendingJWTRe.FindStringSubmatchIndex(winStr); loc != nil && loc[2] >= 0 {
-			jwtToken := winStr[loc[2]:loc[3]]
-			jwtRunes := utf8.RuneCountInString(jwtToken)
-			startRune := len(winRunes) - jwtRunes
-			if startRune >= base {
-				if jwtRunes > s.effMaxToken {
-					prefixLen := startRune - base
-					var out strings.Builder
-					if prefixLen > 0 {
-						out.WriteString(s.renderPrefix(prefixLen, bufMatches, base))
-					}
-					out.WriteString(FormatTag(Match{Category: "JWT_BEARER", IsSecret: true}, jwtToken, s.scanOpts.Style, s.styleCounts))
-					s.drainMode = "token"
-					s.drainTail = nil
-					if prefixLen > 0 {
-						s.leftContext = appendTrimTailRunes(s.leftContext, s.buf[:prefixLen], s.effLeft)
-					}
-					s.buf = s.buf[:0]
-					return out.String()
-				}
-				if startRune-base < safeCut {
-					safeCut = startRune - base
 				}
 			}
 		}
@@ -788,6 +827,7 @@ func (s *StreamRedactor) Push(chunk string) string {
 
 // Flush finalizes any buffered trailing runes at end-of-stream and resets pending buffer state.
 func (s *StreamRedactor) Flush() string {
+	s.tokenRoom = 0
 	if s.stripANSI && s.ansiCarry != "" {
 		cleaned := StripANSISGR(s.ansiCarry)
 		s.ansiCarry = ""

@@ -296,6 +296,67 @@ assert_true(one_pass.include?(git_sha), "Git SHA preserved")
 assert_true(one_pass.include?(uuid), "UUID preserved")
 assert_true(one_pass.include?("127.0.0.1"), "Loopback IP preserved")
 
+def test_long_sign_in_tokens_and_keys_in_pieces
+  check = lambda do |text, expected|
+    assert_equal(expected, GuardsMd.redact_one_pass(text), "one pass")
+    [1, 4, 16, 64].each do |size|
+      assert_equal(expected, GuardsMd.guard_stream(split_chunks(text, size)).to_a.join, "pieces of #{size}")
+    end
+  end
+  token = nil
+  [1300, 3000, 9000].each do |length|
+    token = "eyJ" + "Ab3_-Z.eyJ" + "z9P_" * (length / 4) + "." + "V7w_" * 4
+    check.call("[#{token}].", "[[JWT_BEARER_REDACTED]].")
+  end
+  check.call("Bearer #{token}.+/==, ok", "Bearer [JWT_BEARER_REDACTED], ok")
+  check.call("AUTH_TOKEN=#{token}=; ok", "AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok")
+  check.call("eyJ" + "Ab3_-Z.eyJz9P_Q7." + "a" * 683 + ".", "[JWT_BEARER_REDACTED].")
+  check.call("Bearer " + "Xy3_" * 100, "Bearer [API_KEY_REDACTED]")
+  check.call("Basic " + "Q7+/" * 600 + "==; ok", "Basic [API_KEY_REDACTED]; ok")
+  key = "sk-" + "proj-" + "Ab3Z" * 10
+  check.call("密钥是#{key}は#{key}é", "密钥是[OPENAI_KEY_REDACTED]は[OPENAI_KEY_REDACTED]é")
+  check.call("--db-password S3cret" + "Passw0rd", "--db-password [PASSWORD_REDACTED]")
+  check.call("--no-password file" + "name.txt", "--no-password filename.txt")
+  check.call("--skip.password=file" + "name.txt", "--skip.password=filename.txt")
+
+  header = "eyJ" + "eyJ" * 2730 + "-Z"
+  body = ".eyJ" + "z9P_" * 4096
+  signature = "." + "V7w_" * 4
+  assert_equal("[JWT_BEARER_REDACTED]", GuardsMd.redact_one_pass(header + body + signature), "both limits")
+  ["-" + token, header + "x" + body + signature, header + body + "x" + signature].each do |text|
+    assert_equal(text, GuardsMd.redact_one_pass(text), "outside the token rule")
+  end
+  check.call(token.chop, token.chop)
+end
+
+test_long_sign_in_tokens_and_keys_in_pieces
+
+def test_long_assignment_in_pieces
+  parts = ["ACCESS_TOKEN=" + "Az7_" * 600, "~Final42, done"]
+  text = parts.join
+  expected = "ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED], done"
+  assert_equal(expected, GuardsMd.redact_one_pass(text), "one pass")
+  assert_equal(expected, GuardsMd.guard_stream([text]).to_a.join, "one piece")
+  assert_equal(expected, GuardsMd.guard_stream(parts).to_a.join, "cut before tilde")
+  [1, 16, 64].each do |size|
+    assert_equal(expected, GuardsMd.guard_stream(split_chunks(text, size)).to_a.join, "pieces of #{size}")
+  end
+  # Raw bytes, as Net::HTTP returns them, and a space from Japanese text.
+  raw = "Z\u00fcrich ACCESS_TOKEN=#{"Az7_" * 5}~x, ok".b
+  clean = "Z\u00fcrich ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED], ok".b
+  assert_equal(clean, GuardsMd.redact_one_pass(raw), "raw bytes")
+  assert_equal(clean, GuardsMd.guard_stream([raw]).to_a.join, "raw bytes in a stream")
+  wide = "ACCESS_TOKEN=#{"Az7_" * 5}\u3000next"
+  assert_equal("ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED]\u3000next", GuardsMd.redact_one_pass(wide), "wide space")
+end
+
+test_long_assignment_in_pieces
+
+["Basic internationalization", "Basic settings.service.key", "Bearer process.env.ACCESS_TOKEN"].each do |text|
+  assert_equal(text, GuardsMd.redact_one_pass(text), "words and code behind Basic and Bearer")
+  assert_equal(text, GuardsMd.guard_stream(split_chunks(text, 3)).to_a.join, "the same in pieces")
+end
+
 streamed_yield = +""
 GuardsMd.guard_stream(split_chunks(sample, 3), policy: parsed) { |piece| streamed_yield << piece }
 assert_equal(one_pass, streamed_yield, "3-char guard_stream yield equivalence")
@@ -379,6 +440,36 @@ assert_equal(
   .github/hooks/pre.sh .git/hooks/pre-commit guards.lock
 ].each do |prot|
   assert_true(GuardsMd.match_deny_path?(prot, GuardsMd::SELF_PROTECTED_PATTERNS), "#{prot} self-protected")
+end
+
+# init --force keeps the old file byte for byte. Neither of these is UTF-8, and the second one finds the first name taken.
+Dir.mktmpdir("guards-rb-force") do |tmp|
+  base = File.join(tmp, "app")
+  Dir.mkdir(base)
+  policy = File.join(base, "GUARDS.md")
+  force = lambda do
+    out = StringIO.new
+    [GuardsMd::CLI.run(["init", "--dir", base, "--force"], stdout: out, stderr: out), out.string]
+  end
+  { "GUARDS.md.bak" => "# Caf\xE9\r\n".b, "GUARDS.md.bak-2" => "\xFF\xFE#\x00".b }.each do |name, old|
+    File.binwrite(policy, old)
+    rc, out = force.call
+    assert_equal(0, rc, "init --force exit code")
+    assert_equal(old, File.binread(File.join(base, name)), "old policy kept as #{name}")
+    assert_equal(GuardsMd::CANONICAL_GUARDS_MD, File.read(policy, encoding: "UTF-8"), "new policy written")
+    assert_true(out.include?(name), "output names #{name}")
+  end
+  assert_equal(0, force.call[0], "init --force over the same policy")
+  assert_equal("# Caf\xE9\r\n".b, File.binread(File.join(base, "GUARDS.md.bak")), "first copy untouched")
+  assert_true(!File.exist?(File.join(base, "GUARDS.md.bak-3")), "no copy of a policy that says the same")
+  unless Gem.win_platform?
+    outside = File.join(tmp, "team.md")
+    File.write(outside, "# Team\n")
+    File.delete(policy)
+    File.symlink(outside, policy)
+    assert_equal(1, force.call[0], "init --force refuses a link out of the folder")
+    assert_equal("# Team\n", File.read(outside), "file outside untouched")
+  end
 end
 
 # CLI init + check + symlink loop protection + ancestor policy merge in Dir.mktmpdir

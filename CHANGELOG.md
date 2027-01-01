@@ -1,5 +1,56 @@
 # Changelog
 
+## 1.5.1, 1 January 2027
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Where an agent was left out then, such as Claude Code because of a comment or a comma too many in `.claude/settings.json`, take that out and run `npx guards-md@latest init --hooks` once more, with the same `--agent` if you gave one: earlier versions kept no note of it for `sync` to go by. `doctor` names such a file.
+
+**Everyday commands that were refused go through.**
+
+- **The first `.env` of a fresh clone.** `npm install && cp .env.example .env` and `git clone ... && cd ... && cp .env.example .env` were refused, because the check thought of the `.env` that the line makes. They go through as long as there is no `.env`. So does the same copy in an `if` or behind `test -f .env ||` when it cannot run.
+- **Words that only look like files.** A search pattern, a label or the name of a test is no file: `git diff -I 'item.key'`, `node --test --test-name-pattern='event.key'`, `pytest -k test_invalid_rsa_signature`.
+
+**`git clean -fdx` is refused when it would delete a closed file** that git has no copy of, such as `.env`. The message names the `-e` that keeps it. A folder that two patterns close, such as `dist/secrets`, can't be deleted as a build folder any more. `git log -pw`, `-pU5` and `-pS KEY` count as printing a patch.
+
+**Long sign-in tokens are found in every language.** A token with many groups in it, or signed with a 4096-bit key, came out whole. So did a long value behind `Bearer`, and the end of a long value behind `ACCESS_TOKEN=` in JavaScript, Ruby, PHP, .NET and Elixir. In Python a key that touched a letter outside ASCII, such as a Chinese one, was not found at all. Ruby, PHP, .NET and Elixir know `Bearer` and `Basic` now. Two new shared cases hold every language to it.
+
+**The JavaScript library and `mcp-guards` find more, and lose less.**
+
+- **Passwords in objects.** `{ password: '...' }` went through in tool calls, tool output, memory records, requests and answers, while the same data as text was caught. A value is now read together with its name, and the names of fields are looked through too. Labels and messages stay, such as `{ labels: { password: 'Mot de passe' } }`, and so does a passphrase of several words.
+- **Closed files in MCP calls.** `mcp-guards` knew 14 argument names. It now refuses a closed file under any name that holds a path, in a list, in JSON text and in an address such as `file:///.../.env`. In a command it refuses what plainly opens the file, such as `cat .env` or `cp .env x`. It does not follow a command further, as the check for coding agents does. A call that only searches for `.env` or writes about it goes through. `guardToolCall` reads arguments that arrive as text and uses the same search.
+- **Everything a server sends.** `mcp-guards` also looks through prompts, log lines, progress, and what a server asks the model or the person. Names of tools, schemas and pictures stay as they are.
+- **Long whole numbers.** `mcp-guards` and the guarded fetch rounded every whole number over 2^53, such as the id of a message, also when there was nothing to take out. They pass as they were written now. Node 18 and 20 cannot do that, so there they are still rounded.
+- **Ordinary text stays.** `256 512 1024` became a phone number, `3 files in Google Drive` a street address, and the address npm writes for a Git dependency lost its host. Three groups of digits with only spaces between them need a word such as `phone` or `call` near them now.
+- **The order of an answer.** A refusal or a thought that came in the same event as the end of an answer was given out end first.
+- **Answers that are cut off.** When an answer of the OpenAI Responses API failed or reached its limit, its last event repeated the whole text unread.
+- **Text about keys.** An answer that mentioned the first line of a private key lost everything behind it. Now only a key is taken out, also from a web page, a coloured terminal or a log with a prefix in front of each line.
+- **More addresses.** `redis://:password@host`, `postgresql+psycopg2://` and short host names, and keys of OpenRouter.
+- **Long lists.** 40,000 lines with an e-mail address took 24 seconds on our machine and take less than one.
+
+C++ has the same rules for text, except for the one about keys: it still takes out everything behind the first line of a key.
+
+**Your own text stays when the tool writes beside it.**
+
+- A line that you add under our heading in `AGENTS.md` or `llms.txt` goes below the block at the next `init`, `sync` or `uninstall`, and the command names it. It used to be deleted. (`init` looks at `llms.txt` only with `--link-llms-txt`.) In Python, `init` does the same with `AGENTS.md`. In Go, Rust and Java, `init` writes the whole block anew, so put your lines below it. The block in `AGENTS.md` says in its first line whose it is.
+- The address that you gave with `--policy-url` stays in `llms.txt` when a formatter has been over our line, and when `init --link-llms-txt` runs again without it.
+- A line that you add inside our block in `.aider.conf.yml`, such as a second entry under `read:`, stays there at `init` and `sync`, and `uninstall` leaves it in the file.
+- `uninstall` gives back a settings file in which a place was empty, such as `"hooks": null`, as you had it. That holds for each such place, also when `sync` filled one of them later.
+- `init --force` writes a new `GUARDS.md` and keeps the old one, byte for byte, as `GUARDS.md.bak`. It used to be replaced with no copy in Python, Ruby, Go, Rust and Java. In Node it also names the entries of your `deny_paths` that the new one does not have. With `--link-llms-txt`, `--force` is for a generated `llms.txt` alone and leaves `GUARDS.md` as it is.
+- `init --link-llms-txt` leaves an `llms.txt` alone that leads out of the project, is not UTF-8 or holds one of our marks without the other. It says why and ends with exit code 1. `sync` leaves one alone that leads out of the project.
+- `convert-guardrails` refuses an option it does not know and a header that starts loosely or never ends, and names the files that your text closes and `deny_paths` does not.
+- The check is marked as generated in `.guards/.gitattributes`, so that GitHub folds it in a pull request and does not count it among your languages.
+- `eslint . --max-warnings=0` and `prettier --check .` pass after an install. The check has a mark for ESLint, and a `.prettierignore` that you have gets lines for the files that `sync` writes again. `uninstall` takes them out. In a project that uses Prettier and has no such file, the command says which line to put in one.
+- `sync` leaves our block in `AGENTS.md` alone when a formatter has only wrapped its lines or put empty ones between them.
+
+**The commands say what is wrong.**
+
+- `doctor` and `sync --check` fail when an agent has lost its check, or could not be set up in the first place. They name the agent and the file. The settings can be deleted, written over or broken, or hold a matcher that leaves out Bash or Read, and Aider's can have lost the entry for `GUARDS.md`. `doctor` used to say OK. In a checkout without the settings, because Git ignores them, `sync --check` has nothing to compare and passes.
+- `init` prints first what it could not set up. A comment or a comma too many in a settings file is named with its line. With `--json`, `unchecked` lists the agents that are checked in part only, as `sync` does.
+- A file that may not be read or written is named in one line, before anything is written into it. `init` goes on without an `AGENTS.md` like that. When the note of what was installed, `.guards/managed.json`, may not be read, `init --hooks`, `sync` and `uninstall` change nothing and end with 1. `doctor` and `check` pass over a folder they may not open.
+- `--help` works after every command, an unknown command is named, and `check` and `names` refuse an option they do not know.
+- `lock` leaves a `config.toml` alone that is not TOML, and prints the lines to add when Codex has a permission profile of your own.
+- `uninstall` names what of ours it could not take out, such as a file that may not be written or a block that has lost one of its two marks, and ends with 1. The note stays then, so that the next run can finish. Where it could not read a file, it used to say that the file starts the check. Now it says just that it could not read it.
+- A `GUARDS.md` that does not start with a bare `---` is told what to take out or put in. 1.4.0 read a file with a space behind that first `---`, and 1.5.0 refuses it: take the space out.
+
 ## 1.5.0, 1 January 2027
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change, before you write a file in the new form. The check of 1.4.0 and older does not know it and refuses every call until the file is changed back.

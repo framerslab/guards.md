@@ -4,7 +4,7 @@
  * plus declarative linear-time BYOG custom detectors (.guards/custom-detectors.json).
  */
 
-import { codePointLen, holdbackCut, reachesLimit } from './editor/reader.js?v=20270101b';
+import { codePointLen, holdbackCut, reachesLimit } from './editor/reader.js?v=20270101c';
 
 /** Built-in Tier-0 deterministic detector specifications across secrets, financial, clinical, and PII groups. */
 export const TIER0_CATEGORIES = [
@@ -313,7 +313,7 @@ const IMMUNE_PATTERNS = [
   /\bsha(?:256|384|512)-[A-Za-z0-9+/]{43,88}={0,2}\b/g,
   /\b(?:index [0-9a-f]{7,64}\.\.[0-9a-f]{7,64}(?: \d{6})?|commit [0-9a-f]{40})\b/gi,
   /@@ -\d{1,7}(?:,\d{1,7})? \+\d{1,7}(?:,\d{1,7})? @@/g,
-  /(?<![.\d])(?:v|\^|~|@)?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[A-Za-z0-9.-]{1,32})?(?![.\d])/g,
+  /(?<![.\d])(?:v|\^|~|@)?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[A-Za-z0-9.-]{1,32})?(?:\+[A-Za-z0-9.-]{1,32})?(?![.\d])/g,
   /(?<![0-9A-Za-z_=-])(?:[0-9a-f]{40}|[0-9a-f]{64})(?![0-9A-Za-z_=@.-])/g,
   /\b(?:127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|0\.0\.0\.0|192\.0\.2\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|198\.51\.100\.(?:25[0-5]|2[0-4]\d|1?\d?\d)|203\.0\.113\.(?:25[0-5]|2[0-4]\d|1?\d?\d))\b/g,
   new RegExp(
@@ -322,13 +322,79 @@ const IMMUNE_PATTERNS = [
   ),
 ];
 
+// An address without a user, or with a driver in front, is mostly written with a value that is filled in later: redis://:${REDIS_PASSWORD}@redis.
+const FILLED_IN_LATER_RE = /[{}]|^(?:\$[A-Za-z_(]|<|%)|change.?me|^(?:(?:your|my|the|some|new|default|example|sample|test|dummy|database|db|redis|postgres|postgresql|mysql|mariadb|mongo|rabbitmq|user|username|root|admin|app|password|passwd|passphrase|pass|pwd|secret|token|key|auth|credentials?|placeholder|redacted|hidden|masked|value|string|goes|insert|enter|replace|here|me|with)[_-]?)+$|^[*.x]+$/i;
+function isDatabaseSecret(value) {
+  const parts = /^[a-z]+(\+\w+)?:\/\/([^:]*):([^@]*)@([^]*)$/i.exec(value);
+  if (!parts || (parts[2] !== '' && parts[4].length > 2 && (!parts[1] || /^\+srv$/i.test(parts[1])))) return true;
+  return parts[2] !== parts[3] && !FILLED_IN_LATER_RE.test(parts[3]);
+}
+
+// A text may speak of the first line of a private key. The key itself starts only where more of it follows: key text, after a line break also a
+// short line of it, a header such as Proc-Type:, or the last line of the key soon after. A line break may be written as \n, and a file shown with
+// line numbers, quotes or + in front of each line counts too.
+const PEM_BREAK = '(?:[\\r\\n]|\\\\[nr]|%0[AaDd]|<br ?/?>)';
+const PEM_GAP = '(?:\\\\[nrt]|%0[AaDd]|<br ?/?>|\\d{1,6}[ \\t:|\\u2192]|[\\s"\'`+>|#*,\\\\/-]){0,80}';
+const NO_PATH = '(?!(?!M[A-Z]|b3Bl)(?:[A-Za-z0-9+]{0,20}/){4})'; // a path has many /, and a key starts with M or b3Bl
+const PEM_FOLLOWS = `(?:${PEM_GAP}${NO_PATH}(?:[A-Za-z0-9+/]{40}|(?=[A-Za-z/]{0,23}[0-9+])[A-Za-z0-9+/]{24})`
+  + `|[ \\t]*${PEM_BREAK}(?:${PEM_GAP}(?:(?:[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+|Comment|Subject|Version):|${NO_PATH}(?:[A-Za-z0-9+/]{16,}|(?=[A-Za-z]*[0-9+/])[A-Za-z0-9+/]{8,})={0,2}(?=[\\s\\\\"'\`,%<-]|$))`
+  + `|[^]{0,512}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----))`;
+
+const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
+const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
+const PEM_FOLLOWS_RE = new RegExp(PEM_FOLLOWS, 'y');
+const PEM_BREAK_RE = new RegExp(PEM_BREAK);
+// Between the first line and the key text there can be more: tags, colours, code, or what a log puts in front of each line. So this many characters
+// are searched for key text. Where a sentence goes on behind the first line, fewer do, and a stream is not held up for long.
+const PEM_REACH = 1536;
+const PEM_REACH_IN_SENTENCE = 400;
+const PEM_SENTENCE_RE = /["'`)\]]{0,3}[.,]?[ \t]{1,4}[A-Za-z]{1,20}(?![A-Za-z0-9+/])/y;
+// Key text has small letters, capitals and digits. The body of a public key starts with AAAA.
+const keyText = (length) => `(?<![A-Za-z0-9+/])(?!AAAA(?:[BC]3Nz|E2Vj))${NO_PATH}(?=[a-z0-9+/]*[A-Z])(?=[A-Z0-9+/]*[a-z])(?=[A-Za-z/]*[0-9+])[A-Za-z0-9+/]{${length}}`;
+const KEY_BEFORE_LAST_LINE_RE = new RegExp(`${keyText(24)}|[A-Za-z0-9+/]{40}`);
+const KEY_LINE_RE = new RegExp(keyText(60));
+const KEY_PART_RE = new RegExp(`${keyText(32)}[A-Za-z0-9+/]*`, 'g');
+const OTHER_LONG_TEXT_RE = /(?<![\w-])eyJ[\w.-]*|\bsha(?:256|384|512)-[A-Za-z0-9+/=]*/g;
+
+/** Whether a key goes on behind its first line. null: too little text has come to tell. */
+function keyFollows(text, after) {
+  PEM_FOLLOWS_RE.lastIndex = after;
+  if (PEM_FOLLOWS_RE.test(text)) return true;
+  PEM_SENTENCE_RE.lastIndex = after;
+  const isSentence = PEM_SENTENCE_RE.test(text);
+  const reach = isSentence ? PEM_REACH_IN_SENTENCE : PEM_REACH;
+  let near = text.slice(after, after + reach);
+  const other = near.search(/-----BEGIN /); // a certificate, or the next key
+  if (other >= 0) near = near.slice(0, other);
+  const last = near.search(PEM_END_RE);
+  const body = (last >= 0 ? near.slice(0, last) : near).replace(OTHER_LONG_TEXT_RE, ' ');
+  if (last >= 0 && KEY_BEFORE_LAST_LINE_RE.test(body)) return true;
+  if (KEY_LINE_RE.test(body)) return true;
+  if (!isSentence) {
+    if ((body.match(KEY_PART_RE) || []).length >= 3) return true;
+    // A key that was broken into short lines.
+    const lines = body.split(PEM_BREAK_RE).slice(1, -1).map((line) => line.replace(/^[\s"'`+>|#*,\\/-]+|[\s"'`+,\\]+$/g, '')).filter(Boolean).slice(0, 4);
+    if (lines.length === 4 && lines.every((line) => /^[A-Za-z0-9+/]{8,}$/.test(line)) && /\d/.test(lines.join('')) && /[a-z][A-Z]/.test(lines.join(''))) return true;
+  }
+  return last < 0 && other < 0 && text.length - after < reach ? null : false;
+}
+
+// The whole key, from its first line to its last or to the end of the text.
+function pemSpan(match, text) {
+  const after = match.index + match[0].length;
+  if (!keyFollows(text, after)) return null;
+  const last = PEM_END_RE.exec(text.slice(after));
+  const end = last ? after + last.index + last[0].length : text.length;
+  return { start: match.index, end, value: text.slice(match.index, end), next: end };
+}
+
 const RULES = [
-  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|$)/g },
+  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: new RegExp(PEM_BEGIN_RE), extractPassword: pemSpan },
   { category: 'ANTHROPIC_KEY', isSecret: true, stage: 'pre', re: /\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b/g },
   { category: 'OPENAI_KEY', isSecret: true, stage: 'pre', re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b/g, validate: (m) => !SYNTHETIC_PLACEHOLDER_RE.test(m) },
   { category: 'GITHUB_PAT', isSecret: true, stage: 'pre', re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b/g },
   { category: 'AWS_KEY', isSecret: true, stage: 'pre', re: /\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b/g, validate: (m) => m !== DOC_AWS_SAMPLE },
-  { category: 'AWS_KEY', isSecret: true, stage: 'pre', re: /["']?\b(?:aws_secret_access_key|aws_session_token|SecretAccessKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([A-Za-z0-9+/=_-]{24,512})["']?/gi, valueGroup: 1, validate: isValidEnvSecretValue },
+  { category: 'AWS_KEY', isSecret: true, stage: 'pre', re: /["']?\b(?:aws_secret_access_key|aws_session_token|SecretAccessKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([A-Za-z0-9+/=_-]{24,})["']?/gi, valueGroup: 1, validate: isValidEnvSecretValue },
   { category: 'GCP_API_KEY', isSecret: true, stage: 'pre', re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   { category: 'STRIPE_KEY', isSecret: true, stage: 'pre', re: /\b(?:sk_live|rk_live|sk_test|rk_test|whsec)_[A-Za-z0-9]{16,120}\b/g, validate: (m) => m !== DOC_STRIPE_SAMPLE },
   { category: 'SLACK_TOKEN', isSecret: true, stage: 'pre', re: /\bxox[abprs]-[0-9A-Za-z-]{16,120}\b|https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]{8,12}\/B[A-Z0-9]{8,12}\/[A-Za-z0-9]{20,40}\b/g },
@@ -338,13 +404,13 @@ const RULES = [
   { category: 'DOCKER_PAT', isSecret: true, stage: 'pre', re: /\bdckr_pat_[A-Za-z0-9_-]{24,64}\b/g },
   { category: 'DIGITALOCEAN_TOKEN', isSecret: true, stage: 'pre', re: /\bdop_v1_[0-9a-f]{64}\b/g },
   { category: 'TWILIO_KEY', isSecret: true, stage: 'pre', re: /\bSK[0-9a-f]{32}\b/g, validate: (_m, full, start) => /\btwilio\b/i.test(full.slice(Math.max(0, start - 48), start + 48)) },
-  { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|https?):\/\/[^\s:'"/@]{1,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{3,200}/gi },
-  { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,512}\.eyJ[A-Za-z0-9_-]{6,1024}\.[A-Za-z0-9_-]{16,512}(?![A-Za-z0-9_-])/g },
-  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b/g },
-  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,256}={0,2})(?![A-Za-z0-9._~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
+  { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|https?)(?:\+[a-z0-9_]{1,20})?:\/\/[^\s:'"/@]{0,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{1,200}/gi, validate: isDatabaseSecret },
+  { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,}/g },
+  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:sk-or-v1-[A-Za-z0-9]{32,128}|glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b/g },
+  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9_~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
   {
     category: 'ENV_SECRET_ASSIGNMENT', isSecret: true, stage: 'pre',
-    re: /["']?\b(?:[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey))\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,256})["']?/g,
+    re: /["']?\b(?:[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey))\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,})["']?/g,
     valueGroup: 1,
     validate: isValidEnvSecretValue,
   },
@@ -437,19 +503,19 @@ const RULES = [
     re: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,6}[A-Za-z]{2,24}\b/g,
     validate: (m, full, start) => {
       if (/@(?:example\.(?:com|org|net)|localhost|test\.local)$/i.test(m)) return false;
-      if (/^git@/i.test(m) && full.slice(start + m.length, start + m.length + 1) === ':') return false;
-      if (/@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)$/i.test(m)) return false;
+      if (/^git@/i.test(m) && (full[start + m.length] === ':' || (full[start + m.length] === '/' && /ssh:\/\/$/i.test(full.slice(Math.max(0, start - 6), start))))) return false;
+      if (/@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif|avif|heic|ico|bmp|tiff?)$/i.test(m)) return false;
       return true;
     },
   },
-  { category: 'PHONE', isSecret: false, stage: 'post', re: /(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-.\s][2-9]\d{2}[-.\s]\d{4}(?!\d)/g },
+  { category: 'PHONE', isSecret: false, stage: 'post', re: /(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-. \t][2-9]\d{2}[-. \t]\d{4}(?!\d)/g, validate: (m, full, start) => !/^\d{3}[ \t]\d{3}[ \t]\d{4}$/.test(m) || /\b(?:(?:tele|cell)?phones?|tel|call|calling|mobile|cell|fax|contact|sms|whatsapp)\b[^\n]{0,24}$|\b(?:text|number)\b[ \t:#.]{0,3}$/i.test(full.slice(Math.max(0, start - 40), start)) },
   { category: 'IP_ADDRESS', isSecret: false, stage: 'post', re: /(?<![.\d])(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![.\d])/g },
-  { category: 'MAC_ADDRESS', isSecret: false, stage: 'post', re: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g },
+  { category: 'MAC_ADDRESS', isSecret: false, stage: 'post', re: /\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b/g, validate: (m, full, start) => !/(?<!\d)(?:19|20)\d{2}-$/.test(full.slice(Math.max(0, start - 6), start)) },
   { category: 'DATE_OF_BIRTH', isSecret: false, stage: 'post', re: /\b(?:dob|date[ \t]{1,4}of[ \t]{1,4}birth|born(?:[ \t]{1,4}on)?)[ \t]{0,4}[:=-]?[ \t]{0,8}(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})\b/gi, valueGroup: 1 },
   { category: 'PASSPORT', isSecret: false, stage: 'post', re: /\bpassport(?:[ \t]{0,4}(?:no\.?|number|#|id))?[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9]{6,12})\b/gi, valueGroup: 1, validate: (m) => /\d{4,}/.test(m) },
   { category: 'DRIVERS_LICENSE', isSecret: false, stage: 'post', re: /\b(?:driver'?s?[ \t]{1,4}license|dl(?:[ \t]{0,4}#|[ \t]{0,4}no\.?)?)[ \t]{0,4}[:=-]?[ \t]{0,8}([A-Z0-9-]{6,16})\b/gi, valueGroup: 1, validate: (m) => /\d{4,}/.test(m) },
-  { category: 'STREET_ADDRESS', isSecret: false, stage: 'post', re: /\b\d{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\.?(?:[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?\b/g },
-  { category: 'SOCIAL_HANDLE', isSecret: false, stage: 'post', re: /\b(?:https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|tiktok\.com|linkedin\.com\/in)\/[A-Za-z0-9_.-]{2,40}|u\/[A-Za-z0-9_-]{3,24})\b/g },
+  { category: 'STREET_ADDRESS', isSecret: false, stage: 'post', re: /\b\d{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\.?(?:[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?\b/g, validate: (m) => !/\b(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)\b/.test(m) || !(/[ \t][a-z]/.test(m) || /^\d+[ \t]+[KMGTP]i?B\b/i.test(m) || /\b(?:Google|Hard|USB|Flash|External|Shared|Network)[ \t]+Drive\b/.test(m)) },
+  { category: 'SOCIAL_HANDLE', isSecret: false, stage: 'post', re: /\b(?:https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|instagram\.com|tiktok\.com|linkedin\.com\/in)\/[A-Za-z0-9_.-]{2,40}|(?:(?<![A-Za-z0-9_.-]\/)|(?<=reddit\.com\/))u\/[A-Za-z0-9_-]{3,24})\b/g },
   { category: 'CRYPTO_ADDRESS', isSecret: false, stage: 'post', re: /\b(?:bc1[ac-hj-np-z02-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34}|0x[a-fA-F0-9]{40})\b/g, validate: (m, full, start) => (m.startsWith('0x') ? /\b(?:eth|ethereum|wallet|address|crypto|usdc|usdt)\b/i.test(full.slice(Math.max(0, start - 48), start + 48)) : true) },
 ];
 
@@ -750,6 +816,7 @@ function scanTextInternal(text, opts = {}) {
           start = extracted.start;
           end = extracted.end;
           value = extracted.value;
+          if (extracted.next) re.lastIndex = extracted.next;
         } else if (rule.category === 'IBAN') {
           const ibanEnd = extractValidIbanEnd(text, start);
           if (ibanEnd === null) continue;
@@ -798,9 +865,21 @@ function scanTextInternal(text, opts = {}) {
       }
     }
   }
+  // `Bearer` and NAME= see a sign-in token as well, often with a sign behind it. It is called a sign-in token, and the longer end counts.
+  const tokens = new Map(hits.filter((h) => h.category === 'JWT_BEARER').map((h) => [h.start, h]));
+  if (tokens.size > 0) {
+    for (const h of hits) {
+      const token = tokens.get(h.start);
+      if (token && (h.category === 'API_KEY' || h.category === 'ENV_SECRET_ASSIGNMENT')) {
+        token.end = Math.max(token.end, h.end);
+        token.value = text.slice(token.start, token.end);
+      }
+    }
+  }
+
   const secretHits = hits
     .filter((h) => h.isSecret)
-    .sort((a, b) => a.start - b.start || b.end - a.end);
+    .sort((a, b) => a.start - b.start || b.end - a.end || Number(b.category === 'JWT_BEARER') - Number(a.category === 'JWT_BEARER'));
   const keptSecrets = [];
   let secCursor = -1;
   for (const h of secretHits) {
@@ -935,10 +1014,15 @@ const STREAM_LEFT_CONTEXT_CHARS = 96;
 const STREAM_MAX_TOKEN_CHARS = 2048;
 const STREAM_MAX_BLOCK_CHARS = 4096;
 const PEM_END_TAIL_CHARS = 64;
-const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
-const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
 const DRAIN_CUSTOM_IDENT_RE = /^[A-Za-z0-9_.-]+/;
 const DRAIN_JWT_TOKEN_RE = /^[A-Za-z0-9_-]+/;
+// Behind the first = a full stop ends the value: "Basic dXNlcjpw==. Then".
+const DRAIN_BEARER_RE = /^[A-Za-z0-9._~+/-]*(?:=[A-Za-z0-9_~+/=-]*)?/;
+const DRAIN_BEARER_END_RE = /^[A-Za-z0-9_~+/=-]+/;
+const AFTER_BEARER_RE = /(?:Bearer|Basic)[ \t]{1,8}$/;
+const DRAIN_AWS_RE = /^[A-Za-z0-9+/=_-]+/;
+// A value behind such a name ends at a space, a quote, a comma or a semicolon, whatever it starts like.
+const AFTER_SECRET_NAME_RE = /(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)["']?[ \t]{0,16}[:=][ \t]{0,16}["']?$/;
 const DRAIN_URI_RE = /^[^\s"'`<>]+/;
 const DRAIN_ENV_VAL_RE = /^[^\s'"`,;]+/;
 const DRAIN_CLI_FLAG_VAL_RE = /^[^\s'"`;|&<>]+/;
@@ -953,21 +1037,23 @@ const DRAIN_GENERIC_TOKEN_RE = /^[^\s"'`<>()[\]{},;]+/;
 // that oversized token across subsequent chunks without unbounded buffering.
 function getOversizedTokenDrainRe(hit, winText) {
   if (hit.category === 'CUSTOM_DENYLIST') return DRAIN_CUSTOM_IDENT_RE;
-  if (hit.category === 'JWT_BEARER') return DRAIN_JWT_TOKEN_RE;
+  const left = winText.slice(Math.max(0, hit.start - 72), hit.start);
+  if (hit.category === 'JWT_BEARER' || hit.category === 'API_KEY') {
+    if (AFTER_BEARER_RE.test(left)) return winText.includes('=', hit.start) ? DRAIN_BEARER_END_RE : DRAIN_BEARER_RE;
+    if (hit.category === 'JWT_BEARER') return AFTER_SECRET_NAME_RE.test(left) ? DRAIN_ENV_VAL_RE : DRAIN_JWT_TOKEN_RE;
+  }
+  if (hit.category === 'AWS_KEY') return AFTER_SECRET_NAME_RE.test(left) ? DRAIN_ENV_VAL_RE : DRAIN_AWS_RE;
+  if (hit.category === 'ENV_SECRET_ASSIGNMENT') return DRAIN_ENV_VAL_RE;
   if (hit.category === 'DATABASE_URI') return DRAIN_URI_RE;
-  if (hit.category === 'ENV_SECRET_ASSIGNMENT' || hit.category === 'PASSWORD') {
-    const prevCh = winText && hit.start > 0 ? winText[hit.start - 1] : '';
+  if (hit.category === 'PASSWORD') {
+    const prevCh = left.slice(-1);
     if (prevCh === '"') return DRAIN_DOUBLE_QUOTED_VAL_RE;
     if (prevCh === "'") return DRAIN_SINGLE_QUOTED_VAL_RE;
-    const leftSlice = winText ? winText.slice(Math.max(0, hit.start - 72), hit.start) : '';
-    if (hit.category === 'PASSWORD' && /[?&](?:password|passwd|passphrase|pwd)=$/i.test(leftSlice)) {
+    if (/[?&](?:password|passwd|passphrase|pwd)=$/i.test(left)) {
       return DRAIN_URL_QUERY_VAL_RE;
     }
     if (
-      hit.category === 'PASSWORD' &&
-      /(?:--[A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]+\.(?:password|passwd|passphrase|pwd)=|[ \t]-p)$/i.test(
-        leftSlice,
-      )
+      /(?:--[A-Za-z0-9_.-]*(?:password|passwd|passphrase|pwd)(?:=|[ \t]{1,8})|-D[A-Za-z0-9_.-]+\.(?:password|passwd|passphrase|pwd)=|[ \t]-p)$/i.test(left)
     ) {
       return DRAIN_CLI_FLAG_VAL_RE;
     }
@@ -978,10 +1064,9 @@ function getOversizedTokenDrainRe(hit, winText) {
 
 // A sign-in token cannot be recognised until its third part has 16 characters.
 // Hold its possible prefix across cuts, up to the detector's own limits.
-const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{0,512}(?:\.[A-Za-z0-9_-]{0,1027}(?:\.[A-Za-z0-9_-]{0,15})?)?$/;
+const PARTIAL_JWT = /(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?$/;
 
 const MULTI_PART_ANCHORS = [
-  /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----[\s\S]*$/,
   PARTIAL_JWT,
   /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^\s"'`<>]{0,256}$/i,
   /\b(?:sk-proj-|sk-ant-|github_pat_|gh[pousr]_|AKIA|ASIA|AIza|sk_live_|rk_live_|whsec_|xox[abprs]-|npm_|SG\.|hf_|dckr_pat_|dop_v1_)[A-Za-z0-9._-]{0,256}$/,
@@ -989,16 +1074,21 @@ const MULTI_PART_ANCHORS = [
   /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})$/,
 ];
 
-// Once a block starts, another header inside it is just part of the block.
-function findOpenPemIndex(text, from) {
+// Once a block starts, another header inside it is just part of the block. A first line counts as open, too, until enough text
+// has come to see whether a key follows. Gives its place, and whether it is a key for sure.
+function findOpenPem(text, from) {
   PEM_BEGIN_RE.lastIndex = from;
   let begin;
   while ((begin = PEM_BEGIN_RE.exec(text))) {
+    const after = PEM_BEGIN_RE.lastIndex;
+    const isKey = keyFollows(text, after);
+    if (isKey === null) return [begin.index, false];
+    if (!isKey) continue;
     const end = PEM_END_RE.exec(text.slice(PEM_BEGIN_RE.lastIndex));
-    if (!end) return begin.index;
+    if (!end) return [begin.index, true];
     PEM_BEGIN_RE.lastIndex += end.index + end[0].length;
   }
-  return -1;
+  return [-1, false];
 }
 
 function computeSafeCutIndex(
@@ -1013,9 +1103,11 @@ function computeSafeCutIndex(
   const defaultSafe = holdbackCut(pending, holdbackChars);
   if (defaultSafe === 0) return 0;
   let safeCut = defaultSafe;
+  const [openPem] = findOpenPem(windowText, leftLen);
+  if (openPem >= leftLen && !reachesLimit(pending, openPem - leftLen, pendingLen, maxBlockChars + 1)) safeCut = Math.min(safeCut, openPem - leftLen);
   for (let i = 0; i < MULTI_PART_ANCHORS.length; i += 1) {
     const anchor = MULTI_PART_ANCHORS[i];
-    const anchorCap = i === 0 ? maxBlockChars : i === 1 ? Infinity : i >= 4 ? Math.max(maxTokenChars, 336) : maxTokenChars;
+    const anchorCap = i === 0 ? Infinity : i >= 3 ? Math.max(maxTokenChars, 336) : maxTokenChars;
     const m = anchor.exec(windowText);
     if (m && typeof m.index === 'number') {
       const pendingAnchorStart = Math.max(0, m.index - leftLen);
@@ -1173,7 +1265,10 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
           if (guardedFirstEmitChar === null) guardedFirstEmitChar = fedChars;
           guardedOutput += dm[0];
         }
-        if (dm[0].length === incoming.length) continue;
+        if (dm[0].length === incoming.length) {
+          if (drainingTokenRe === DRAIN_BEARER_RE && incoming.includes('=')) drainingTokenRe = DRAIN_BEARER_END_RE;
+          continue;
+        }
         incoming = incoming.slice(dm[0].length);
       }
       drainingTokenRe = null;
@@ -1185,8 +1280,8 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
     }
     const windowText = leftContext + pending;
     const leftLen = leftContext.length;
-    const openPemWinIdx = findOpenPemIndex(windowText, leftLen);
-    if (pemAllowed && openPemWinIdx >= leftLen) {
+    const [openPemWinIdx, isKey] = findOpenPem(windowText, leftLen);
+    if (pemAllowed && isKey && openPemWinIdx >= leftLen) {
       const relPemStart = openPemWinIdx - leftLen;
       if (reachesLimit(pending, relPemStart, pending.length, maxBlockChars)) {
         if (relPemStart > 0) emitSegment(relPemStart, false);
@@ -1205,12 +1300,14 @@ export function runAgentosGuardStream(rawText, splitMode, options = {}) {
     }
     const tailHits = scanTextInternal(windowText, scanOpts);
     let drainedOversized = false;
+    const openToken = PARTIAL_JWT.exec(windowText);
     for (const th of tailHits) {
       const canGrowFurther =
         th.category !== 'PEM_PRIVATE_KEY' &&
         (th.category !== 'CUSTOM_DENYLIST' || Boolean(th.isPrefix)) &&
         !th.isLiteral;
       if (!canGrowFurther) continue;
+      if (openToken && openToken.index >= leftLen && th.start >= openToken.index) continue; // it may turn out to be a sign-in token
       if (th.start >= leftLen && th.end === windowText.length && reachesLimit(windowText, th.start, windowText.length, maxTokenChars)) {
         if (th.start > leftLen) emitSegment(th.start - leftLen, false);
         const placeholder = placeholderFor(th);

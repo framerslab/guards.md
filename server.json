@@ -3,7 +3,7 @@
   "name": "io.github.framerslab/guards-md",
   "title": "GUARDS.md Guardrails",
   "description": "GUARDS.md, an open format for AI agent guardrails: write one, check it, and test a path or a text.",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "websiteUrl": "https://www.guards.md/",
   "icons": [
     {
@@ -21,7 +21,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "guards-md",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "transport": {
         "type": "stdio"
       },

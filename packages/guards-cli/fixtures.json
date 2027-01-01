@@ -868,6 +868,16 @@
       "id": "stream-17-long-sign-in-token-in-small-pieces",
       "payloadParts": ["The session toke", "n is eyJsOpZK8Yp", "LpV_SOpf37Gggne7", "Z3S_771Q9.eyJFYk", "i_1JTeP6dmm_shlq", "ZWH1Qk7y9d-ml5E_", "-DQ6zWC5PaxW3TBo", "N4tWM-YZWF0VHyoy", "kwUdng_wjjaOpxQM", "PfmqpP_WsoJ9sMCi", "_IAfQG5SiL16Z4Id", "jE9Eic63KMn1tsKu", "XG97hrSzUUwrUHGf", "5oMYxPW5o2Nb_aVS", "VR0Vtf3W5tpi7UEo", "fx9HT42VJjACiKBn", "AmKE1f43mu22mCUq", "EsOz870RM_XbHLQe", "f1sIZOs6S4JrJhSd", "9aQslO0rVGi5ymgQ", "F__O7ielL6zFNHvN", "t1cDv9JtYkPjHz4T", "JZpxW9w7G.SdCnZZ", "vnn5_GK1N8cuEDZl", "IrwuyzEy-RiNmfJP", "D8jPQ and it end", "s at noon."],
       "expected": "The session token is [JWT_BEARER_REDACTED] and it ends at noon."
+    },
+    {
+      "id": "stream-18-long-payload-and-signature",
+      "payloadParts": ["Sign in with eyJAb3_-Z.eyJz9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9P_z9", "P_z9P_z9P_z9P_z9P_.aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-a", "B7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-a", "B7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-a", "B7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-a", "B7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-a", "B7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-a", "B7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-a", "B7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-a", "B7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-a", "B7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-a", "B7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-aB7-cD5, ", "please."],
+      "expected": "Sign in with [JWT_BEARER_REDACTED], please."
+    },
+    {
+      "id": "stream-19-key-between-non-ascii-letters",
+      "payloadParts": ["密钥是sk-", "proj-Ab3ZAb3ZAb3ZAb3ZAb3ZAb3ZAb3ZAb3ZAb3ZAb3Zは"],
+      "expected": "密钥是[OPENAI_KEY_REDACTED]は"
     }
   ],
   "convertGuardrailsCases": [

@@ -7,7 +7,7 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 ## Install
 
 ```bash
-dotnet add package Guards.Md --version 1.5.0
+dotnet add package Guards.Md --version 1.5.1
 ```
 
 ## Usage
@@ -53,5 +53,5 @@ Parse the root file, then call `GuardsEngine.MergeSubfolder(parent, childMarkdow
 
 ## Shared checks
 
-From the repository root, run the 226 shared cases and the .NET regression tests with
+From the repository root, run the 228 shared cases and the .NET regression tests with
 `dotnet run --project packages/guards-dotnet/Guards.Md.Tests`.

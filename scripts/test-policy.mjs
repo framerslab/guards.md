@@ -364,6 +364,50 @@ rules:
   assert.match(text, /# Docs\n$/);
 });
 
+test('conversion keeps the list of a file with a byte order mark, and names what only the text asks for', (t) => {
+  const p = project(t);
+  const body = '# Team\n\n- Never open `secrets/` or `customers.csv`.\n- Read `docs/` first.\n';
+  p.put('GUARDRAILS.md', `\uFEFF---\r\nmode: dry-run\r\ndeny_paths:\r\n  - "customers.csv"\r\n---\r\n${body}`);
+  const dry = p.cmd('convert-guardrails', 'GUARDRAILS.md', '--dry-run');
+  assert.match(ok(dry), /deny_paths does not close them: secrets\/\*\*\. To close them/);
+  assert.ok(!dry.stdout.includes('does not close'));
+  assert.ok(!fs.existsSync(p.file('GUARDS.md')));
+  assert.match(ok(p.cmd('convert-guardrails', 'GUARDRAILS.md', '--report')), /"namedButOpen":\["secrets\/\*\*"\]/);
+  const policy = parseGuardsPolicy(fs.readFileSync(p.file('GUARDS.md'), 'utf8'));
+  assert.equal(policy.mode, 'dry-run');
+  assert.ok(paths(policy).includes('**/customers.csv'));
+});
+
+test('conversion refuses in one sentence and writes nothing', (t) => {
+  const p = project(t);
+  p.put('GUARDRAILS.md', '# Team\n');
+  p.put('open.md', '---\ndeny_paths: ["customers.csv"]\n# Team\n');
+  const loose = ['--- \n', '\n---\n', ' ---\r\n', '---yaml\n', '--- # rules\n'];
+  loose.forEach((first, i) => p.put(`loose${i}.md`, `${first}mode: dry-run\ndeny_paths:\n  - "customers.csv"\n---\n# Team\n`));
+  p.put('wrong.md', '---\ndeny_paths:\n  - "a**b"\n---\n# Team\n');
+  p.put('latin.md', Buffer.from('# Caf\xe9\n', 'latin1'));
+  for (const [args, said] of [
+    [['GUARDRAILS.md', '--dryrun'], /^Unknown option "--dryrun" for convert-guardrails$/],
+    [['GUARDRAILS.md', '--out'], /^Missing value for --out$/],
+    [['GUARDRAILS.md', '--out', '--dry-run'], /^Missing value for --out$/],
+    [['GUARDRAILS.md', 'open.md'], /^Two files were named: GUARDRAILS\.md and open\.md$/],
+    [['nowhere.md'], /^There is no file .*nowhere\.md\. Nothing was written\.$/],
+    [['src'], /src is a folder\. Name the file in it\. Nothing was written\.$/],
+    [['GUARDRAILS.md', '--out', 'no/GUARDS.md'], /^There is no folder .*no\. Nothing was written\.$/],
+    [['GUARDRAILS.md', '--force', '--out', 'src'], /src is a folder\. Name the file to write\. Nothing was written\.$/],
+    [['open.md'], /open\.md starts a header with --- in line 1, and no second --- ends it\. Nothing was written\.$/],
+    ...loose.map((_, i) => [[`loose${i}.md`], /loose\d\.md has to start with --- in line 1, with nothing before or behind it\. Nothing was written\.$/]),
+    [['wrong.md'], /wrong\.md could not be converted: line 3: .* Nothing was written\.$/],
+    [['latin.md'], /latin\.md could not be converted: line 1: Save the file as UTF-8\. Nothing was written\.$/],
+  ]) {
+    const r = p.cmd('convert-guardrails', ...args);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out.trim(), said); // the whole answer: no stack trace
+    assert.ok(!fs.existsSync(p.file('GUARDS.md')), args.join(' '));
+    assert.ok(!fs.existsSync(p.file('--dry-run')));
+  }
+});
+
 for (const kind of ['init', '--subfolder', 'convert-guardrails']) {
   test(`${kind} writes only version and list below the project root`, (t) => {
     const p = project(t);

@@ -407,7 +407,8 @@ jobs:
             local pkg="$1"
             local ver="$2"
             local ok=0
-            for attempt in 1 2 3 4 5 6 7 8; do
+            # npm shows a new version after one to three minutes.
+            for attempt in $(seq 30); do
               META="$(npm view "${pkg}@${ver}" maintainers repository --json 2>/dev/null || true)"
               if [ -n "$META" ] && printf '%s' "$META" | node -e '
                 const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -419,7 +420,7 @@ jobs:
                 ok=1
                 break
               fi
-              sleep 5
+              sleep 10
             done
             if [ "$ok" -ne 1 ]; then
               echo "::error::Could not confirm ownership of ${pkg}@${ver}."

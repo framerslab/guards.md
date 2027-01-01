@@ -7,6 +7,7 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -21,7 +22,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Executable JAR command-line entrypoint ({@code java -jar guards-md-1.5.0.jar <subcommand>}).
+ * Executable JAR command-line entrypoint ({@code java -jar guards-md-1.5.1.jar <subcommand>}).
  *
  * <p>Supported subcommands:
  * <ul>
@@ -35,10 +36,11 @@ import java.util.Set;
 public final class Cli {
 
     /** Package version reported by {@code --version}. */
-    public static final String VERSION = "1.5.0";
+    public static final String VERSION = "1.5.1";
 
     static final String AGENTS_MD_LINK_BLOCK =
             "<!-- guards-md:start -->\n"
+                    + "<!-- guards-md writes this block. Put your own lines below its end. -->\n"
                     + "## Guardrails\n\n"
                     + "- Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this repository: do not open them, and do not print what is in them.\n"
                     + "- Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.agents/hooks.json`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.\n"
@@ -551,8 +553,12 @@ public final class Cli {
 
             Files.createDirectories(targetDir);
             if (writeGuards) {
+                Path kept = guardsExists ? keepOldPolicy(guardsPath) : null;
                 Files.writeString(guardsPath, Guards.CANONICAL_GUARDS_MD, StandardCharsets.UTF_8);
-                out.println("Wrote " + guardsPath);
+                out.println(
+                        "Wrote "
+                                + guardsPath
+                                + (kept == null ? "" : ". The old one is kept as " + kept));
             } else {
                 out.println(
                         "GUARDS.md already exists at "
@@ -567,6 +573,25 @@ public final class Cli {
         } catch (IOException ex) {
             err.println("Init error: " + ex.getMessage());
             return 1;
+        }
+    }
+
+    /**
+     * Copies the GUARDS.md that {@code init --force} is about to write over, byte for byte, to
+     * GUARDS.md.bak or the next free name. Returns null when the new file says the same.
+     */
+    private static Path keepOldPolicy(Path guardsPath) throws IOException {
+        String old = new String(Files.readAllBytes(guardsPath), StandardCharsets.UTF_8);
+        if (old.replace("\r\n", "\n").equals(Guards.CANONICAL_GUARDS_MD)) {
+            return null;
+        }
+        Path copy = guardsPath.resolveSibling("GUARDS.md.bak");
+        for (int n = 2; ; n++) {
+            try {
+                return Files.copy(guardsPath, copy);
+            } catch (FileAlreadyExistsException taken) {
+                copy = guardsPath.resolveSibling("GUARDS.md.bak-" + n);
+            }
         }
     }
 

@@ -7,7 +7,7 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 ## Install
 
 ```bash
-gem install guards-md -v 1.5.0
+gem install guards-md -v 1.5.1
 ```
 
 ## Usage
@@ -41,7 +41,7 @@ An invalid pattern raises `GuardsMd::ParseError` even when you call
 `match_deny_path?` directly. The matcher compares each name that cannot be
 decoded as UTF-8 byte by byte.
 
-Run the 226 shared cases with `guards-md verify-conformance`.
+Run the 228 shared cases with `guards-md verify-conformance`.
 
 ## Subfolders
 

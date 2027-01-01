@@ -392,6 +392,42 @@ void test_small_limits() {
     }
   }
 
+  // A known key behind a name, Bearer or Basic keeps its own mark, also when it is longer than the limit.
+  const std::string tail = times(9, "Ab3dEf7hIj");
+  const Texts keys = {"sk-ant-" "oat01-" + tail, "sk-" "proj-" + tail, "gh" "p_" + times(7, "Ab3dEf7hIj"), "xa" "i-" + tail,
+                      "sk_" "live_" + tail, "postgres://app:" + times(8, "Ab3dEf7hIj") + "@db.internal/app"};
+  const Texts fronts = {"CLAUDE_CODE_OAUTH_TOKEN=", "API_KEY: ", "\"apiKey\": \"", "Authorization: Bearer ", "Authorization: Basic "};
+  for (const std::string& front : fronts) {
+    for (const std::string& one : keys) {
+      for (const std::string& end : Texts{" next=ok", "\", more", "", "-_" + times(30, "Zz9_") + " next=ok"}) {
+        const std::string text = "see " + front + one + end;
+        const std::string want = guards::redact(text);
+        for (const std::size_t size : {1U, 7U, 64U, 10000U}) {
+          same(in_pieces(text, size, small(64, 64)), want, "a known key behind a name with small limits");
+        }
+      }
+    }
+  }
+
+  // Values without a limit of their own end at the same place in pieces as in one.
+  for (const std::string& front : Texts{"aws_session_token = ", "\"SecretAccessKey\": \"", "Authorization: Basic ", "Bearer "}) {
+    for (const std::size_t length : {3U, 12U, 60U}) {
+      for (const std::string& end : Texts{"", " next", "\", more", ", more", "==. Then", "=.x", "/+a", ") and"}) {
+        const std::string text = "see " + front + times(length, "Ab3dEf7hIj") + end;
+        const std::string want = guards::redact(text);
+        for (const std::size_t size : {1U, 7U, 64U, 10000U}) {
+          same(in_pieces(text, size, small(64, 64)), want, "a long value with small limits");
+          same(in_pieces(text, size), want, "a long value");
+        }
+      }
+    }
+  }
+  // Two rules see this one, and until it ends it has the name of the first.
+  for (const std::size_t size : {1U, 7U, 64U}) {
+    const std::string text = "AWS_SECRET_ACCESS_KEY=" + times(60, "Ab3dEf7hIj") + ".x!y next";
+    same(in_pieces(text, size, small(64, 64)), "AWS_SECRET_ACCESS_KEY=[AWS_KEY_REDACTED] next", "a long value behind a name in capitals");
+  }
+
   // A block with nothing in it stays, also when its two lines are longer than the limit.
   const std::string label = "ABCDEFGHIJKLMNOPQRSTUVW PRIVATE KEY-----";
   const std::string empty_block = "x -----BEGIN " + label + "-----END " + label + " y";
@@ -411,10 +447,45 @@ void test_small_limits() {
          "a JWT in front of whose third part another one seems to begin");
     const std::string no_jwt = "jwt eyJhbGciOiJIUzI1NiJ9.eyJ3w7w." + times(30, "aB3_") + ".- and eyJ" + times(30, "aB3_") + ".eyJ3w7w. So";
     same(pieces(no_jwt), no_jwt, "a second part that is too short");
-    // One pass leaves this alone, because it has no third part. In pieces nobody can know that before it is too long.
-    same(pieces("jwt " + two_parts + ". Next"), "jwt [JWT_BEARER_REDACTED]. Next", "two parts that are too long");
-    same(pieces("jwt " + two_parts + "."), "jwt [JWT_BEARER_REDACTED].", "two parts and a dot at the end");
+    same(pieces("jwt " + two_parts + ". Next"), "jwt " + two_parts + ". Next", "no signature");
+    same(pieces("jwt " + two_parts + "."), "jwt " + two_parts + ".", "two parts and a dot at the end");
   }
+}
+
+void test_long_sign_in_tokens_and_keys_in_pieces() {
+  const auto check = [](const std::string& text, const std::string& expected) {
+    same(guards::redact(text), expected, "one pass");
+    for (const std::size_t size : {1U, 4U, 16U, 64U}) {
+      same(in_pieces(text, size), expected, "in pieces");
+    }
+  };
+  std::string token;
+  for (const std::size_t length : {1300U, 3000U, 9000U}) {
+    token = std::string("eyJ") + "Ab3_-Z.eyJ" + times(length / 4, "z9P_") + "." + times(4, "V7w_");
+    check("[" + token + "].", "[[JWT_BEARER_REDACTED]].");
+  }
+  check("Bearer " + token + ".+/==, ok", "Bearer [JWT_BEARER_REDACTED], ok");
+  check("AUTH_TOKEN=" + token + "=; ok", "AUTH_TOKEN=[JWT_BEARER_REDACTED]; ok");
+  check(std::string("eyJ") + "Ab3_-Z.eyJz9P_Q7." + times(683, "a") + ".", "[JWT_BEARER_REDACTED].");
+  check("Bearer " + times(100, "Xy3_"), "Bearer [API_KEY_REDACTED]");
+  check("Basic " + times(600, "Q7+/") + "==; ok", "Basic [API_KEY_REDACTED]; ok");
+  const std::string before = "\xE5\xAF\x86\xE9\x92\xA5\xE6\x98\xAF";  // Chinese
+  const std::string between = "\xE3\x81\xAF";  // Japanese
+  const std::string after = "\xC3\xA9";
+  check(before + key + between + key + after, before + "[OPENAI_KEY_REDACTED]" + between + "[OPENAI_KEY_REDACTED]" + after);
+  check(std::string("--db-password S3cret") + "Passw0rd", "--db-password [PASSWORD_REDACTED]");
+  check(std::string("--no-password file") + "name.txt", "--no-password filename.txt");
+  check(std::string("--skip.password=file") + "name.txt", "--skip.password=filename.txt");
+
+  const std::string header = "eyJ" + times(2730, "eyJ") + "-Z";
+  const std::string body = ".eyJ" + times(4096, "z9P_");
+  const std::string signature = "." + times(4, "V7w_");
+  same(guards::redact(header + body + signature), "[JWT_BEARER_REDACTED]", "both limits");
+  for (const auto& text : {"-" + token, header + "x" + body + signature, header + body + "x" + signature}) {
+    same(guards::redact(text), text, "outside the token rule");
+  }
+  const auto incomplete = token.substr(0, token.size() - 1);
+  check(incomplete, incomplete);
 }
 
 // What is longer than the limits is cut out as it comes, and nothing of it gets through.
@@ -446,7 +517,7 @@ void test_long_secrets() {
          in_pieces("pre corp_" + times(1000, "Ab1-") + " post", 1000000, options), "its fingerprint does not depend on the cuts");
   }
 
-  const std::string small_jwt = std::string("eyJhbGciOiJIUzI1NiJ9.eyJ") + times(80, "a");
+  const std::string small_jwt = std::string("eyJ") + "Ab3_-Z.eyJ" + times(80, "a") + "." + times(16, "b");
   for (const std::size_t size : {1U, 4U, 30U}) {
     same(in_pieces("postgres://u:" + times(80, "A") + ";" + times(20, "B") + "@db/app ", size, small(32, 64)),
          "[DATABASE_URI_REDACTED] ", "a long address with small limits");
@@ -1286,6 +1357,7 @@ int main(int argc, char** argv) {
       {"options", test_options},
       {"pieces", test_pieces},
       {"small limits", test_small_limits},
+      {"long sign-in tokens and keys in pieces", test_long_sign_in_tokens_and_keys_in_pieces},
       {"long secrets", test_long_secrets},
       {"start again", test_start_again},
       {"odd texts", test_odd_texts},

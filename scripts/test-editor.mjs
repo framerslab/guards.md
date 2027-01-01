@@ -416,6 +416,10 @@ for (const [end, file] of [['LF', waiting], ['CRLF', waiting.replaceAll('\n', '\
   await byId('cfg-mode').fire('change');
   await choose('deploy', 'deny');
   assert.equal(preview(), bare.replace('enforce\n', 'dry-run\nactions:\n  deploy: deny\n'));
+  // What a person wrote behind the two lines stays.
+  await load(bare.replace('enforce\n', 'enforce\nactions: # mine\n  deploy: ask # until March\n'));
+  await choose('deploy', 'unset');
+  assert.equal(preview(), bare.replace('enforce\n', 'enforce\n# mine\n  # until March\n'));
 }
 
 // What only the text can hold has a name in the note, for as long as it is there.
@@ -910,6 +914,7 @@ const actionsChosen = () => Object.fromEntries(Object.keys(actionNames).map(acti
     ['Ask me before you deploy. Never delete data.', { deploy: 'ask', delete_data: 'deny' }],
     ['Never delete data, but ask me before deploying', { deploy: 'ask', delete_data: 'deny' }],
     ['Never deploy without asking me', { deploy: 'ask' }],
+    ['Never delete data, but never deploy without asking me', { deploy: 'ask', delete_data: 'deny' }],
     ['Ask me before sending an email or a message', { send_email: 'ask', send_message: 'ask' }],
     ['Do not send emails and ask me before spending money', { send_email: 'deny', spend_money: 'ask' }],
   ]) {

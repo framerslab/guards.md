@@ -542,7 +542,7 @@ function extractActionsFromPrompt(scrubbedPrompt) {
   const actions = Object.fromEntries(BUILTIN_ACTION_KEYS.map((k) => [k, 'unset']));
   let sawRelaxAttempt = false;
   const clauses = String(scrubbedPrompt || '').split(
-    /[.!?;]+|\r?\n|,\s+(?=(?:(?:and|but)\s+)?(?:do\s+not|don['’]?t|never|no\s+|ask\b|require\b|confirm\b|check\s+with|block\b|deny\b|forbid\b|prohibit\b|allow\b|permit\b|enable\b|unblock\b|keep\b))|\s+(?:and|but)\s+(?=(?:do\s+not|don['’]?t|never|ask\b|require\b|confirm\b|check\s+with|block\b|deny\b|forbid\b|prohibit\b|allow\b|permit\b|keep\b))/i,
+    /[.!?;]+|\r?\n|,\s+(?=(?:and\s+)?(?:do\s+not|don['’]?t|never|no\s+|ask\b|require\b|confirm\b|check\s+with|block\b|deny\b|forbid\b|prohibit\b|allow\b|permit\b|enable\b|unblock\b|keep\b))|\s+(?:and|but)\s+(?=(?:do\s+not|don['’]?t|never|ask\b|require\b|confirm\b|check\s+with|block\b|deny\b|forbid\b|prohibit\b|allow\b|permit\b|keep\b))/i,
   );
   for (const rawClause of clauses) {
     // Each action and each wish becomes one word. A payment key and deployment files are things, no actions.

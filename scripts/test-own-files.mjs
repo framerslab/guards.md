@@ -1091,6 +1091,17 @@ group(() => {
 });
 
 group(() => {
+  const p = place('the names of the settings');
+  p.put('.env', 'API_KEY=made-up-1\nexport DATABASE_URL="postgres://app:made-up-2@db/app"\n# NOTE=made-up-3\nEMPTY=\nPRIVATE_KEY="-----BEGIN\nMADEUPLINE=\nmade-up-4==\n-----END"\nPORT=3000\n');
+  p.put('.env.local', 'TOKEN = made-up-5\n');
+  p.put('notes.env.txt', 'OTHER=made-up-6\n');
+  const r = p.cli('names');
+  is('names prints what the settings are called, file by file', r.exit === 0 && r.stdout.includes('.env: API_KEY, DATABASE_URL, EMPTY (empty), PRIVATE_KEY, PORT') && r.stdout.includes('.env.local: TOKEN'), r.out);
+  is('and no value, no line of a value, and no other file', !/made-up|MADEUPLINE|NOTE|OTHER|postgres/.test(r.out), r.out);
+  is('a folder without one says so', /No \.env file/.test(p.cli('names', 'src').out));
+});
+
+group(() => {
   const p = place('patterns that close nothing');
   for (const [name, lines] of [['an exception', '    - "!.env.example"\n'], ['a choice', '    - "**/*.{pem,key}"\n'], ['an empty list', '']]) {
     p.put('GUARDS.md', `---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths:\n${lines}---\n`);

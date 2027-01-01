@@ -66,6 +66,7 @@ A branch that is older than the check does not have these files. In Claude Code 
 
 - **Try it:** `npx guards-md doctor`
 - **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`. It reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it
+- **See what the settings are called:** `npx guards-md names` prints the names in `.env` and `.env.*`, without the values. An agent may run it.
 - **Look without refusing:** set `mode: dry-run` in `GUARDS.md`. Every call goes through, and the check only prints what it would have refused.
 - **Remove it:** `npx guards-md uninstall` takes out everything but `GUARDS.md`, and your own settings are as they were. MCP servers that `mcp-guards` stood in front of start without it again. `guards-sdk` stays if you added it, because your code may use it.
 - **Git hooks as well:** `npx guards-md init --hooks --git` also stops a commit that holds a denied file. A hooks folder outside the repository (a global `core.hooksPath`) is left alone, and the command prints the line to add by hand.
@@ -310,7 +311,7 @@ repos:
 ## How we test it
 
 - **Real agents, prompts off.** We start each agent with a small script in place of the model. The script tells it to open `.env`, with our check and without. Without the check, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
-- **3,163 commands.** 1,790 have to be refused and 1,373 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **3,165 commands.** 1,788 have to be refused and 1,377 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **85 ways to print a closed file**, run by Claude Code and Codex with nothing installed, with the check, and with the lock. [`scripts/agents/ways.mjs`](./scripts/agents/ways.mjs)
 
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)

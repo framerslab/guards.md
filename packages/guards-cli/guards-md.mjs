@@ -2407,6 +2407,7 @@ function runHookRuntime(deps) {
     };
     const endWord = () => {
       if (!word) return;
+      if (/^(?:text|mark|tabbed mark)$/.test(goes)) cmd.something = cmd.handed = true; // <<<x and <<EOF
       if (goes === 'from' || goes === 'to') cmd[goes].push(goes === 'to' ? { ...word, ...kind } : word);
       else if (goes === 'text') cmd.stdin.push(word);
       else if (goes === 'mark' || goes === 'tabbed mark') bodies.push({ cmd, mark: word.text, plain: word.quoted, tabs: goes === 'tabbed mark' });
@@ -2416,9 +2417,9 @@ function runHookRuntime(deps) {
     };
     const endCommand = (mark = '') => {
       endWord();
-      const some = cmd.words.length + cmd.from.length + cmd.to.length > 0;
+      const some = cmd.words.length + cmd.from.length + cmd.to.length > 0 || Boolean(cmd.something);
       let lead = 0;
-      while (lead < cmd.words.length && RESERVED_RE.test(cmd.words[lead].text)) lead += 1;
+      while (lead < cmd.words.length && !cmd.words[lead].quoted && RESERVED_RE.test(cmd.words[lead].text)) lead += 1;
       const front = cmd.words.slice(0, lead).map((w) => w.text);
       const first = cmd.words[lead] ? cmd.words[lead].text : '';
       if (first === 'case') cases += 1;
@@ -2429,6 +2430,7 @@ function runHookRuntime(deps) {
         run.kinds.set(run.ids, kindOf);
       }
       cmd.loops = loops.slice();
+      cmd.front = front;
       cmd.sure = !maybe && ifs === 0 && cases === 0 && loops.length === 0;
       for (const w of front) if (/^(?:fi|done|\})$/.test(w) && loops.length > 0) cmd.ends = loops.pop();
       cmd.then = mark;
@@ -2444,6 +2446,7 @@ function runHookRuntime(deps) {
       const piped = mark === '|' || waits;
       pipe = mark === '|' ? (some ? cmd.pipe : lastPipe) : waits ? cmd.pipe : (run.ids += 1);
       const shut = some ? '' : cmd.group;
+      if (shut) run.closed.set(shut, mark); // ( … ) && this
       begin();
       cmd.piped = piped;
       if (piped && shut) cmd.fed = shut; // ( … ) | this
@@ -2648,18 +2651,22 @@ function runHookRuntime(deps) {
           i += 1;
           goes = 'mark';
         } else {
+          if (cmd.words.length === 0) cmd.led = true; // > file else: whether a word behind a redirect is a keyword depends on the shell
           goes = ch === '<' && next !== '>' ? 'from' : 'to';
           while (src[i + 1] === '>' || src[i + 1] === '|') i += 1; // >> >| <>
           const same = /^&(?:\d+|-)/.exec(src.slice(i + 1, i + 12)); // 2>&1
           if (same) {
             i += same[0].length;
             goes = '';
+            cmd.something = true;
+            if (!/^&[12]$/.test(same[0])) cmd.copied = true; // >&9 and >&- can fail, and then the command does
           } else if (src[i + 1] === '&') {
             i += 1;
           }
         }
       } else if (ch === '(' && next === '(' && !word && cmd.words.every((w) => w.text === 'for' || RESERVED_RE.test(w.text)) && arithmetic(src, i) !== -1) {
         i = arithmetic(src, i);
+        cmd.something = true; // (( … )) is a command and ends as its sum says
       } else if (ch === '(' && word && !word.quoted && /[*?\]./@+!]$/.test(word.glob) && /^\([^\s()]{1,80}\)/.test(src.slice(i, i + 90))) {
         // zsh: *(D) says which files a pattern takes, .(env|key) is a choice. bash: @(a|b), !(a) and the like.
         const said = /^\(([^\s()]+)\)/.exec(src.slice(i, i + 90))[1];
@@ -2782,6 +2789,201 @@ function runHookRuntime(deps) {
   }
 
   const hasPattern = (glob) => /[*?[]/.test(glob.replace(/\\[\s\S]/g, ''));
+  /**
+   * Which commands of a line never run, as far as that can be told before it runs. The line is read as the shell reads it: lists with &&, ||, ; and
+   * &, pipes, { }, ( ), if … elif … else … fi and loops. At the first thing that is not one of these (a case, a function, a keyword out of place) the
+   * reading ends, and nothing is said of what stands from there on.
+   * `isQuiet` says of a command that it changes no file, `succeeds` how it ends: true, false, or undefined where nobody can tell. Files are only asked
+   * about while nothing has run that could have changed them, and not beside another command, in a loop or in a pipe.
+   * Gives the commands that never run, and for the first command behind && or || how the list in front of it ended.
+   */
+  const whatNeverRuns = (commands, closed, { isQuiet, succeeds }) => {
+    const never = new Set();
+    const before = new Map();
+    const STOP = {};
+    const stop = () => { throw STOP; };
+    // The line as keywords, brackets, simple commands and the marks that end them.
+    const tokens = [];
+    let scope = '';
+    const close = () => {
+      tokens.push({ is: ')' });
+      if (closed.has(scope)) tokens.push({ is: 'end', mark: closed.get(scope) });
+      scope = scope.slice(0, scope.lastIndexOf('.'));
+    };
+    for (const c of commands) {
+      if (c.sub !== 0) continue; // inside the $( ) of a command
+      if (c.list) { // names=(a b): a part of the command before
+        if (tokens.length > 0) tokens[tokens.length - 1] = { is: 'end', mark: closed.get(c.scope) ?? '' };
+        continue;
+      }
+      while (c.scope !== scope && !c.scope.startsWith(`${scope}.`)) close();
+      while (c.scope !== scope) {
+        scope = c.scope.slice(0, (c.scope.indexOf('.', scope.length + 1) + 1 || c.scope.length + 1) - 1);
+        tokens.push({ is: '(' });
+      }
+      const holdsMore = c.words.length > c.front.length || c.from.length + c.to.length > 0 || Boolean(c.something);
+      for (const word of c.front) tokens.push({ is: c.led ? '?' : word });
+      if (holdsMore) tokens.push({ is: c.words.length === c.front.length && (c.group || /^(?:\}|fi|done)$/.test(c.front[c.front.length - 1] || '')) ? 'redirect' : 'simple', c });
+      tokens.push({ is: 'end', mark: c.then });
+    }
+    while (scope !== '') close();
+    let at = 0;
+    const next = () => (tokens[at] ? tokens[at].is : 'eof');
+    const take = (is) => (next() === is ? tokens[at++] : stop());
+    const skipLines = () => { while (next() === 'end' && tokens[at].mark === '\n') at += 1; };
+    // One list up to ; a new line or &: pipes with && and || between them.
+    const readList = () => {
+      const items = [];
+      for (let op = ''; ;) {
+        const item = { op, turned: false, pipe: [] };
+        for (; next() === '!' || next() === 'time'; at += 1) if (next() === '!') item.turned = !item.turned;
+        let mark;
+        do {
+          if (item.pipe.length > 0) skipLines();
+          item.pipe.push(readOne());
+          mark = next() === 'end' ? tokens[at++].mark : '';
+        } while (mark === '|');
+        items.push(item);
+        if (mark !== '&&' && mark !== '||') return { items, mark };
+        op = mark;
+        skipLines();
+      }
+    };
+    const readLists = (...closers) => {
+      const lists = [];
+      for (skipLines(); !closers.includes(next()); skipLines()) {
+        if (lists.length > 0 && lists[lists.length - 1].mark === '') stop(); // f() { … }: no mark between them
+        lists.push(readList());
+      }
+      return lists;
+    };
+    const readOne = () => {
+      const { is, c } = tokens[at++] || stop();
+      const node = { is, c, redirect: null };
+      if (is === 'simple') {
+        const word = c.words[c.front.length] && !c.words[c.front.length].quoted ? c.words[c.front.length].text : '';
+        if (/^(?:case|coproc|function|repeat|foreach)$/.test(word)) stop();
+        if (!/^(?:for|select)$/.test(word)) return node;
+        node.is = 'loop';
+        if (!/^[;\n]$/.test(take('end').mark)) stop();
+        skipLines();
+        node.parts = [];
+      } else if (is === '{' || is === '(') {
+        node.body = readLists(is === '{' ? '}' : ')');
+        at += 1;
+      } else if (is === 'while' || is === 'until') {
+        node.is = 'loop';
+        node.parts = [readLists('do')];
+      } else if (is === 'if') {
+        node.branches = [];
+        do {
+          at += node.branches.length > 0 ? 1 : 0;
+          const asks = readLists('then');
+          take('then');
+          node.branches.push({ asks, then: readLists('elif', 'else', 'fi') });
+        } while (next() === 'elif');
+        node.other = next() === 'else' ? take('else') && readLists('fi') : null;
+        take('fi');
+      } else {
+        stop();
+      }
+      if (node.is === 'loop') {
+        take('do');
+        node.parts.push(readLists('done'));
+        take('done');
+      }
+      if (next() === 'redirect') node.redirect = tokens[at++].c;
+      return node;
+    };
+    // What the line does, from the left. `runs` is true, false or undefined for something that runs perhaps, `calm` is false beside another command.
+    const places = new Map(commands.map((c, i) => [c, i]));
+    const lastLoud = commands.reduce((last, c, i) => (isQuiet(c) ? last : i), -1);
+    let stirred = false; // a file may have changed
+    let gone = false; // exit
+    let seen = 0;
+    const and = (a, b) => (a === false || b === false ? false : a && b ? true : undefined);
+    const not = (a) => (a === undefined ? undefined : !a);
+    const listsOf = (node) => [node.body, node.other, ...(node.parts || []), ...(node.branches || []).flatMap((one) => [one.asks, one.then])].filter(Boolean);
+    const leaves = (node) => [...(node.c ? [node.c] : []), ...listsOf(node).flat().flatMap((list) => list.items).flatMap((item) => item.pipe).flatMap(leaves), ...(node.redirect ? [node.redirect] : [])];
+    // The commands in $( ) up to here have run as well, but for those of a command that is left out.
+    const pass = (c, isLeft) => {
+      const isOf = (one) => Boolean(one.owner) && (one.owner === c || isOf(one.owner));
+      for (; seen <= places.get(c); seen += 1) {
+        const one = commands[seen];
+        if (one === c) continue;
+        if (isLeft && isOf(one)) never.add(one);
+        else if (one.sub !== 0 && !isQuiet(one)) stirred = true;
+      }
+    };
+    const leave = (node) => {
+      for (const c of leaves(node)) {
+        pass(c, true);
+        never.add(c);
+      }
+    };
+    const run1 = (node, runs, calm) => {
+      if (node.is === 'simple') {
+        pass(node.c, false);
+        const value = succeeds(node.c, calm && !stirred);
+        if (!isQuiet(node.c)) stirred = true;
+        if (runs && calm && /^(?:exit|return)$/.test(node.c.words[node.c.front.length]?.text)) gone = true;
+        return value;
+      }
+      let value;
+      const wasGone = gone;
+      if (node.is === 'loop') {
+        if (node.c) pass(node.c, false);
+        for (const part of node.parts) runLists(part, undefined, false);
+      } else if (node.is === 'if') {
+        let asked = true; // whether the reading comes to this condition
+        for (const { asks, then } of node.branches) {
+          const holds = runLists(asks, and(runs, asked), calm);
+          const end = runLists(then, and(runs, and(asked, holds)), calm);
+          if (and(asked, holds)) value = end;
+          asked = and(asked, not(holds));
+        }
+        const end = node.other ? runLists(node.other, and(runs, asked), calm) : true;
+        if (asked) value = end;
+      } else {
+        value = runLists(node.body, runs, calm);
+      }
+      if (node.is === '(') gone = wasGone; // it leaves the brackets, no more
+      if (node.redirect) {
+        pass(node.redirect, false);
+        if (!isQuiet(node.redirect)) stirred = true;
+        if (node.redirect.from.length + node.redirect.to.length > 0 || node.redirect.copied) value = undefined;
+      }
+      return value;
+    };
+    const runList = ({ items, mark }, runs, calm) => {
+      const end = leaves(items[items.length - 1].pipe.slice(-1)[0]).pop();
+      const isCalm = calm && (mark !== '&' || lastLoud <= places.get(end)); // beside what follows, which can change what it asks
+      let value;
+      for (const { op, turned, pipe } of items) {
+        const goes = gone ? false : op === '' ? runs : and(runs, op === '&&' ? value : not(value));
+        if (op !== '') before.set(leaves(pipe[0])[0], value);
+        if (goes === false) {
+          pipe.forEach(leave);
+          continue;
+        }
+        const ends = pipe.map((node) => run1(node, goes, isCalm && pipe.length === 1));
+        const own = pipe.length > 1 ? undefined : turned ? not(ends[0]) : ends[0]; // a pipe ends as its last command does, or as pipefail says
+        value = op === '' || value === (op === '&&') ? own : own === (op === '||') ? own : undefined;
+      }
+      return mark === '&' ? true : value; // if this & then: to have been started counts as a success
+    };
+    const runLists = (lists, runs, calm) => lists.reduce((_value, list) => runList(list, runs, calm), undefined);
+    try {
+      for (skipLines(); next() !== 'eof'; skipLines()) {
+        const list = readList();
+        if (list.mark === '' && next() !== 'eof') stop();
+        runList(list, true, true);
+      }
+    } catch (err) {
+      if (err !== STOP) throw err;
+    }
+    return { never, before };
+  };
 
   // The paths a word with * ? or [ ] in it opens to, looked up folder by folder as a shell does.
   function matchingPaths(cwd, glob, dotted) {
@@ -3925,7 +4127,7 @@ function runHookRuntime(deps) {
     const powerShell = !isSh && (/^(?:powershell|pwsh)$/i.test(toolName) || (windows && ((/^(?:codex|gemini)$/.test(agent) && /^(?:bash|shell|exec_command|exec|run_shell_command)$/i.test(toolName)) || CMDLET_FIRST_RE.test(cmdStr))));
     const dotted = /dotglob|globdots|glob_dots/i.test(cmdStr);
     let vars = new Map(); // every value a variable may have by now
-    const run = { ids: 0, kinds: new Map(), shell: powerShell ? 'pwsh' : windows && !isSh && !/^(?:bash|sh|zsh)$/i.test(toolName) ? 'cmd' : 'sh' };
+    const run = { ids: 0, kinds: new Map(), closed: new Map(), shell: powerShell ? 'pwsh' : windows && !isSh && !/^(?:bash|sh|zsh)$/i.test(toolName) ? 'cmd' : 'sh' };
     const prints = new Map(); // what a $( ) gives, when all of it stands here
     const told = new Set();
     // Only dry-run lets a closed file through.
@@ -4614,6 +4816,7 @@ function runHookRuntime(deps) {
       if (run.shell === 'pwsh') {
         const guard = /^\s*if\s*\(\s*(?:!|-not)\s*\(\s*Test-Path\s+(['"]?)([\w.\\/-]+)\1\s*\)\s*\)\s*\{\s*((?:copy-item|cp|cpi)\s+(['"]?)[\w.\\/-]+\4\s+(['"]?)([\w.\\/-]+)\5)\s*;?\s*\}\s*$/i.exec(text);
         if (guard && guard[2] === guard[6]) text = `[ -e ${guard[2].replace(/\\/g, '/')} ] || ${guard[3]}`;
+        run.isTranslated = Boolean(guard && guard[2] === guard[6]);
       }
       readShell(run.shell === 'cmd' ? cmdLoops(text) : text, out, run);
       return out;
@@ -4788,6 +4991,8 @@ function runHookRuntime(deps) {
     };
 
     const visit = (commands, startDirs, depth, source = cmdStr) => {
+      const isTranslated = Boolean(run.isTranslated); // of this text: what is read later has its own
+      const closed = new Map(run.closed);
       if (depth > 12) throw { tooMuch: 'shell command nested too deeply to read' };
       const powerShell = run.shell === 'pwsh';
       const inner = (text, cwd, shell = run.shell) => {
@@ -5446,7 +5651,7 @@ function runHookRuntime(deps) {
           else if (/^[a-z]$/i.test(drive)) look(cwd, drive + ':' + file.replace(/\\/g, '/'), false);
         }
         if (!COUNTER_RE.test(head) && !/^(?:test|\[|\[\[)$/.test(head)) for (const w of u.from) name(w, cwd); // wc -l < .env says a number
-        for (const w of u.to) if (!/^\/dev\//.test(w.text)) name(w, cwd, true, false, leftByRedirect(u, w, cwd));
+        for (const w of u.to) if (!/^\/dev\//.test(w.text) && !isExampleTurnedInto(u, w, cwd)) name(w, cwd, true, false, leftByRedirect(u, w, cwd));
         for (const w of fileWords(u.before, '', cwd)) name(w, cwd, false, true);
         if (own.length === 0) return;
         const args = own.slice(1);
@@ -6619,8 +6824,7 @@ function runHookRuntime(deps) {
           const links = head === 'ln';
           const spares = has(/^(?:-(?!-)[A-Za-z]*n[A-Za-z]*|--no-clobber|--update=none|--ignore-existing)$/) && (head === 'rsync' || (/^(?:cp|mv)$/.test(head) && !has(/^(?:-(?!-)[A-Za-z]*[fi][A-Za-z]*|--force|--interactive(?:=.*)?)$/))); // what is there stays. Of -n, -f and -i the last one counts
           const flat = has(/^(?:-(?!-)[A-Za-z]*T[A-Za-z]*|--no-target-directory)$/);
-          // cp .env.example .env: a file that is not there yet, made from one that is meant to be shown.
-          const fresh = Boolean(target) && COPIER_RE.test(head) && sources.length === 1 && isShownFile(sources[0].text, '') && !deniedByName(sources[0].text) && !target.text.includes(UNKNOWN) && !exists(cwd, target.text) && !hasPattern(target.glob || target.text) && linked.size === 0 && units.every((v) => v.c.n >= c.n || v.own.length === 0 || /^(?:cd|pushd|mkdir|echo|test|\[)$/.test(v.head)); // nothing before it in this line can have made the file
+          const fresh = Boolean(target) && COPIER_RE.test(head) && sources.length === 1 && isMadeFromExample(target, sources, cwd, c);
           const isThere = isFolder(hPath.resolve(cwd, to || '.')) || /[\\/]$/.test(to || '');
           const remote = /^(?:[\w.-]+@)?[\w.-]+:(?!\\)/.test(to || '') && !exists(cwd, to); // deploy@host:/srv/app
           const away = remote || (to || '').includes(UNKNOWN);
@@ -6707,42 +6911,86 @@ function runHookRuntime(deps) {
         }
       };
 
-      // [ -f x ] || …: whether the command before it held, where that can be told.
-      const truthOf = (u) => {
-        if (!u || !/^(?:test|\[)$/.test(u.head) || u.c.to.length > 0 || u.c.from.length > 0) return undefined;
-        const at = u.c.words.findIndex((w) => /^(?:test|\[)$/.test(w.text));
-        if (u.c.words.slice(0, at).some((w) => w.text === '!')) return undefined;
-        const words = u.own.slice(1).map((w) => w.text).filter((text) => text !== ']');
-        const not = words[0] === '!';
-        const [flag, file] = not ? words.slice(1) : words;
-        if (!/^-[efs]$/.test(flag || '') || !file || words.length !== (not ? 3 : 2) || file.includes(UNKNOWN)) return undefined;
-        const texts = holding.get(placeOf(u.dirs[0], file));
-        if (texts && texts.length > 1) return undefined;
-        if (texts && texts[0] === null) return undefined;
-        const holds = () => {
-          try {
-            const stat = hFs.statSync(hPath.resolve(u.dirs[0], file));
-            return flag === '-f' ? stat.isFile() : flag === '-e' || stat.size > 0;
-          } catch {
-            return false;
-          }
-        };
-        return (texts ? texts[0] !== GONE && (flag !== '-s' || texts[0] !== '') : holds()) !== not;
+      // What whatNeverRuns asks about one command. The words have to be the program itself: not sudo test, docker exec web test or ./test.
+      const unitsOf = new Map();
+      for (const v of units) unitsOf.set(v.c, unitsOf.has(v.c) ? null : v); // null: one command that stands for several
+      const isNowhere = (w) => w.text === '/dev/null';
+      const ownWords = (c) => {
+        const u = unitsOf.get(c);
+        let words = c.words.slice(c.front.length);
+        if (words.length > 1 && /^(?:command|builtin)$/.test(words[0].text) && !words[1].text.startsWith('-')) words = words.slice(1);
+        const [first] = words;
+        if (!u || !first || first.quoted || first.refs.length > 0 || (u.head !== 'cd' && !(u.own[0] && u.own[0].text === first.text))) return { name: '', args: [] };
+        return { name: first.text.replace(/^(?:\/usr)?\/bin\/(?=(?:test|\[|true|false|echo)$)/, ''), args: words.slice(1) };
+      };
+      // cd to a folder that is written out: where it leads.
+      const folderOf = (c) => {
+        const { name: name1, args } = ownWords(c);
+        const [to] = args;
+        const { dirs } = unitsOf.get(c) || { dirs: [] };
+        return name1 === 'cd' && args.length === 1 && to.refs.length === 0 && !/^[-~]/.test(to.text) && !hasPattern(to.glob) && !process.env.CDPATH && dirs.length === 1
+          ? to.text.startsWith('/') ? to.text : `${dirs[0]}/${to.text}` : ''; // as it stands: nosuch/.. leads nowhere
+      };
+      const isQuiet = (c) => {
+        const u = unitsOf.get(c);
+        if (!u || !u.to.every(isNowhere) || u.sets.some((name1) => /^(?:CDPATH|HOME|PWD|OLDPWD|IFS|PATH|ENV|BASH_ENV)$/.test(name1))) return false;
+        if (u.head === 'cd') return Boolean(folderOf(c));
+        return u.own.length === 0 || /^(?:echo|printf|true|false|:|set|exit|return|test|\[\[?|pwd|ls|cat|head|tail|wc|which|type|date|whoami|uname|hostname|sleep|wait)$/.test(ownWords(c).name);
+      };
+      // npm install && cp .env.example .env: a file that was not there when the line began, made from one that is meant to be shown. Nobody's settings are
+      // lost by it. Not where a link was made, and not behind git stash, which can bring back the one copy there is.
+      const isMadeFromExample = (target, sources, cwd, c) => sources.length > 0 && sources.every((w) => isShownFile(w.text, '') && !deniedByName(w.text) && !w.text.includes(UNKNOWN) && !hasPattern(w.glob || w.text))
+        && !target.text.includes(UNKNOWN) && !hasPattern(target.glob || target.text) && !exists(cwd, target.text) && linked.size === 0
+        && !units.some((v) => v.c.n < c.n && v.head === 'git' && v.own.some((w) => w.text === 'stash'));
+      // cat .env.example > .env and sed 's/KEY=/KEY=x/' .env.example > .env do the same.
+      const isExampleTurnedInto = (u, target, cwd) => {
+        const words = u.own.slice(1).filter((w) => !/^-[neEru]+$/.test(w.text));
+        const files = u.head === 'sed' ? words.slice(1) : words;
+        return depth === 0 && /^(?:cat|sed)$/.test(u.head) && ownWords(u.c).name === u.head && u.to.length === 1 && u.from.length === 0 && !u.c.handed && isMadeFromExample(target, files, cwd, u.c);
+      };
+      // Whether it succeeds: test, [ and [[ with their closing bracket, which ask one file by -e, -f, -s or -d, while the files are as they are now; cd to
+      // a folder that is there; true, false, and echo, as long as somebody takes what it says.
+      const succeeds = (c, areAsNow) => {
+        const u = unitsOf.get(c);
+        const { name: name1, args: words } = ownWords(c);
+        if (!u || u.from.length > 0 || !u.to.every(isNowhere) || c.copied || c.handed) return undefined;
+        if (/^(?:echo|true|:|pwd)$/.test(name1)) return true;
+        if (name1 === 'printf') return words.length > 0 && words[0].refs.length === 0 && !/%(?!s|%)/.test(words[0].text) && !words[0].text.startsWith('-') ? true : undefined;
+        if (name1 === 'false') return false;
+        if (!areAsNow) return undefined;
+        if (name1 === 'cd') return folderOf(c) && isFolder(folderOf(c)) ? true : undefined;
+        if (!/^(?:test|\[\[?)$/.test(name1) || u.dirs.length !== 1 || !isFolder(u.dirs[0]) || u.own.length !== words.length + 1) return undefined;
+        const args = u.own.slice(1);
+        if (name1 !== 'test' && (args.pop() || { text: '' }).text !== (name1 === '[' ? ']' : ']]')) return undefined;
+        const not = args.length === 3 && args[0].text === '!';
+        const [flag, file] = not ? args.slice(1) : args;
+        if (args.length !== (not ? 3 : 2) || !/^-[efsd]$/.test(flag.text) || !file.text || file.text.includes(UNKNOWN) || file.text.startsWith('~') || hasPattern(file.glob || '') || (windows && /[\\/]$|[^.\\/][\\/]\.\./.test(file.text))) return undefined;
+        try {
+          // The name as it stands: README.md/ and missing/../README.md are not README.md.
+          const stat = hFs.statSync(windows ? hPath.resolve(u.dirs[0], file.text) : file.text.startsWith('/') ? file.text : `${u.dirs[0]}/${file.text}`);
+          return (flag.text === '-f' ? stat.isFile() : flag.text === '-d' ? stat.isDirectory() : flag.text === '-e' || stat.size > 0) !== not;
+        } catch {
+          return not; // not there
+        }
       };
       const goesByThem = ({ head, own }) => (head === 'git' ? own.slice(1).some((w) => /^(?:add|stage|commit|stash|archive|push)$/.test(w.text)) : head !== '' && !isKnown(head) && !SILENT_RE.test(head));
       const around1 = running;
-      units.forEach((u, k) => {
+      // In PowerShell and cmd test, [ and true are nothing, but for a guard that readAll has put in the words of a shell.
+      const line = depth === 0 && (run.shell === 'sh' || isTranslated) ? whatNeverRuns(commands, closed, { isQuiet, succeeds }) : { never: new Set(), before: new Map() };
+      const trails = new Map(); // for each scope, the last unit of the command before, and of this one
+      units.forEach((u) => {
         const kinds = u.c.loops.map((id) => run.kinds.get(id));
-        const before = units.slice(0, k).filter((v) => v.c !== u.c && v.c.scope === u.c.scope).pop();
-        const held = depth === 0 && before === units.find((v) => v.own.length > 0) && /^(?:&&|\|\|)$/.test(u.c.joined) ? truthOf(before) : undefined; // nothing of this line ran before it
+        const trail = trails.get(u.c.scope) || [];
+        const before = trail[1] && trail[1].c === u.c ? trail[0] : trail[1];
+        trails.set(u.c.scope, [before, u]);
         running = {
           c: u.c,
           prev: before ? before.c : null,
           joined: u.c.joined,
           looped: Boolean(around1 && around1.looped) || kinds.some((kindOf) => /^(?:for|while|until)$/.test(kindOf)),
-          never: Boolean(around1 && around1.never) || (u.c.joined === '||' && held === true) || (u.c.joined === '&&' && held === false)
-            || (k === 0 && typeof u.unless === 'string' && !u.unless.includes(UNKNOWN) && exists(u.dirs[0], u.unless)),
-          certain: (!around1 || around1.certain) && !u.c.inCase && !kinds.some((kindOf) => /^(?:if|while|until)$/.test(kindOf)) && !(u.c.joined === '||' && held === undefined),
+          never: Boolean(around1 && around1.never) || line.never.has(u.c)
+            || (u === units[0] && typeof u.unless === 'string' && !u.unless.includes(UNKNOWN) && exists(u.dirs[0], u.unless)),
+          certain: (!around1 || around1.certain) && !u.c.inCase && !kinds.some((kindOf) => /^(?:if|while|until)$/.test(kindOf)) && !(u.c.joined === '||' && line.before.get(u.c) === undefined),
         };
         if (goesByThem(u)) settle();
         for (const dir of u.dirs) {

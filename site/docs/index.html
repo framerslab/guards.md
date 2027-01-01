@@ -17,8 +17,8 @@
   <meta name="twitter:description" content="Set up GUARDS.md step by step: coding agents, rules for actions, MCP servers, your own app and CI, with each command and how to see that it works." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/docs/" />
-  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
-  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
   <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -61,6 +61,7 @@
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/faq/">FAQ</a>
       </nav>
       <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
@@ -91,6 +92,7 @@
           <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
           <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
           <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/catalog/"><span class="menu-name">Catalog</span> <span class="menu-line">Open-source plugins, tools and PR submissions</span></a>
           <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
         </nav>
         <nav class="menu-more" aria-label="More pages">
@@ -111,34 +113,81 @@
   </header>
 
   <main id="main" tabindex="-1">
-    <section class="doc-section page-intro">
-      <div class="wrap">
-        <h1>Set up GUARDS.md</h1>
-        <p class="prose">
-          GUARDS.md is one file in your repository. It says what an AI agent may not do, which files stay closed, and what happens to keys and personal data. This page puts it into your coding agents, in front of your MCP servers and into your own app, and shows at each step how to see that it works.
-        </p>
-        <h2 id="contents">Contents</h2>
-        <ul class="plain-list">
-          <li><a href="#agent-setup">Set up your coding agent</a></li>
-          <li><a href="#agent-rules">Say what an agent may not do</a></li>
-          <li><a href="#agent-check">Check that it works</a></li>
-          <li><a href="#agent-lock">Close the files to scripts too</a></li>
-          <li><a href="#use-mcp">Put GUARDS.md in front of your MCP servers</a></li>
-          <li><a href="#use-mcp-check">Check what reaches the server and your agent</a></li>
-          <li><a href="#use-javascript">Use GUARDS.md in your JavaScript app</a></li>
-          <li><a href="#use-python">Use GUARDS.md in Python</a></li>
-          <li><a href="#use-go">Use GUARDS.md in Go</a></li>
-          <li><a href="#keep-team">Share the check with your team</a></li>
-          <li><a href="#keep-ci">Check pull requests in GitHub Actions</a></li>
-          <li><a href="#keep-cli">Run both checks from the command line</a></li>
-          <li><a href="#keep-commit">Check staged files before a commit</a></li>
-          <li><a href="#keep-update">Update the hooks</a></li>
-          <li><a href="#keep-remove">Remove the hooks and wrappers</a></li>
-          <li><a href="#keep-troubleshooting">When something doesn’t work</a></li>
-          <li><a href="#keep-limits">What the check doesn’t stop</a></li>
-        </ul>
-      </div>
-    </section>
+    <div class="wrap docs-shell">
+      <aside class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-search-box" role="search">
+          <label class="visually-hidden" for="docs-search">Search documentation</label>
+          <input id="docs-search" class="docs-search-input" type="search" placeholder="Search docs (press /)…" autocomplete="off" spellcheck="false" />
+          <button type="button" id="docs-search-clear" class="plain-btn docs-search-clear" hidden aria-label="Clear search">Clear</button>
+        </div>
+
+        <nav class="docs-nav-group" aria-label="Setup outline">
+          <p id="contents" class="docs-nav-heading">On this page</p>
+          <ul class="docs-nav-list">
+            <li><a href="#agent-setup">1. Coding agent hooks</a></li>
+            <li><a href="#agent-rules">2. Action &amp; file rules (1.1)</a></li>
+            <li><a href="#agent-check">3. Verify with doctor</a></li>
+            <li><a href="#agent-lock">4. OS sandbox lock</a></li>
+            <li><a href="#use-mcp">5. Wrap local MCP servers</a></li>
+            <li><a href="#use-mcp-check">6. Test MCP filtering</a></li>
+            <li><a href="#use-javascript">7. JavaScript / Node SDK</a></li>
+            <li><a href="#use-python">8. Python library</a></li>
+            <li><a href="#use-go">9. Go module</a></li>
+            <li><a href="#keep-team">10. Share across a team</a></li>
+            <li><a href="#keep-ci">11. GitHub Actions CI</a></li>
+            <li><a href="#keep-cli">12. CLI validation</a></li>
+            <li><a href="#keep-commit">13. Git pre-commit hook</a></li>
+            <li><a href="#keep-update">14. Sync &amp; update hooks</a></li>
+            <li><a href="#keep-remove">15. Uninstall cleanly</a></li>
+            <li><a href="#keep-troubleshooting">16. Troubleshooting</a></li>
+            <li><a href="#keep-limits">17. Known limits</a></li>
+          </ul>
+        </nav>
+
+        <nav class="docs-nav-group" aria-label="Reference and ecosystem pages">
+          <p class="docs-nav-heading">Reference &amp; Pages</p>
+          <ul class="docs-nav-list">
+            <li><a href="/spec/">Format specification</a></li>
+            <li><a href="/agents/">All coding agents</a></li>
+            <li><a href="/agents/antigravity/">Antigravity setup</a></li>
+            <li><a href="/packages/">10-language packages</a></li>
+            <li><a href="/catalog/">Open ecosystem catalog</a></li>
+            <li><a href="/redaction/">Stream redaction</a></li>
+            <li><a href="/self-host/">Self-host HTTP &amp; MCP</a></li>
+            <li><a href="/evals/">Evals &amp; latency</a></li>
+            <li><a href="/editor/">Browser policy editor</a></li>
+            <li><a href="/faq/">FAQ</a></li>
+          </ul>
+        </nav>
+      </aside>
+
+      <div class="docs-main">
+        <div class="docs-mobile-rail" aria-label="Quick section jump">
+          <button type="button" class="nav-arrow" data-docs-prev aria-label="Scroll sections left">‹</button>
+          <div id="docs-mobile-track" class="docs-mobile-track">
+            <a class="plain-btn" href="#agent-setup">Agents</a>
+            <a class="plain-btn" href="#agent-rules">Actions (1.1)</a>
+            <a class="plain-btn" href="#agent-lock">OS Lock</a>
+            <a class="plain-btn" href="#use-mcp">MCP</a>
+            <a class="plain-btn" href="#use-javascript">JS SDK</a>
+            <a class="plain-btn" href="#use-python">Python</a>
+            <a class="plain-btn" href="#use-go">Go</a>
+            <a class="plain-btn" href="#keep-ci">CI &amp; Git</a>
+            <a class="plain-btn" href="/spec/">Spec</a>
+            <a class="plain-btn" href="/catalog/">Catalog</a>
+          </div>
+          <button type="button" class="nav-arrow" data-docs-next aria-label="Scroll sections right">›</button>
+        </div>
+
+        <div class="docs-intro-head">
+          <h1>Documentation &amp; setup</h1>
+          <p class="prose">
+            Wire one <code>GUARDS.md</code> file into coding agents (Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Antigravity), local <code>.mcp.json</code> servers, 10-language streaming apps, and CI.
+          </p>
+          <p id="docs-search-status" class="prose-muted mt-12" aria-live="polite" hidden></p>
+        </div>
+
+        <div id="docs-cross-results" class="docs-cross-results" hidden></div>
 
 <!-- first version -->
     <section id="agent-setup" class="doc-section" aria-labelledby="agent-setup-title">
@@ -684,6 +733,24 @@ jobs:
         <p class="prose">As the <a href="/faq/#limits">FAQ on limits</a> explains, your agent can still read keys from environment variables. To redact names in ordinary text or personal details in clinical notes, you need a separate tool that can recognize them.</p>
       </div>
     </section>
+  
+    <section id="ecosystem-next" class="doc-section" aria-labelledby="ecosystem-next-title">
+      <div class="wrap">
+        <h2 id="ecosystem-next-title">Reference pages and contributing</h2>
+        <p class="prose">
+          Explore the line-by-line format specification, test policies in your browser, or submit an open-source agent hook, language port, or complementary security tool to the public catalog via Pull Request.
+        </p>
+        <div class="action-bar mt-12">
+          <a class="plain-btn is-solid" href="/editor/">Open browser editor</a>
+          <a class="plain-btn" href="/spec/">Read specification</a>
+          <a class="plain-btn" href="/catalog/">Browse ecosystem catalog</a>
+          <a class="plain-btn" href="https://github.com/framerslab/guards.md/blob/master/docs/catalog.md">Submit an integration PR</a>
+        </div>
+      </div>
+    </section>
+
+      </div>
+    </div>
   </main>
 
   <footer class="site-footer">
@@ -696,6 +763,7 @@ jobs:
         <a href="/spec/">Spec</a>
         <a href="/editor/">Editor</a>
         <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
         <a href="/redaction/">Secrets in streamed replies</a>
         <a href="/self-host/">Run it yourself</a>
         <a href="/GUARDS.md">Example file</a>
@@ -718,5 +786,6 @@ jobs:
   </footer>
 
   <script type="module" src="/app.js?v=20270101i"></script>
+  <script type="module" src="/docs/docs.js?v=20270101j"></script>
 </body>
 </html>

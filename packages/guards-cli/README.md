@@ -2,6 +2,8 @@
 
 [GUARDS.md](https://www.guards.md/) is a simple, open format for AI agent guardrails: one file in your repository that says what an AI agent may read, send and save. This package sets it up for coding agents such as Claude Code, Codex and OpenCode.
 
+[Set it up step by step](https://www.guards.md/docs/)
+
 ```bash
 npx guards-md init --hooks
 ```

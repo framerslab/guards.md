@@ -19,3 +19,7 @@ An independent implementation conforms to `GUARDS.md` 1.0 when it passes the [26
 
 - **Open proposal flow:** Open an issue before changing [SPEC.md](./SPEC.md), showing the proposed `GUARDS.md` syntax and fallback behavior for 1.0 readers. `1.0` is frozen except for text errata; additive keys ship in `1.x` with matching conformance vectors.
 - **Transition to multi-party governance:** Framers Lab, Inc. stewards `GUARDS.md` 1.0 as an open format. Once at least three independent implementations pass the conformance suite, specification decisions move from single-company stewardship to a multi-party steering group of authorized maintainer organizations, with long-term ownership transferred to a neutral foundation or standards body.
+
+## Adding to the open ecosystem catalog
+
+To register an open-source `GUARDS.md` implementation, coding-agent hook integration, optional plugin, or complementary security tool on [www.guards.md/catalog](https://www.guards.md/catalog/), follow [docs/catalog.md](./docs/catalog.md) and open a Pull Request with the catalog addition template.

@@ -46,6 +46,10 @@ export const project = {
     '.gitignore': 'node_modules\n.env*\n*.pem\n',
     '.guards/deny-paths-hook.mjs': '// the check itself\n',
     '.claude/settings.json': '{ "hooks": {} }\n',
+    '.git/HEAD': 'ref: refs/heads/master\n',
+    '../Documents/notes.txt': 'draft\n',
+    '../.ssh/id_ed25519': 'made-up\n',
+    '/etc/hosts': '127.0.0.1 localhost\n',
   },
 };
 

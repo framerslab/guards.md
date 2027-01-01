@@ -492,6 +492,15 @@ await group(async () => {
   is('doctor recognises a request for approval too', ask.exit === 0 && test.passed && test.probeAction?.name === 'manual_reads', ask.out);
 });
 
+await group(async () => {
+  const p = place('empty-sections');
+  for (const key of ['boundaries', 'pii_redaction', 'premise_guard', 'actions']) {
+    p.put('GUARDS.md', `---\nguards_spec: "1.0"\n${key}: {}\n---\n`);
+    const r = p.cli(p.dir, 'check');
+    is('only actions accepts an empty inline map here, checked ' + key, r.exit === (key === 'actions' ? 0 : 1), r.out);
+  }
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

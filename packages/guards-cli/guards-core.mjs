@@ -723,7 +723,7 @@ export function parseGuardsPolicy(markdown) {
       if (!rest) {
         root[key] = Object.create(null);
         currentSection = key;
-      } else if (rest === '{}') {
+      } else if (key === 'actions' && rest === '{}') {
         root[key] = Object.create(null);
       } else {
         root[key] = key === 'guards_spec' ? unquoteString(rest, lineNum) : parseScalar(rest, lineNum);

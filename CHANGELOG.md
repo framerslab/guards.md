@@ -21,7 +21,7 @@ The check reads the commands an agent asks for, so a script that the agent write
 
 It does not cover MCP servers and hooks, which run outside the sandbox, and Codex with `--yolo`. [What to know before you turn it on](./README.md#close-the-files-to-scripts-too)
 
-We had Claude Code and Codex run 85 commands that print a closed file, with the prompts off. On a Mac 84 of them do with nothing installed, 11 with the check, 8 in either agent's own sandbox when it is set up by hand, and none with the check and the lock ([the list](./scripts/agents/ways.json), [the test](./scripts/agents/ways.mjs)).
+We had Claude Code and Codex run 85 commands that print a closed file, with the prompts off. On a Mac all 85 do with nothing installed, 11 with the check, 8 in either agent's own sandbox when it is set up by hand, and none with the check and the lock ([the list](./scripts/agents/ways.json), [the test](./scripts/agents/ways.mjs)).
 
 **`npx guards-md uninstall` takes out more.** MCP servers that `mcp-guards wrap-config` had put behind it start as before again, and `npx mcp-guards wrap-config .mcp.json --off` does the same by itself. It names what stays: `GUARDS.md`, and `guards-sdk` if you added it to your app.
 

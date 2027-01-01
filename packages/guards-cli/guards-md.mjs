@@ -12024,7 +12024,7 @@ const singlesOnMac = (paths, here) => [...claudePaths(paths, here).single, ...he
 const tooManyFor = (agent, here, paths) => {
   if (agent !== 'claude') return '';
   const onLinux = process.platform === 'linux';
-  const names = onLinux ? [...here.files, ...here.built, ...here.folders, ...here.also] : singlesOnMac(paths, here);
+  const names = onLinux ? [...here.files, ...here.built, ...here.folders, ...here.also.map((a) => a.name)] : singlesOnMac(paths, here);
   const size = (name) => Buffer.byteLength(name.startsWith('~/') ? path.join(os.homedir(), name.slice(2)) : `${here.top}/${name}`);
   const above = new Set(names.filter((name) => !name.startsWith('~/')).flatMap((name) => name.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))));
   const signs = onLinux ? 0 : names.reduce((n, name) => n + 3.5 * size(name), 0) + [...above].reduce((n, name) => n + 3 * size(name), 0);

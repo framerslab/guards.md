@@ -91,13 +91,14 @@ jobs:
       - name: With the check alone, then with the lock
         run: node scripts/agents/lock.mjs --agent ${{ matrix.agent }} --json | tee rows.jsonl
       - name: Every way to print a closed file, with and without us
-        # The four set-ups side by side, each in a project and a home folder of its own. ways.json is the list of an AI reviewer that had not seen our tests.
+        # The five set-ups side by side, each in a project and a home folder of its own. ways.json is the list of an AI reviewer that had not seen our tests.
         run: |
           mkdir -p ways
           own=${{ matrix.agent == 'claude' && '"its own deny rules"' || '"its own sandbox"' }}
-          i=0; for arm in 'nothing' "$own" 'the check' 'the check and the lock'; do i=$((i+1)); (code=0; node scripts/agents/ways.mjs --agent ${{ matrix.agent }} --arm "$arm" --json > "ways/$i.jsonl" 2> "ways/$i.txt" || code=$?; echo $code > "ways/$i.code") & done; wait
+          byhand=${{ matrix.agent == 'claude' && '"its own deny rules with its sandbox on"' || '"its own sandbox with a deny profile"' }}
+          i=0; for arm in 'nothing' "$own" "$byhand" 'the check' 'the check and the lock'; do i=$((i+1)); (code=0; node scripts/agents/ways.mjs --agent ${{ matrix.agent }} --arm "$arm" --json > "ways/$i.jsonl" 2> "ways/$i.txt" || code=$?; echo $code > "ways/$i.code") & done; wait
           cat ways/*.txt | tee ways.txt
-          [ "$(cat ways/1.code ways/2.code ways/3.code ways/4.code | tr -d '\n')" = 0000 ]
+          [ "$(cat ways/1.code ways/2.code ways/3.code ways/4.code ways/5.code | tr -d '\n')" = 00000 ]
       - name: Say what happened
         if: always()
         run: |

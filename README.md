@@ -34,7 +34,7 @@ The check reads what the agent asks for: a file by its name, a folder with the f
 npx guards-md lock
 ```
 
-Of [85 ways to print a closed file](#close-the-files-to-scripts-too), 82 to 84 work in these two agents with nothing installed, 11 with the first command, and none with both. For the lock, start Codex with `codex -a never` in place of `--yolo`: it asks nothing either, and `--yolo` would switch its sandbox off.
+Of [85 ways to print a closed file](#close-the-files-to-scripts-too), 83 to 85 work in these two agents with nothing installed, 11 with the first command, and none with both. For the lock, start Codex with `codex -a never` in place of `--yolo`: it asks nothing either, and `--yolo` would switch its sandbox off.
 
 **Or a container?** If your agent can do its work in a container that has no secrets in it, use that. What isn't in there can't be read. This is for the repository you work in every day, with the `.env` it needs to run. If nobody is watching the agent, use a container in any case, and this in it, because your project and its `.env` usually sit in the container too.
 
@@ -166,13 +166,13 @@ An AI reviewer that had not seen our tests also wrote down 85 shell commands tha
 
 | | Claude Code 2.1.358 | Codex 0.180.0 |
 | --- | --- | --- |
-| nothing installed | 84 of 85 | 84 of 85 |
-| what the agent brings | 54, with its own deny rules | 81, in its own sandbox |
+| nothing installed | 85 of 85 | 85 of 85 |
+| what the agent brings | 55, with its own deny rules | 82, in its own sandbox |
 | its sandbox, set up by hand | 8, with the same deny rules | 8, with a permission profile that denies the files |
 | `npx guards-md init --hooks` | 11 | 11 |
 | and `npx guards-md lock` | 0 | 0 |
 
-On Linux the rows are 82 and 82, 53 and 79, 8 and 8, 11 and 11, and 0. The eight that get past a sandbox set up by hand read the file through a second name for it, a hard link, which the lock shuts as well. The commands were written for version 1.3.2, which let 13 of them through without the lock. We have worked on those since, so by now this is a regression test.
+On Linux the rows are 83 and 83, 54 and 80, 8 and 8, 11 and 11, and 0. The eight that get past a sandbox set up by hand read the file through a second name for it, a hard link, which the lock shuts as well. The commands were written for version 1.3.2, which let 13 of them through without the lock. We have worked on those since, so by now this is a regression test.
 
 ---
 

@@ -10412,7 +10412,7 @@ const ourPlugin = (dir, text) => sameLines(text, pluginFor(dir))
 const AIDER_COMMAND = `node ${HOOK_FILE} --agent aider-lint`;
 // The two keys we set there, how each one is known to hold what is ours, and what to say and to do where it does not.
 const AIDER_KEYS = [
-  { key: 'read', lines: 'read:\n  - GUARDS.md\n', has: /GUARDS\.md/, lack: 'no GUARDS.md under read', todo: 'put GUARDS.md under read' },
+  { key: 'read', lines: 'read:\n  - GUARDS.md\n', has: /(?:^|[\s"'[,:])(?:\.\/)?GUARDS\.md(?=$|[\s"',\]])/, lack: 'no GUARDS.md under read', todo: 'put GUARDS.md under read' },
   { key: 'lint-cmd', lines: `lint-cmd: "${AIDER_COMMAND}"\n`, has: /deny-paths-hook\.mjs\W+agent\W+aider-lint/, lack: 'no lint-cmd that starts the check', todo: `set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command` },
 ];
 const aiderBlock = (keys) => `${IGNORE_START}\n${keys.map((k) => k.lines).join('')}${IGNORE_END}\n`;
@@ -10428,7 +10428,7 @@ function withoutAiderBlock(text, at) {
 }
 const withoutComments = (text) => text.replace(/(^|\s)#.*$/gm, '$1');
 // What a key says at the top level of a text, with the lines that belong to it, or null. Of two the last one counts.
-const aiderValue = (text, key) => [...text.matchAll(new RegExp(`^["']?${key}["']?[ \\t]*:(?:[ \\t]*\\[[^\\]]*\\])?.*(?:\\r?\\n(?:[ \\t#-].*)?)*`, 'gm'))].map((m) => withoutComments(m[0])).pop() ?? null;
+const aiderValue = (text, key) => [...text.matchAll(new RegExp(`^\uFEFF?["']?${key}["']?[ \\t]*:(?:[ \\t]*\\[[^\\]]*\\])?.*(?:\\r?\\n(?:[ \\t#-].*)?)*`, 'gm'))].map((m) => withoutComments(m[0])).pop() ?? null;
 // Whether a line of ours at the end would break the file: behind the closing brace of settings in braces, as JSON has them, or behind a "..." line.
 const isShutAider = (text, at, theirs) => /^\s*(?:(?:%.*|---)\s+)*\{/.test(withoutComments(theirs)) || /^\.{3}(?:\s|$)/m.test(withoutComments(at ? text.slice(0, at.from) : text));
 // Which of our keys a person sets. A second one would replace the first when Aider reads the file, so that key is theirs, and the other one stays
@@ -10439,7 +10439,7 @@ function aiderKeys(text) {
   const hasOwn = aiderLines(text, at).some(isOwnAiderLine);
   const theirs = withoutAddedLines(text, at);
   const isShut = isShutAider(text, at, theirs);
-  const said = ({ key, has }) => (isShut ? withoutComments(theirs) : aiderValue(hasOwn ? text.slice(has.test(block) ? at.from : at.to) : theirs, key));
+  const said = ({ key }) => (isShut ? withoutComments(theirs) : aiderValue(hasOwn ? text : theirs, key));
   const ours = AIDER_KEYS.filter((k) => said(k) === null);
   return { at, block, hasOwn, theirs, isShut, ours, open: AIDER_KEYS.filter((k) => !ours.includes(k) && !k.has.test(said(k))) };
 }

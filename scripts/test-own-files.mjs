@@ -1689,6 +1689,22 @@ group(() => {
 });
 
 group(() => {
+  const p = place('a byte order mark, another GUARDS file and a comment of their own in the Aider settings');
+  const marked = '\uFEFFlint-cmd: "ruff check"\nread: TEAM.md\n';
+  p.put(aider, marked);
+  p.cli('init', '--agent', 'aider');
+  is('a key behind a byte order mark is theirs', p.cli('sync').exit === 0 && p.same(aider, marked), p.text(aider));
+  p.put(aider, 'read: [TEAM_GUARDS.md]\n');
+  p.cli('sync');
+  is('a file whose name only ends in GUARDS.md is not the policy', p.cli('doctor').out.includes('put GUARDS.md under read'), p.cli('doctor').out);
+  p.put(aider, 'read: [TEAM.md, GUARDS.md]\n');
+  p.cli('init', '--agent', 'aider');
+  p.put(aider, p.text(aider).replace('# guards-md:start\n', '# guards-md:start\n# the lint command of the team stands here\n'));
+  const r = p.cli('sync', '--check');
+  is('a comment of their own between our marks is no fault', r.exit === 0 && !/by hand/.test(r.out) && p.cli('doctor').exit === 0, r.out);
+});
+
+group(() => {
   const p = place('quoted keys in the Aider settings');
   const own = '"read": [TEAM.md]\n\'lint-cmd\': eslint\n';
   p.put('.aider.conf.yml', own);

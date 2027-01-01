@@ -5120,7 +5120,7 @@ const ACTION_STARTERS = {
   env: { takes: '-u -C -P --unset --chdir', text: '-S --split-string' },
   command: { asks: '-v -V' },
   exec: { takes: '-a' },
-  'builtin|nohup|setsid|chronic|unbuffer|busybox|arch|firejail': {},
+  'builtin|nohup|setsid|chronic|unbuffer|busybox|arch|firejail|cross-env': {},
   time: { takes: '-f -o --format --output' },
   'timeout|gtimeout': { takes: '-s -k --signal --kill-after', skip: 1 },
   nice: { takes: '-n --adjustment' },

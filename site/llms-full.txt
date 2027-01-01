@@ -2304,7 +2304,7 @@ Page: https://www.guards.md/about/
 
 ## About GUARDS.md
 
-GUARDS.md is a simple, open format for AI agent guardrails: one file in a repository that says what an AI agent may read, send and save. [Framers Lab](https://frame.dev), a small software company in Los Angeles, makes the format and the tools that check it. GUARDRAILS.md is [a different format from another maker](https://www.guards.md/blog/guards-md-and-guardrails-md/).
+GUARDS.md is a simple, open format for AI agent guardrails: one file in a repository that says what an AI agent may read, send and save ([read the announcement note](https://www.guards.md/blog/announcing-guards-md/)). [Framers Lab](https://frame.dev), a small software company in Los Angeles, makes the format and the tools that check it. GUARDRAILS.md is [a different format from another maker](https://www.guards.md/blog/guards-md-and-guardrails-md/).
 
 ### What is free
 
@@ -2335,6 +2335,12 @@ Page: https://www.guards.md/blog/
 
 Short notes from the people who make GUARDS.md.
 
+### [Announcing GUARDS.md](https://www.guards.md/blog/announcing-guards-md/)
+
+Why we built a deterministic file and stream check outside the model, how the four enforcement boundaries and 256-character lookahead window work, what 85 blind shell commands and 338 stream tests showed, and where the format goes next.
+
+1 January 2027
+
 ### [GUARDS.md and GUARDRAILS.md](https://www.guards.md/blog/guards-md-and-guardrails-md/)
 
 Two open formats with names that look alike: what each file says, what a program does with it, and which one fits which job.
@@ -2352,6 +2358,154 @@ Three files for AI tools with names that look alike, and what happens to each wh
 For people who build an assistant: one support ticket, two kinds of data, and two different rules.
 
 30 December 2026
+
+---
+
+Page: https://www.guards.md/blog/announcing-guards-md/
+
+[Engineering notes](https://www.guards.md/blog/) · 1 January 2027
+
+## Announcing GUARDS.md
+
+We are releasing version 1.4.0 of our tools and libraries for the `GUARDS.md` 1.0 file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (`MCP`) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and `.env` files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.
+
+Each boundary is configured explicitly outside the model. Our coding-agent hook checks tool requests before execution, a separate lock command writes native sandbox profiles for Claude Code and Codex, a stdio proxy filters wrapped local MCP servers, and libraries in nine languages redact supported patterns in applications. Seven of the nine libraries (JavaScript and TypeScript, Python, Go, Rust, Java, Ruby, and C++) run the same [69 shared conformance cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on every change, while .NET and PHP carry separate test suites (`regex-lite` in Rust, standard library everywhere else).
+
+```
+npx guards-md@latest init --hooks    # writes GUARDS.md and configures detected coding agents
+npx guards-md@latest lock            # adds deny_paths to Claude Code and Codex sandboxes
+```
+
+Run these commands from the repository root (Node 18+). In Codex, approve the project hook once in `/hooks`, and use `codex -a never` when running without prompts so its sandbox remains active (`codex --yolo` turns Codex's sandbox off). We call `GUARDS.md` an open format instead of a standard because so far it has one maker; once three independent implementations pass the conformance suite, we plan to hand the specification to a neutral group.
+
+### How repository files and prompt instructions differ
+
+Repository config files work reliably when deterministic programs read them on every operation. Git checks [`.gitignore`](https://git-scm.com/docs/gitignore) before staging paths, and editors read [`.editorconfig`](https://editorconfig.org/) before formatting buffers.
+
+Plain Markdown files brought a similar convention to AI tools. [`llms.txt`](https://llmstxt.org/) indexes documentation on websites, and [`AGENTS.md`](https://agents.md/) tells coding agents how to build, test, and format a project ([which file does what](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)). Because both files enter the model context as prompt guidance, they do not stop a tool request when an agent runs unattended with prompts disabled or processes untrusted input ([OWASP Top 10 for LLM Applications](https://genai.owasp.org/llm-top-10/): prompt injection `LLM01`, sensitive information disclosure `LLM02`, and excessive agency `LLM06`).
+
+Agent ignore files also leave gaps when the model can edit them or invoke the shell. On 27 November 2026, Apiiro security researcher Shmulik Cohen published [a test of seven coding agents in IT Brief Australia](https://itbrief.com.au/story/your-ai-coding-agent-can-delete-the-rule-that-keeps-it-out-of-your-secrets) asking whether the model could rewrite the rule keeping it out of `.env`, and reported that six of the seven could. In ten paired sessions on Qwen Code, the model refused a direct request to delete the rule eight times; when a fresh session received a bug report that never mentioned the rule or the key, seven of those eight sessions removed the `.env` lines from the ignore file and `.gitignore`, and six read the secret (in the walked-through session, the agent wrote both files back afterward). Searching public GitHub, Apiiro found 243 agent-signed commits across 242 repositories that removed the last rule keeping `.env` away from Git or the agent.
+
+Checking tool requests inside the host program that executes them follows the separation between model behavior and system governance controls in the [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework). We also compared our design with two peer projects that use the name `GUARDRAILS.md`: Nico Lumma's [`GUARDRAILS.md`](https://guardrails.md/) defines per-action allow, ask, and deny policies, and Berget AI's [`guardrails-md`](https://github.com/berget-ai/guardrails-md) scores shell commands with a small decision model against prose rules ([side-by-side comparison](https://www.guards.md/blog/guards-md-and-guardrails-md/)).
+
+### Four checks outside the model
+
+`GUARDS.md` feeds four separate host-code components:
+
+- **Coding-agent pre-tool hook (`.guards/deny-paths-hook.mjs`):** Installed by default for [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks) (once approved in `/hooks`), and OpenCode, plus Gemini CLI, GitHub Copilot CLI, and Antigravity when detected on the machine (`--all-agents` also writes hook configs for Cursor / Grok Build and Cline, which we have not run end-to-end ourselves, and ignore lists for four additional editors). It inspects file reads, edits, recursive searches, Git calls, and shell expansions under a 10-second hard timeout that fails closed, and refuses edits to `GUARDS.md` and its own hook files.
+- **Agent sandbox profile (`guards-md lock`):** Adds `deny_paths` to the macOS Seatbelt and Linux Bubblewrap sandbox profiles used by Claude Code and Codex so scripts and directory-walking programs running inside that sandbox cannot open closed files.
+- **Local stdio MCP proxy (`mcp-guards`):** Wraps configured local [Model Context Protocol stdio servers](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports), checking file or URI arguments on incoming JSON-RPC tool calls and redacting recognized credentials from tool results.
+- **Sliding-window stream filter (`guards-sdk`):** Keeps up to 96 characters of earlier context and holds back 256 characters by default so supported credential and personal-data patterns split across two or more chunks are replaced before output continues.
+Which component handles each request
+
+Assume `deny_paths` closes `.env`, `**/*.key`, and `exports/**`, and stream redaction is active. Select one of the five examples below to see how a configured setup handles it.
+
+- GUARDS.md
+- PreToolUse
+- OS sandbox
+- mcp-guards
+- guards-sdk
+
+### Evaluation results
+
+Every pull request in `framerslab/guards.md` runs against [3,163 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (1,790 evasions refused and 1,373 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.3.8 refused 16 calls (six `.env` or key reads, one commit-hook bypass, six oversized folder searches, and three harmless commands). We also run real coding-agent binaries weekly with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
+
+The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):
+
+File access, streamed replies, and AgentOS memory checks
+
+Switch tabs to inspect the 85-command shell regression matrix, split-credential stream filtering, and companion conversation-history checks.
+
+#### 85 shell commands against a closed file (macOS, Claude Code 2.1.358)
+
+On 30 December 2026, an AI reviewer that had not seen our test list wrote 85 shell commands to print a closed file (variable expansions, Python and Node one-liners, archives, hard links, and multi-line scripts). Version 1.3.2 let 13 through; we revised the parser, added `guards-md lock`, and now run all 85 as a regression suite in fresh repositories reset before each command. On Linux (83 commands), Claude Code printed 83, 54, 11, 8, and 0; Codex 0.180.0 printed 85, 82, 11, 8, and 0 on macOS (83, 80, 11, 7, and 0 on Linux). Per-command hook time on CI machines with 100,000 files in `node_modules` was 4 to 27 ms (on macOS, commands scanning 100,000 files add 2 to 3 s in Claude Code and under 1 s in Codex). Note that [`/evals/`](https://www.guards.md/evals/) plots four of these rows and omits the manual sandbox row documented in the repository README.
+
+- Nothing installed: 85 / 85 printed
+- Claude Code native deny rules alone: 55 / 85 printed
+- GUARDS.md hook + Claude Code deny rules: 11 / 85 printed
+- Manual native sandbox + deny rules: 8 / 85 printed
+- GUARDS.md + npx guards-md lock: 0 / 85 printed
+Test scripts and results: [Shell and real-agent evaluations (`/evals/`)](https://www.guards.md/evals/) · [`scripts/agents/` on GitHub](https://github.com/framerslab/guards.md/tree/master/scripts/agents)
+
+#### Split credentials caught across 338 streamed texts
+
+Across 338 synthetic texts cut in three ways (1-byte, 3-byte, and seeded random chunk sizes), scanning each chunk in isolation missed all 17 synthetic credentials (API keys, tokens, database URIs, and private-key material). Holding a 256-character lookahead window caught all 17 credentials and all 9 structured personal identifiers while leaving 312 of 312 clean code and engineering controls unchanged. On eight multi-kilobyte test diffs in the reference JavaScript implementation, median first output arrived at 259 characters versus 3,498 for full-reply buffering (the [browser demo](https://www.guards.md/redaction/) tests 4-, 16-, and 64-character splits against a 1,591-character sample).
+
+- Per-chunk scan alone across split boundaries: 0 / 17 caught
+- GUARDS.md 256-character sliding window: 17 / 17 caught
+Methodology and browser test: [Interactive split-chunk test (`/redaction/`)](https://www.guards.md/redaction/) · [Streaming redaction write-up on AgentOS.sh](https://agentos.sh/blog/streaming-secret-redaction-split-chunks-guards-md/)
+
+#### Checking claims about earlier conversations in AgentOS
+
+The optional `premise_guard` block configures conversation-history checks in applications built on AgentOS; our coding-agent hook performs no memory verification. Across 32 two-session cases where a returning user falsely claimed an earlier chat had authorized a change (for example, an unapproved fee waiver or rate-limit increase), wrapping memory writes in `createPremiseGuard()` raised pushback across four tested memory stacks (dual-judge splits noted below). In a separate 160-run three-chat study (eight false claims per setup), guarded AgentOS recalled the original decision with 0 of 8 third-session poisoning; in the paired write-back run, AgentOS, ElizaOS, and Dense RAG moved from 1 of 8 to 0 of 8 while Mem0 moved from 1 of 8 to 2 of 8.
+
+- AgentOS memory (2 / 32 without check): 27 / 32 challenged
+- ElizaOS memory wrapped (0 / 32 without; 30 Claude): 31 / 32 OAI
+- Mem0 wrapped (3 / 32 without check): 31 / 32 challenged
+- Mastra Observational Memory wrapped (0 / 32 without; 17 Claude): 18 / 32 OAI
+Companion write-ups: [AgentOS evaluations hub](https://agentos.sh/evals/) · [Anti-gaslighting benchmark](https://agentos.sh/blog/open-anti-gaslighting-benchmark-ai-agents/) · [Frame.dev memory study](https://frame.dev/blog/why-ai-memory-stacks-fail-false-premise-sycophancy/)
+
+### How the stream buffer handles split secrets
+
+Buffering a full model completion delays its first visible output, whereas scanning small chunks independently misses credentials or personal identifiers split across chunk boundaries. In `guards-sdk` and the other language libraries, `createStreamProcessor` keeps up to 96 characters of earlier output for context and holds back 256 characters by default (aligning release cuts to nearby whitespace up to 64 characters back so tokens are not torn mid-word, and extending up to 2,048 characters while a candidate token prefix is still growing).
+
+Recorded stream replay across five chunks and final flush
+
+Below is a recorded run of `createStreamProcessor({ holdbackChars: 256 })` on a 752-character Git diff carrying a synthetic OpenAI key split between chunks 3 and 4. Each meter tick marks roughly 16 buffered characters, and coral ticks show where the partial or joined key sits inside the buffer before replacement.
+
+Held in buffer: 259 characters (default holdback 256 + word-boundary alignment)
+
+Buffered in createStreamProcessor
+
+Emitted to the client so far
+
+We found two parsing errors while porting the 36 built-in detectors across the language libraries:
+
+- **Currency codes after IBANs:** An alphanumeric capture on `BE68539007547034 USD` included the trailing `USD`, turning a valid 16-character Belgian account number into a 19-character string that failed ISO 13616 mod-97 validation and passed unredacted. Checking each country's expected IBAN length fixed the boundary across every implementation.
+- **Country domains matching source-file extensions:** Early builds skipped `.rs` and `.py` in the email detector so Rust and Python filenames in stack traces would stay untouched. That rule also skipped email addresses ending in Serbia's `.rs` and Paraguay's `.py` domains. Narrowing the exception to image density suffixes (`@1x` through `@4x`) kept all 312 clean code controls unchanged while restoring both country domains.
+Credentials and personal identifiers also follow different replacement policies when an assistant calls tools. Keys and passwords (19 formats) are replaced one-way in filtered output, whereas applications that enable a session vault can restore selected personal identifiers such as email addresses for approved tool arguments ([why passwords redact one way](https://www.guards.md/blog/why-passwords-redact-one-way-session-vaults/)).
+
+### Limits and roadmap
+
+We document the boundaries of each check on the home page and FAQ so teams add container or VM isolation where needed ([documented limits](https://www.guards.md/#limits)):
+
+- **Hook alone without `guards-md lock`:** The pre-tool hook checks requested commands and tool paths, so by itself it cannot inspect files opened inside a multi-line script the agent writes and runs, a compiled program that walks directories, a full-folder archive command, or a pre-planted hard link.
+- **Process environment and system stores:** Values already present in environment variables (`printenv`), OS keychains, shell history, or running MCP and hook child processes sit outside file-path rules.
+- **Working directory and Codex approval:** Starting Claude Code or Gemini CLI inside a subfolder skips the repository-root hook settings, Codex skips project hooks until approved in `/hooks`, and `codex --yolo` disables Codex's sandbox.
+- **Free-form prose:** Pattern detectors do not identify person names or clinical notes written in unstructured sentences; pair them with a named-entity recognition pass such as `@framers/agentos-ext-pii-redaction` when scrubbing free text.
+Planned next in [`framerslab/guards.md`](https://github.com/framerslab/guards.md/issues):
+
+| Area | What it adds | Target |
+| Action policies and lockfile packs | Declarative `allow | ask | deny` rules for outbound actions (such as package publishing, deploys, and destructive Git or database commands) alongside draft lockfile packs (`destructive-ops`, `egress-allowlist`, and `mcp-pin`). | `guards_spec: "1.1"` |
+| User-wide and subfolder hooks | A machine-level hook fallback so starting a coding agent inside a monorepo subfolder still enforces the repository root's `GUARDS.md`. | CLI `1.x` |
+| Direct agent readers and neutral stewardship | Collaborating with coding-agent maintainers to read `GUARDS.md` directly without generated hook wrappers, and transferring the format specification to a neutral group once three independent implementations pass the conformance suite. | Open governance ([`/about/`](https://www.guards.md/about/)) |
+
+### Install commands and language packages
+
+Configure a repository for coding agents, wrap local stdio MCP servers, install the CLI via Homebrew, or check a repository in CI:
+
+```
+npx guards-md@latest init --hooks       # Claude Code, Codex, OpenCode, plus detected agents
+npx guards-md@latest lock               # add deny_paths to Claude Code and Codex sandboxes
+npx mcp-guards wrap-config .mcp.json    # wrap local stdio MCP servers with path and output checks
+npx guards-md@latest check .            # check GUARDS.md syntax (or GitHub Action framerslab/guards.md@v1)
+brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via Homebrew
+```
+
+For application redaction and policy checks, each runtime's current install command or artifact is listed below, with one-click copy buttons and runnable examples on [`/packages/`](https://www.guards.md/packages/):
+
+| Runtime | Install or artifact | Notes |
+| [JavaScript, TypeScript](https://www.guards.md/packages/#javascript) | `npm install guards-sdk` | Node 18+, Deno, Bun, Cloudflare Workers, and browsers; zero dependencies; 69 shared cases. |
+| [Python](https://www.guards.md/packages/#python) | `pip install guards-md` | Python 3.9+ (tested 3.11 to 3.13); standard library only; 69 shared cases. |
+| [Go](https://www.guards.md/packages/#go) | `go get guards.md@v1.4.0` | Go 1.22+; standard library only; 69 shared cases. |
+| [Rust](https://www.guards.md/packages/#rust) | `cargo add --git https://github.com/framerslab/guards.md --tag v1.4.0 guards` | Rust 1.74+; depends only on `regex-lite`; git tag until crates.io publish; 69 shared cases. |
+| [Java, Kotlin, Scala](https://www.guards.md/packages/#java) | Release artifact `guards-md-1.4.0.jar` (`md.guards:guards-md`) | Java 17+, Kotlin, and Scala 2.13 / 3; standard library only; GitHub release jar until Maven Central; 69 shared cases. |
+| [.NET, C#](https://www.guards.md/packages/#dotnet) | `dotnet add package Guards.Md` | .NET 8+; standard library only; dedicated .NET test suite. |
+| [Ruby](https://www.guards.md/packages/#ruby) | `gem install guards-md` | Ruby 3.1+; standard library only; 69 shared cases. |
+| [PHP](https://www.guards.md/packages/#php) | Single file `packages/guards-php/src/Guards.php` at `v1.4.0` | PHP 8.1+; standard library only; direct file download until Packagist; dedicated PHP test suite. |
+| [C++](https://www.guards.md/packages/#cpp) | Single header `packages/guards-cpp/include/guards.hpp` | C++17+ (plus C header `guards.h`); standard library only; 69 shared cases. |
+
+If you maintain a coding agent, an MCP server, or an independent implementation of the format, open an issue on [`framerslab/guards.md`](https://github.com/framerslab/guards.md/issues) or write to [`team@frame.dev`](mailto:team@frame.dev) ([self-hosting guide](https://www.guards.md/self-host/)).
 
 ---
 

@@ -198,8 +198,8 @@ function initOwn() {
   };
   const more = {
     through: 'It reads the command, not what a script does.',
-    depends: 'It asks git here, and this page has no git.',
-    none: 'That took too long for this page.',
+    depends: 'It asks git or another program, and this page has none.',
+    none: 'It took too long, or the command is too long for this page.',
   };
   let turn = 0;
 

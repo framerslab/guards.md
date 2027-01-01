@@ -38,6 +38,17 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 
 **Every reader gives the same answer.** For a file written loosely, one language refused what another read: `deny_paths:[]` without a blank, a no-break space behind an entry, two quoted entries without a comma. Each such point has one answer now. The shared test cases went from 69 to 226, and with every change the readers of eight languages also answer the same [45,041 made-up lines](./conformance/agree/README.md) on Linux, macOS and Windows, and a program compares the answers. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text run the cases for running answers. The two converter cases test the tool alone. Programs test the calls they cover separately.
 
+**The JavaScript library and `mcp-guards` find more, and lose less.**
+
+- **Passwords in objects.** `{ password: '...' }` went through in tool calls, tool output, memory records, requests and answers, while the same data as text was caught. A value is now read together with its name, and the names of fields are looked through too.
+- **Long sign-in tokens.** A token with many groups in it, or signed with a 4096-bit key, came out whole. So did the end of a long value behind `ACCESS_TOKEN=`.
+- **Closed files in MCP calls.** `mcp-guards` knew 14 argument names. It now refuses a closed file under any name that holds a path, in a list, in a command, in JSON text and in an address such as `file:///.../.env`. A call that only searches for `.env` or writes about it goes through. `guardToolCall` reads arguments that arrive as text and uses the same search.
+- **Everything a server sends.** `mcp-guards` also looks through prompts, log lines, progress, and what a server asks the model or the person. Names of tools, schemas and pictures stay as they are.
+- **Answers that are cut off.** When an answer of the OpenAI Responses API failed or reached its limit, its last event repeated the whole text unread.
+- **Text about keys.** An answer that mentioned the first line of a private key lost everything behind it. Now only a key is taken out.
+- **More addresses.** `redis://:password@host`, `postgresql+psycopg2://` and short host names, and keys of OpenRouter.
+- **Long lists.** 40,000 lines with an e-mail address took 24 seconds on our machine and take less than one.
+
 ## 1.4.0, 31 December 2026
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change.

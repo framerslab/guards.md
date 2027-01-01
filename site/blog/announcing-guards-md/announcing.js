@@ -110,6 +110,14 @@ function initEnforcementRail() {
 
   const initial = radios.find((r) => r.checked) || radios[0];
   if (initial) applyCase(initial.value, false);
+
+  reducedMotion.addEventListener('change', () => {
+    if (!reducedMotion.matches || !activeAnim) return;
+    activeAnim.cancel();
+    activeAnim = null;
+    const current = radios.find((r) => r.checked) || radios[0];
+    if (current) applyCase(current.value, false);
+  });
 }
 
 function initBenchmarkTabs() {
@@ -315,6 +323,12 @@ function initStreamReplay() {
   });
 
   render(index, false);
+
+  reducedMotion.addEventListener('change', () => {
+    if (reducedMotion.matches && timer) {
+      stop(false);
+    }
+  });
 }
 
 initEnforcementRail();

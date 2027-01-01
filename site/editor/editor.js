@@ -1,5 +1,5 @@
 import { bindTabs } from '../ui.js?v=20261231t';
-import { PAUSE, bindSettings, mark, write } from './settings.js?v=20261231t';
+import { ACTIONS, PAUSE, bindSettings, decisionOf, mark, write } from './settings.js?v=20261231t';
 import {
   buildDemoPresets,
   matchDenyPath,
@@ -247,6 +247,7 @@ const valStreamBadge = document.getElementById('val-stream-badge');
 const valStreamDetail = document.getElementById('val-stream-detail');
 const valPathInput = document.getElementById('val-path-input');
 const valPathResult = document.getElementById('val-path-result');
+const valCallCells = Array.from(document.querySelectorAll('[data-call]'));
 const valSampleInput = document.getElementById('val-sample-input');
 const valDiffSummary = document.getElementById('val-diff-summary');
 const valNaivePre = document.getElementById('val-naive-pre');
@@ -289,6 +290,18 @@ function renderValidatorTab(parsedPolicy, byogParsed) {
     write(valPathResult, !parsedPolicy.ok ? 'Check the file first' : !denied ? 'Open'
       : parsedPolicy.policy.mode === 'dry-run' ? 'Would be refused' : 'Closed');
     valPathResult.className = `mono-cell ${!parsedPolicy.ok || denied ? 'deny-word' : 'ok-word'}`;
+  }
+
+  // Each call belongs to one of the seven actions, and gets its answer.
+  for (const cell of valCallCells) {
+    const onlyReports = parsedPolicy.ok && parsedPolicy.policy.mode === 'dry-run';
+    const [words, look] = !parsedPolicy.ok ? ['Check the file first', 'deny-word'] : {
+      unset: ['Runs', 'ok-word'],
+      ask: [onlyReports ? 'Would ask you first' : 'Asks you first', ''],
+      deny: [onlyReports ? 'Would be refused' : 'Refused', 'deny-word'],
+    }[decisionOf(parsedPolicy.policy.actions[cell.getAttribute('data-call')])];
+    cell.textContent = words;
+    cell.className = `mono-cell ${look}`.trim();
   }
 
   if (!valNaivePre || !valGuardedPre) return;

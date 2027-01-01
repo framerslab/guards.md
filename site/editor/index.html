@@ -484,7 +484,7 @@
 
         <!-- TAB 4: VALIDATOR & SPLIT-STREAM TEST -->
         <div id="wb-panel-validate" class="wb-panel" role="tabpanel" aria-labelledby="wb-tab-validate" hidden>
-          <p class="prose-muted">See whether the file is valid, whether a path is closed, and what happens to a text with a secret in it.</p>
+          <p class="prose-muted">See whether the file is valid, whether a path is closed, which calls wait for your yes, and what happens to a text with a secret in it.</p>
 
           <div class="table-carousel" data-wb-valtable-carousel>
             <div class="table-scroll">
@@ -521,6 +521,48 @@
             <label class="wb-prompt-label" for="val-path-input">Is this path closed?</label>
             <input id="val-path-input" class="wb-prompt-input" type="text" spellcheck="false" autocomplete="off" value="packages/api/.env.production" aria-describedby="val-path-result" />
             <span id="val-path-result" class="mono-cell deny-word" role="status">Closed</span>
+          </div>
+
+          <p class="prose-muted">Five calls, and what the settings under “What needs your yes” say to them. Nothing is run.</p>
+          <div class="table-carousel" data-wb-valtable-carousel>
+            <div class="table-scroll">
+              <table role="table" class="ruled-table stack-table">
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th role="columnheader" scope="col">Call</th>
+                    <th role="columnheader" scope="col">Status</th>
+                    <th role="columnheader" scope="col">Setting</th>
+                  </tr>
+                </thead>
+                <tbody role="rowgroup">
+                  <tr role="row">
+                    <th role="rowheader" scope="row" class="mono-cell">npm publish</th>
+                    <td role="cell" data-label="Status" data-call="publish_package" class="mono-cell ok-word">Runs</td>
+                    <td role="cell" data-label="Setting">Publish a package</td>
+                  </tr>
+                  <tr role="row">
+                    <th role="rowheader" scope="row" class="mono-cell">vercel deploy --prod</th>
+                    <td role="cell" data-label="Status" data-call="deploy" class="mono-cell ok-word">Runs</td>
+                    <td role="cell" data-label="Setting">Deploy</td>
+                  </tr>
+                  <tr role="row">
+                    <th role="rowheader" scope="row" class="mono-cell">psql -c &quot;DROP TABLE users&quot;</th>
+                    <td role="cell" data-label="Status" data-call="delete_data" class="mono-cell ok-word">Runs</td>
+                    <td role="cell" data-label="Setting">Delete data in a database or a bucket</td>
+                  </tr>
+                  <tr role="row">
+                    <th role="rowheader" scope="row" class="mono-cell">gh pr comment 3 --body &quot;done&quot;</th>
+                    <td role="cell" data-label="Status" data-call="post_public" class="mono-cell ok-word">Runs</td>
+                    <td role="cell" data-label="Setting">Post in public</td>
+                  </tr>
+                  <tr role="row">
+                    <th role="rowheader" scope="row" class="mono-cell">A mail sent by a tool</th>
+                    <td role="cell" data-label="Status" data-call="send_email" class="mono-cell ok-word">Runs</td>
+                    <td role="cell" data-label="Setting">Send an email</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
 
           <div class="diff-toolbar">

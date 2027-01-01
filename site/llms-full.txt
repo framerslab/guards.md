@@ -1258,7 +1258,7 @@ If your company decides which packages may be used, point the tool at your own l
 ```
 npx guards-md catalog --catalog ./internal/catalog.json
 
-# or for every call on this machine
+# or for this machine
 export GUARDS_CATALOG_URL="https://packages.example.com/guards/catalog.json"
 ```
 
@@ -1290,7 +1290,7 @@ export const guards = createGuardPipeline({
 Both commands work offline once the package is on the machine.
 
 ```
-# every GUARDS.md in this repository
+# every GUARDS.md here
 npx guards-md check .
 
 # the 69 shared test cases

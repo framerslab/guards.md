@@ -144,7 +144,7 @@
       <div class="wrap">
         <h2 id="tools-title">The tools on your computer</h2>
         <p>The command line tools, the check that is written into your repository, <code class="nb">mcp-guards</code> and the libraries send nothing to us, no usage counts either. Your package manager downloads them from npm, PyPI and the other registries, which have privacy rules of their own.</p>
-        <p>When the check refuses a commit, it adds a line to <code>.guards/receipts.jsonl</code> in your repository: the time, the kind of rule and how often it matched, never the text itself. Git ignores that file, and <code>npx <span class="nb">guards-md</span> uninstall</code> deletes it.</p>
+        <p>When the check refuses a commit, it adds a line to <code>.guards/<wbr>receipts.jsonl</code> in your repository: the time, the kind of rule and how often it matched, never the text itself. Git ignores that file, and <code>npx <span class="nb">guards-md</span> uninstall</code> deletes it.</p>
       </div>
     </section>
 

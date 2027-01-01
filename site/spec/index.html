@@ -301,7 +301,7 @@ Agent loop (model owns the steps):
         </ul>
         <h3>Supported frontmatter fields (v1.0)</h3>
         <ul class="plain-list">
-          <li><code>$schema</code> (optional non-empty string): Schema URI (<code>https://www.guards.md/schemas/guards-md-v1.schema.json</code>) for editor validation.</li>
+          <li><code>$schema</code> (optional non-empty string): Schema URI (<code>https://<wbr>www.guards.md/<wbr>schemas/<wbr>guards-md-v1.schema.json</code>) for editor validation.</li>
           <li><code>guards_spec</code> (required): Specification version (<code>"1.0"</code>, or <code>1.0</code> without quotes).</li>
           <li><code>mode</code> (optional string): <code>"enforce"</code> (default) or <code>"dry-run"</code>.</li>
           <li><code>preset</code> (optional string): <code>"coding-agent"</code> (default), <code>"support-vault"</code>, <code>"clinical-building-block"</code>, or <code>"custom"</code>.</li>
@@ -378,7 +378,7 @@ Agent loop (model owns the steps):
       <div class="wrap">
         <h2>5. Subfolder files can only tighten rules by default</h2>
         <p class="prose">
-          Subdirectory files (such as <code>packages/payments/GUARDS.md</code>) merge with ancestor
+          Subdirectory files (such as <code>packages/<wbr>payments/<wbr>GUARDS.md</code>) merge with ancestor
           files from the repository root down to the target folder. Permission to relax a rule comes
           strictly from the parent (<code>parent.allow_subdir_relax === true</code>); a child file
           can never grant relaxation to itself or its descendants. When
@@ -463,7 +463,7 @@ Agent loop (model owns the steps):
                 <th role="rowheader" scope="row">Streamed reply chunks</th>
                 <td role="cell" data-label="Check points" class="mono-cell">stream_output</td>
                 <td role="cell" data-label="Flow API" class="mono-cell">createGuardTransformStream() / guardStream()</td>
-                <td role="cell" data-label="Execution rules"><span class="cell">Processes chunks via <code>push(chunk) -&gt; flush()</code>, keeping 96 characters of emitted left context by default and holding back <code>holdback_chars</code> (256) of trailing text, extending up to <code>max_token_chars</code> (2048) while a candidate token or multi-part secret prefix touches the end of the buffer.</span></td>
+                <td role="cell" data-label="Execution rules"><span class="cell">Processes chunks via <code>push(chunk) <span class="nb">-&gt;</span> flush()</code>, keeping 96 characters of emitted left context by default and holding back <code>holdback_chars</code> (256) of trailing text, extending up to <code>max_token_chars</code> (2048) while a candidate token or multi-part secret prefix touches the end of the buffer.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Complete messages and tool frames</th>
@@ -541,10 +541,10 @@ Agent loop (model owns the steps):
           package installs.
         </p>
         <ul class="plain-list">
-          <li><strong>Setup time (human-reviewed):</strong> A maintainer creates <code>GUARDS.md</code>, wires native tool hooks and ignore rules across detected or all 12 supported coding-agent harnesses (<code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>), converts legacy path lists (<code>npx <span class="nb">guards-md</span> convert-guardrails "path/to/legacy-rules.md"</code>), and selects pinned packages (<code><span class="nb">--save-exact</span> <span class="nb">--ignore-scripts</span></code>) from <a href="/catalog.json">catalog.json</a> or a private <code class="nb">--catalog</code> mirror.</li>
-          <li id="byog"><strong>Your own patterns:</strong> Teams declare organization-specific linear-time <code>prefix</code> and <code>literal</code> detectors in <code>.guards/custom-detectors.json</code> (<a href="/schemas/custom-detectors-v1.schema.json">custom-detectors-v1.schema.json</a>) and register programmatic classifiers via <code>createGuardPipeline({ policy, customDetectors, customGuards })</code>.</li>
+          <li><strong>Setup time (human-reviewed):</strong> A maintainer creates <code>GUARDS.md</code>, wires native tool hooks and ignore rules across detected or all 12 supported coding-agent harnesses (<code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>), converts legacy path lists (<code>npx <span class="nb">guards-md</span> <span class="nb">convert-guardrails</span> "path/<wbr>to/<wbr><span class="nb">legacy-rules.md</span>"</code>), and selects pinned packages (<code><span class="nb">--save-exact</span> <span class="nb">--ignore-scripts</span></code>) from <a href="/catalog.json">catalog.json</a> or a private <code class="nb">--catalog</code> mirror.</li>
+          <li id="byog"><strong>Your own patterns:</strong> Teams declare organization-specific linear-time <code>prefix</code> and <code>literal</code> detectors in <code>.guards/<wbr>custom-detectors.json</code> (<a href="/schemas/custom-detectors-v1.schema.json">custom-detectors-v1.schema.json</a>) and register programmatic classifiers via <code>createGuardPipeline({ policy, customDetectors, customGuards })</code>.</li>
           <li><strong>Runtime (programmatic and deterministic):</strong> At application startup, host code parses and compiles <code>GUARDS.md</code> frontmatter once into a fixed check pipeline and runs all five check points on every turn outside prompts.</li>
-          <li><code>npx <span class="nb">guards-md</span> check . <span class="nb">--json</span></code> and <code>npx <span class="nb">guards-md</span> verify-conformance</code>: Validates strict subdirectory inheritance, BYOG detector self-tests, and all 69 conformance vectors in CI.</li>
+          <li><code>npx <span class="nb">guards-md</span> check . <span class="nb">--json</span></code> and <code>npx <span class="nb">guards-md</span> <span class="nb">verify-conformance</span></code>: Validates strict subdirectory inheritance, BYOG detector self-tests, and all 69 conformance vectors in CI.</li>
         </ul>
       </div>
     </section>
@@ -554,7 +554,7 @@ Agent loop (model owns the steps):
         <span id="draft-extensions"></span>
         <h2>11. Known limits and v1.1 drafts</h2>
         <ul class="plain-list">
-          <li>Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add <code>.guards/custom-detectors.json</code>, <code>denylist</code> entries, or a local named-entity recognition classifier (<code>customGuards</code>) where needed.</li>
+          <li>Built-in pattern detectors match 36 structured formats and do not detect free-text person names, company names, clinical diagnoses, or unlabeled custom tokens. Add <code>.guards/<wbr>custom-detectors.json</code>, <code>denylist</code> entries, or a local named-entity recognition classifier (<code>customGuards</code>) where needed.</li>
           <li>Coding-agent hooks gate file tools, shell commands that name a denied file or search a folder that holds one, and one-line programs that name one. They cannot see inside a script that an agent writes to a file and then runs, and they let a command copy or pack a whole folder; unrestricted shell execution still requires an OS or container sandbox.</li>
           <li>Guardrails are technical controls and do not by themselves establish HIPAA, PCI-DSS, GDPR, or SOC 2 compliance.</li>
           <li><strong>Draft v1.1 rule-pack RFCs:</strong> Proposals for declarative <code>guards.lock</code> YAML rule packs (<code>self-protect</code>, <code>destructive-ops</code>, <code>mcp-pin</code>, <code>egress-allowlist</code>, <code>taint-flow</code>, <code>done-proof</code>, <code>tenant-bind</code>, <code>loop-budget</code>) are tracked in <a href="https://github.com/framerslab/guards.md/issues">github.com/framerslab/guards.md/issues</a>; teams enforce them in middleware hooks today.</li>

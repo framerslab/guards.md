@@ -33,7 +33,7 @@ const languages = [
     links: [[`${code}/tree/master/packages/guards-rs`, 'Source code for Rust']] },
   { id: 'java', name: 'Java, Kotlin, Scala', title: 'Java, Kotlin and Scala', speaks: ['Java', 'Kotlin', 'Scala'], from: ['packages/guards-md-java/README.md', 'java'], install: `curl -LO ${code}/releases/download/v${version}/${jar}`,
     get: 'One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet.',
-    save: `Save as Example.java beside the jar, run java -cp ${jar} Example.java`, runtime: 'Java 17 or newer, Kotlin, Scala 2.13 and 3',
+    save: `Save as Example.java beside the jar, run java -cp <span class="nb">${jar}</span> Example.java`, runtime: 'Java 17 or newer, Kotlin, Scala 2.13 and 3',
     links: [[`${code}/tree/master/packages/guards-md-java`, 'Source code for Java, with the lines for Gradle and sbt']] },
   { id: 'dotnet', name: '.NET, C#', title: '.NET and C#', speaks: ['C#'], from: ['packages/guards-dotnet/README.md', 'csharp'], install: 'dotnet add package Guards.Md',
     get: 'For .NET 8 and newer, without other packages. Tested with .NET 8.',

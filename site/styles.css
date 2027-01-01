@@ -2378,6 +2378,12 @@ pre[data-goes-on] {
   mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
 }
 
+/* In the redaction example the values that wrap have to be read to their last character. */
+
+.diff-pre[data-goes-on] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+}
+
 /* Size-contained right hero column: left column dictates desktop row height (zero void below). */
 
 .code-frame,
@@ -3653,6 +3659,25 @@ td .copy-row {
   }
 }
 
+/* What a browser counts, and the key that changes it, in one row. */
+
+.inline-group:has(> #plausible-optout-host) {
+  flex-wrap: nowrap;
+  gap: 14px;
+}
+
+.inline-group:has(> #plausible-optout-host > p) {
+  flex-wrap: wrap;
+}
+
+.inline-group > p:has(+ #plausible-optout-host) {
+  margin: 0;
+}
+
+#plausible-optout-host .plain-btn {
+  white-space: nowrap;
+}
+
 @media (max-width: 24.375em) {
   .cmd-box,
   .pairs .copy-row,
@@ -3664,6 +3689,14 @@ td .copy-row {
 
   .tab-strip .u-tab {
     padding-inline: 5px;
+  }
+
+  .inline-group:has(> #plausible-optout-host) {
+    gap: 8px;
+  }
+
+  #plausible-optout-host .plain-btn {
+    padding-inline: 10px;
   }
 }
 
@@ -3707,7 +3740,7 @@ td .copy-row {
   }
 
   #contents + .plain-list a {
-    display: inline-block;
+    display: block;
     padding-block: 8px;
   }
 }
@@ -3718,25 +3751,6 @@ td .copy-row {
 
 .doc-section .tabs {
   margin-bottom: 18px;
-}
-
-/* What a browser counts, and the key that changes it, in one row. */
-
-.inline-group:has(> #plausible-optout-host) {
-  flex-wrap: nowrap;
-  gap: 14px;
-}
-
-.inline-group:has(> #plausible-optout-host > p) {
-  flex-wrap: wrap;
-}
-
-.inline-group > p:has(+ #plausible-optout-host) {
-  margin: 0;
-}
-
-#plausible-optout-host .plain-btn {
-  white-space: nowrap;
 }
 
 /* More contrast, when the reader's system asks for it. */

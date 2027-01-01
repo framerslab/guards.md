@@ -188,7 +188,7 @@ python3 -m http.server 8080 <span class="nb">--bind</span> 127.0.0.1</pre>
   -v "$PWD:/workspace:ro" -w /workspace \
   node:22-alpine node packages/guards-cli/guards-md.mjs mcp-server --dir /workspace</pre>
         </div>
-        <p>We run one as well, at <code>https://mcp.guards.md/mcp</code>, without an account. It is there for trying things out, so send it made-up values only.</p>
+        <p>We run one as well, at <code>https://<wbr>mcp.guards.md/<wbr>mcp</code>, without an account. It is there for trying things out, so send it made-up values only.</p>
       </div>
     </section>
 
@@ -203,7 +203,7 @@ python3 -m http.server 8080 <span class="nb">--bind</span> 127.0.0.1</pre>
           </div>
           <pre role="group" id="sh-cat" class="code-body" tabindex="0" aria-label="Use your own catalog.json">npx <span class="nb">guards-md</span> catalog <span class="nb">--catalog</span> ./internal/<wbr>catalog.json
 
-# or for every call on this machine
+# or for this machine
 export GUARDS_CATALOG_URL=<wbr>"https://<wbr>packages.example.com/<wbr>guards/<wbr>catalog.json"</pre>
         </div>
       </div>
@@ -247,7 +247,7 @@ export const guards = createGuardPipeline({
             <span>Check your files, and the tool itself</span>
             <button type="button" class="bar-btn" data-copy-target="#sh-off" aria-label="Copy: Check your files, and the tool itself">Copy</button>
           </div>
-          <pre role="group" id="sh-off" class="code-body" tabindex="0" aria-label="Check your files, and the tool itself"># every GUARDS.md in this repository
+          <pre role="group" id="sh-off" class="code-body" tabindex="0" aria-label="Check your files, and the tool itself"># every GUARDS.md here
 npx <span class="nb">guards-md</span> check .
 
 # the 69 shared test cases

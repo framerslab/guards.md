@@ -1,4 +1,4 @@
-import { createDefaultGuardsPolicy, GuardsPolicyParseError, matchDenyPath as matches, parseGuardsFile, writtenPatterns } from './reader.js?v=20270101i';
+import { createDefaultGuardsPolicy, GuardsPolicyParseError, matchDenyPath as matches, parseGuardsFile, writtenPatterns } from './reader.js?v=20270101l';
 
 // Keep the BOM for the reader. Only locate a bad byte by line if decoding failed.
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });

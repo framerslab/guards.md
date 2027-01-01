@@ -1,6 +1,6 @@
-import { decodeFile, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20270101i';
-import { bindTabs, initSyntaxHighlighting } from '../ui.js?v=20270101i';
-import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270101i';
+import { decodeFile, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20270101l';
+import { bindTabs, initSyntaxHighlighting } from '../ui.js?v=20270101l';
+import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270101l';
 import {
   buildDemoPresets,
   runAgentosGuardStream,
@@ -8,13 +8,13 @@ import {
   scanCustomDetectors,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from '../tier0-engine.js?v=20270101i';
+} from '../tier0-engine.js?v=20270101l';
 import {
   EARLY_AGENTS_MD_SAMPLE,
   STARTER_TEMPLATES,
   compilePolicyFromPrompt,
   withoutUsualSettings,
-} from '../guards-compiler.js?v=20270101i';
+} from '../guards-compiler.js?v=20270101l';
 
 function initCarousel(shellSel, trackSel, prevSel, nextSel) {
   const shell = document.querySelector(shellSel);

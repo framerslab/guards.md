@@ -20,6 +20,8 @@ const esc = (s) => String(s ?? '')
 const header = fs.readFileSync(path.join(root, 'scripts', 'site', 'header.html'), 'utf8').trimEnd();
 const footer = fs.readFileSync(path.join(root, 'scripts', 'site', 'footer.html'), 'utf8').trimEnd();
 
+// The stamp on scripts and styles moves on with every release: the home page has the one that counts.
+const stamp = /\?v=\d{8}[a-z]/.exec(fs.readFileSync(path.join(root, 'site', 'index.html'), 'utf8'))[0];
 const pkgs = catalog.packages || [];
 const comp = catalog.complementary_tools || [];
 const refCount = pkgs.filter((p) => p.tier === 'reference').length;
@@ -127,16 +129,16 @@ const html = `<!doctype html>
   <meta property="og:description" content="Browse ${totalCount} open-source GUARDS.md implementations, optional plugins, and complementary OSS tools, or open a PR to add yours." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/catalog/" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101j" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png${stamp}" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Open ecosystem catalog: GUARDS.md packages, plugins and tools" />
   <meta name="twitter:description" content="Browse ${totalCount} open-source GUARDS.md implementations, optional plugins, and complementary OSS tools, or open a PR to add yours." />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101j" />
-  <script src="/theme-init.js?v=20270101j"></script>
-  <link rel="modulepreload" href="/ui.js?v=20270101j" />
-  <link rel="stylesheet" href="/styles.css?v=20270101j" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png${stamp}" />
+  <script src="/theme-init.js${stamp}"></script>
+  <link rel="modulepreload" href="/ui.js${stamp}" />
+  <link rel="stylesheet" href="/styles.css${stamp}" />
   <script type="application/ld+json">
 ${itemListJsonLd}
   </script>
@@ -158,7 +160,7 @@ ${header}
           <a class="plain-btn" href="/catalog.json">catalog.json</a>
         </div>
         <div class="gov-callout" role="note">
-          <strong>Multi-party governance threshold:</strong> Once three independent implementations in this catalog pass the shared <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">228-case conformance suite</a>, specification decisions move to a multi-party steering group and transfer to a neutral foundation (<a href="/about/">governance plan</a>).
+          <strong>Multi-party governance threshold:</strong> Once three independent implementations in this catalog pass the shared <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">268-case conformance suite</a>, specification decisions move to a multi-party steering group and transfer to a neutral foundation (<a href="/about/">governance plan</a>).
         </div>
 
         <div class="cat-toolbar" role="search" aria-label="Filter catalog entries">
@@ -181,10 +183,10 @@ ${header}
       <div class="wrap">
         <h2 id="packages-title">GUARDS.md implementations and optional plugins</h2>
         <p class="prose">
-          Reference packages parse <code>GUARDS.md</code> directly and pass all 228 conformance cases across Linux, macOS, and Windows (<a href="/packages/">language install matrix</a>). Optional plugins extend streaming and tool pipelines when additional classifiers or NLI checks are needed.
+          Reference packages parse <code>GUARDS.md</code> directly and pass all 268 conformance cases across Linux, macOS, and Windows (<a href="/packages/">language install matrix</a>). Optional plugins extend streaming and tool pipelines when additional classifiers or NLI checks are needed.
         </p>
         <div class="table-scroll" role="region" aria-label="Approved GUARDS.md packages and plugins">
-          <table role="table" class="ruled-table stack-table">
+          <table role="table" class="ruled-table stack-table cat-table">
             <thead role="rowgroup">
               <tr role="row">
                 <th role="columnheader" scope="col">Package</th>
@@ -208,7 +210,7 @@ ${pkgRows}
           Deterministic file and stream hooks do not scan Git history at rest or extract person names from unstructured clinical prose. These open-source tools pair cleanly alongside <code>GUARDS.md</code> to cover those adjacent layers.
         </p>
         <div class="table-scroll" role="region" aria-label="Complementary open-source tools">
-          <table role="table" class="ruled-table stack-table">
+          <table role="table" class="ruled-table stack-table cat-table">
             <thead role="rowgroup">
               <tr role="row">
                 <th role="columnheader" scope="col">Tool</th>
@@ -255,8 +257,8 @@ ${compRows}
   </main>
 
 ${footer}
-  <script type="module" src="/app.js?v=20270101j"></script>
-  <script type="module" src="/catalog/catalog.js?v=20270101j"></script>
+  <script type="module" src="/app.js${stamp}"></script>
+  <script type="module" src="/catalog/catalog.js${stamp}"></script>
 </body>
 </html>
 `;

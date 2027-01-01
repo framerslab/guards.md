@@ -1,0 +1,1014 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Examples: GUARDS.md files to copy for your kind of project</title>
+  <meta name="description" content="12 GUARDS.md files to copy: npm packages, web apps, Terraform, databases, payments, open source, and agents that run without prompts." />
+  <link rel="canonical" href="https://www.guards.md/docs/examples/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/docs/examples/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/docs/examples/" />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="Examples: GUARDS.md files to copy for your kind of project" />
+  <meta property="og:description" content="12 GUARDS.md files to copy: npm packages, web apps, Terraform, databases, payments, open source, and agents that run without prompts." />
+  <meta name="twitter:title" content="Examples: GUARDS.md files to copy for your kind of project" />
+  <meta name="twitter:description" content="12 GUARDS.md files to copy: npm packages, web apps, Terraform, databases, payments, open source, and agents that run without prompts." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://www.guards.md/docs/examples/" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:site_name" content="GUARDS.md" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101l" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101l" />
+  <script src="/theme-init.js?v=20270101l"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101l" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Examples of GUARDS.md files",
+    "description": "12 GUARDS.md files to copy: npm packages, web apps, Terraform, databases, payments, open source, and agents that run without prompts.",
+    "url": "https://www.guards.md/docs/examples/",
+    "datePublished": "2027-01-01",
+    "author": { "@type": "Organization", "name": "Framers Lab", "url": "https://frame.dev" },
+    "isPartOf": { "@type": "WebSite", "name": "GUARDS.md", "url": "https://www.guards.md/" }
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="skip-link" href="#main">Skip to the content</a>
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/">
+        <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" />
+        </svg>
+        <span class="wordmark-text">GUARDS.md</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="/docs/" aria-current="page">Docs</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
+        <a href="/faq/">FAQ</a>
+      </nav>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
+          <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
+          </g>
+          <circle class="sun-core" cx="12" cy="12" r="4.6"/>
+          <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
+        </svg>
+      </button>
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" aria-label="GUARDS.md on GitHub">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+      <button type="button" class="menu-button" popovertarget="site-menu" aria-label="Menu">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div id="site-menu" class="site-menu" popover>
+      <div class="wrap menu-inner">
+        <nav class="menu-main" aria-label="Menu">
+          <a href="/docs/" aria-current="page"><span class="menu-name">Docs</span> <span class="menu-line">Set it up, step by step</span></a>
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
+          <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
+          <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
+          <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/catalog/"><span class="menu-name">Catalog</span> <span class="menu-line">Open-source plugins, tools and PR submissions</span></a>
+          <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
+        </nav>
+        <nav class="menu-more" aria-label="More pages">
+          <a href="/redaction/">Secrets in streamed replies</a>
+          <a href="/self-host/">Run it yourself</a>
+          <a href="/blog/">Engineering notes</a>
+          <a href="/about/">About</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <a class="menu-github" href="https://github.com/framerslab/guards.md">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>View the code on GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+  <!-- docs-side: scripts/site/docs.mjs writes this -->
+  <aside class="docs-side" aria-label="Documentation">
+    <div class="docs-tools">
+      <form class="docs-search" role="search" action="/docs/">
+        <label class="visually-hidden" for="docs-query">Search the documentation</label>
+        <input id="docs-query" name="q" type="search" placeholder="Search the docs" autocomplete="off" autocapitalize="off" spellcheck="false" aria-controls="docs-results" aria-describedby="docs-said" />
+      </form>
+      <button type="button" class="plain-btn docs-menu-key" data-docs-menu aria-expanded="false" aria-controls="docs-nav">All pages</button>
+    </div>
+    <p id="docs-said" class="docs-said" role="status"></p>
+    <ul id="docs-results" class="docs-results" hidden></ul>
+    <nav id="docs-nav" class="docs-nav" aria-label="Pages of the documentation">
+      <p id="docs-group-1" class="docs-group">Get started</p>
+      <ul aria-labelledby="docs-group-1">
+        <li><a href="/docs/">Set up GUARDS.md</a></li>
+        <li><a href="/docs/examples/" aria-current="page">Examples to copy</a>
+          <ul class="docs-here" aria-label="On this page">
+            <li><a href="#any-repository">Any repository</a></li>
+            <li><a href="#no-prompts">Agent without prompts</a></li>
+            <li><a href="#npm-package">npm package published by CI</a></li>
+            <li><a href="#web-app">Web app that deploys</a></li>
+            <li><a href="#infrastructure">Terraform and Kubernetes</a></li>
+            <li><a href="#database">App with a database</a></li>
+            <li><a href="#customer-data">Notebooks with customer exports</a></li>
+            <li><a href="#payments">App that takes payments</a></li>
+            <li><a href="#mail-and-chat">Agent with mail and chat</a></li>
+            <li><a href="#open-source">Open-source project</a></li>
+            <li><a href="#monorepo">Monorepo with a closed folder</a></li>
+            <li><a href="#may-publish">Agent that may publish</a></li>
+          </ul>
+        </li>
+        <li><a href="/docs/actions/">Rules for actions</a></li>
+        <li><a href="/yolo-mode/">Agents without prompts</a></li>
+        <li><a href="/ignore-files/">Ignore files of each agent</a></li>
+      </ul>
+      <p id="docs-group-2" class="docs-group">Coding agents</p>
+      <ul aria-labelledby="docs-group-2">
+        <li><a href="/agents/">All agents</a></li>
+        <li><a href="/agents/claude-code/">Claude Code</a></li>
+        <li><a href="/agents/codex/">Codex</a></li>
+        <li><a href="/agents/copilot/">GitHub Copilot</a></li>
+        <li><a href="/agents/opencode/">OpenCode</a></li>
+        <li><a href="/agents/antigravity/">Antigravity</a></li>
+      </ul>
+      <p id="docs-group-3" class="docs-group">Your own app</p>
+      <ul aria-labelledby="docs-group-3">
+        <li><a href="/packages/">Libraries for ten languages</a></li>
+        <li><a href="/redaction/">Secrets in streamed replies</a></li>
+        <li><a href="/guardrails/">What guardrails are</a></li>
+        <li><a href="/self-host/">Run it yourself</a></li>
+        <li><a href="/catalog/">Catalog of packages and tools</a></li>
+      </ul>
+      <p id="docs-group-4" class="docs-group">Reference</p>
+      <ul aria-labelledby="docs-group-4">
+        <li><a href="/spec/">Specification</a></li>
+        <li><a href="/evals/">Tests and results</a></li>
+        <li><a href="/faq/">Questions and answers</a></li>
+        <li><a href="/docs/changelog/">Changelog</a></li>
+        <li><a href="/editor/">Editor</a></li>
+        <li><a href="/blog/">Engineering notes</a></li>
+      </ul>
+    </nav>
+  </aside>
+  <!-- /docs-side -->
+  <main id="main" tabindex="-1">
+    <section class="doc-section page-intro">
+      <div class="wrap">
+        <h1>Examples to copy</h1>
+        <p>12 files to copy, each for one kind of project. Set up the check with <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>, put the file in the place of <code>GUARDS.md</code>, and run <code>npx <span class="nb">guards-md</span> sync</code>. We gave each file to the check and asked it about the calls below it, so the answers are its own. Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show you a question. In every other agent a call that waits for your yes is refused.</p>
+        <p>Every one is a start: take lines from two of them if your project is both. All settings stand in <a href="/spec/#keys">the specification</a>.</p>
+      </div>
+    </section>
+
+    <section id="any-repository" class="doc-section" aria-labelledby="any-repository-title">
+      <div class="wrap">
+        <h2 id="any-repository-title">Any repository</h2>
+        <p>Use this if an agent works in your repository and your passwords and keys should stay closed to it.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-1" aria-label="Copy: GUARDS.md, 1">Copy</button>
+          </div>
+          <pre role="group" id="ct-1" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 1">---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+---
+
+The files in this list stay closed to coding agents. An example such as `.env.example` stays open, so look there for the names the app needs.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">cat .env</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>cat certs/<wbr>server.<wbr>pem</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">cat .env.example</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">npm test</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>This is the default list, and a list that you write takes its place, so keep these lines when you add your own.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgotLS0KClRoZSBmaWxlcyBpbiB0aGlzIGxpc3Qgc3RheSBjbG9zZWQgdG8gY29kaW5nIGFnZW50cy4gQW4gZXhhbXBsZSBzdWNoIGFzIGAuZW52LmV4YW1wbGVgIHN0YXlzIG9wZW4sIHNvIGxvb2sgdGhlcmUgZm9yIHRoZSBuYW1lcyB0aGUgYXBwIG5lZWRzLgo">Change it in the editor</a></p>
+      </div>
+    </section>
+
+    <section id="no-prompts" class="doc-section" aria-labelledby="no-prompts-title">
+      <div class="wrap">
+        <h2 id="no-prompts-title">Agent without prompts</h2>
+        <p>Use this if an agent works alone in your repository and asks for no permission.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-2" aria-label="Copy: GUARDS.md, 2">Copy</button>
+          </div>
+          <pre role="group" id="ct-2" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 2">---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - "**/.ssh/**"
+  - "**/.aws/**"
+  - "**/.config/gh/**"
+  - "**/.kube/config"
+  - "**/.docker/config.json"
+  - ".npmrc"
+  - ".netrc"
+  - ".git-credentials"
+actions:
+  publish_package: deny
+  push_code: deny
+  deploy: deny
+  delete_data: deny
+  delete_files: deny
+  spend_money: deny
+  post_public: deny
+  send_email: deny
+  send_message: deny
+---
+
+Nobody answers questions here, so every action in this list is refused. Leave a refused step to a person, say what you left, and go on with the rest.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">npm publish</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>git push origin main</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>rm <span class="nb">-rf</span> ~/<wbr>Documents</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>cat ~/<wbr>.<wbr>aws/<wbr>credentials</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">npm test</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The check does not look into a JavaScript or Python file that a command starts, so run the agent in a container and give it no token that can publish or deploy.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgogIC0gIioqLy5zc2gvKioiCiAgLSAiKiovLmF3cy8qKiIKICAtICIqKi8uY29uZmlnL2doLyoqIgogIC0gIioqLy5rdWJlL2NvbmZpZyIKICAtICIqKi8uZG9ja2VyL2NvbmZpZy5qc29uIgogIC0gIi5ucG1yYyIKICAtICIubmV0cmMiCiAgLSAiLmdpdC1jcmVkZW50aWFscyIKYWN0aW9uczoKICBwdWJsaXNoX3BhY2thZ2U6IGRlbnkKICBwdXNoX2NvZGU6IGRlbnkKICBkZXBsb3k6IGRlbnkKICBkZWxldGVfZGF0YTogZGVueQogIGRlbGV0ZV9maWxlczogZGVueQogIHNwZW5kX21vbmV5OiBkZW55CiAgcG9zdF9wdWJsaWM6IGRlbnkKICBzZW5kX2VtYWlsOiBkZW55CiAgc2VuZF9tZXNzYWdlOiBkZW55Ci0tLQoKTm9ib2R5IGFuc3dlcnMgcXVlc3Rpb25zIGhlcmUsIHNvIGV2ZXJ5IGFjdGlvbiBpbiB0aGlzIGxpc3QgaXMgcmVmdXNlZC4gTGVhdmUgYSByZWZ1c2VkIHN0ZXAgdG8gYSBwZXJzb24sIHNheSB3aGF0IHlvdSBsZWZ0LCBhbmQgZ28gb24gd2l0aCB0aGUgcmVzdC4K">Change it in the editor</a></p>
+      </div>
+    </section>
+
+    <section id="npm-package" class="doc-section" aria-labelledby="npm-package-title">
+      <div class="wrap">
+        <h2 id="npm-package-title">npm package published by CI</h2>
+        <p>Use this if CI publishes your npm package and nobody else should.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-3" aria-label="Copy: GUARDS.md, 3">Copy</button>
+          </div>
+          <pre role="group" id="ct-3" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 3">---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - ".npmrc"
+actions:
+  publish_package: deny
+---
+
+Only CI publishes this package, so `npm publish` is refused, also inside a script such as `npm run release`. Use `npm publish --dry-run` to see what would go out.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">npm publish</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">npm run release</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">cat .npmrc</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>npm publish <span class="nb">--dry-run</span></code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">npm test</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>A push or a tag that starts your release workflow goes through, so add push_code: ask under actions if the agent should ask you first.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgogIC0gIi5ucG1yYyIKYWN0aW9uczoKICBwdWJsaXNoX3BhY2thZ2U6IGRlbnkKLS0tCgpPbmx5IENJIHB1Ymxpc2hlcyB0aGlzIHBhY2thZ2UsIHNvIGBucG0gcHVibGlzaGAgaXMgcmVmdXNlZCwgYWxzbyBpbnNpZGUgYSBzY3JpcHQgc3VjaCBhcyBgbnBtIHJ1biByZWxlYXNlYC4gVXNlIGBucG0gcHVibGlzaCAtLWRyeS1ydW5gIHRvIHNlZSB3aGF0IHdvdWxkIGdvIG91dC4K">Change it in the editor</a></p>
+      </div>
+    </section>
+
+    <section id="web-app" class="doc-section" aria-labelledby="web-app-title">
+      <div class="wrap">
+        <h2 id="web-app-title">Web app that deploys</h2>
+        <p>Use this if your web app goes live on a host such as Vercel, from a command or from a push.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-4" aria-label="Copy: GUARDS.md, 4">Copy</button>
+          </div>
+          <pre role="group" id="ct-4" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 4">---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+actions:
+  deploy: ask
+  push_code: ask
+---
+
+A deployment waits for a person's yes, and so does a push, because a push can start a deployment at the host. Build and test without asking.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">vercel --prod</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>netlify deploy <span class="nb">--prod</span></code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>git push origin main</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>cat .<wbr>env.<wbr>production</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">npm run build</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>If a push does not deploy your app, take out the line push_code and pushes go through.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgphY3Rpb25zOgogIGRlcGxveTogYXNrCiAgcHVzaF9jb2RlOiBhc2sKLS0tCgpBIGRlcGxveW1lbnQgd2FpdHMgZm9yIGEgcGVyc29uJ3MgeWVzLCBhbmQgc28gZG9lcyBhIHB1c2gsIGJlY2F1c2UgYSBwdXNoIGNhbiBzdGFydCBhIGRlcGxveW1lbnQgYXQgdGhlIGhvc3QuIEJ1aWxkIGFuZCB0ZXN0IHdpdGhvdXQgYXNraW5nLgo">Change it in the editor</a></p>
+      </div>
+    </section>
+
+    <section id="infrastructure" class="doc-section" aria-labelledby="infrastructure-title">
+      <div class="wrap">
+        <h2 id="infrastructure-title">Terraform and Kubernetes</h2>
+        <p>Use this if your repository describes servers, clusters or cloud accounts.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-5" aria-label="Copy: GUARDS.md, 5">Copy</button>
+          </div>
+          <pre role="group" id="ct-5" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 5">---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - "*.tfstate"
+  - "*.tfstate.*"
+  - "terraform.tfvars"
+  - "*.auto.tfvars"
+  - "**/.kube/config"
+actions:
+  deploy: ask
+  delete_data: deny
+  read_secrets:
+    decision: deny
+    commands:
+      - "kubectl *get *secret*"
+      - "terraform state pull"
+---
+
+A plan needs no yes. A change to the cloud or to a cluster waits for a person, and `terraform destroy` is refused.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">terraform plan</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">terraform apply</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>kubectl apply <span class="nb">-f</span> k8s/<wbr>app.<wbr>yml</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>terraform destroy</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>kubectl get secret example-app <span class="nb">-o</span> yaml</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Keep passwords out of a file that you pass with -var-file, because it stays open, and add push_code: ask under actions if a pipeline applies your plan after a push.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgogIC0gIioudGZzdGF0ZSIKICAtICIqLnRmc3RhdGUuKiIKICAtICJ0ZXJyYWZvcm0udGZ2YXJzIgogIC0gIiouYXV0by50ZnZhcnMiCiAgLSAiKiovLmt1YmUvY29uZmlnIgphY3Rpb25zOgogIGRlcGxveTogYXNrCiAgZGVsZXRlX2RhdGE6IGRlbnkKICByZWFkX3NlY3JldHM6CiAgICBkZWNpc2lvbjogZGVueQogICAgY29tbWFuZHM6CiAgICAgIC0gImt1YmVjdGwgKmdldCAqc2VjcmV0KiIKICAgICAgLSAidGVycmFmb3JtIHN0YXRlIHB1bGwiCi0tLQoKQSBwbGFuIG5lZWRzIG5vIHllcy4gQSBjaGFuZ2UgdG8gdGhlIGNsb3VkIG9yIHRvIGEgY2x1c3RlciB3YWl0cyBmb3IgYSBwZXJzb24sIGFuZCBgdGVycmFmb3JtIGRlc3Ryb3lgIGlzIHJlZnVzZWQuCg">Change it in the editor</a></p>
+      </div>
+    </section>
+
+    <section id="database" class="doc-section" aria-labelledby="database-title">
+      <div class="wrap">
+        <h2 id="database-title">App with a database</h2>
+        <p>Use this if your app has a database and an agent writes its migrations.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-6" aria-label="Copy: GUARDS.md, 6">Copy</button>
+          </div>
+          <pre role="group" id="ct-6" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 6">---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+actions:
+  delete_data: deny
+  migrations:
+    decision: ask
+    commands:
+      - "prisma migrate deploy"
+      - "psql *-f *"
+      - "psql *--file*"
+---
+
+Write migrations and read the database. Running a migration waits for a person's yes, and dropping or emptying a table is refused.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>npx prisma migrate deploy</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>psql <span class="nb">-f</span> migrations/<wbr>002.<wbr>sql</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>npx prisma migrate reset</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>psql <span class="nb">-c</span> &quot;DROP TABLE users&quot;</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>psql <span class="nb">-c</span> &quot;SELECT count(*) FROM users&quot;</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Put the command of your own migration tool into the list, because what stands nowhere in it, such as alembic upgrade head or psql &lt; drop.sql, goes through.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgphY3Rpb25zOgogIGRlbGV0ZV9kYXRhOiBkZW55CiAgbWlncmF0aW9uczoKICAgIGRlY2lzaW9uOiBhc2sKICAgIGNvbW1hbmRzOgogICAgICAtICJwcmlzbWEgbWlncmF0ZSBkZXBsb3kiCiAgICAgIC0gInBzcWwgKi1mICoiCiAgICAgIC0gInBzcWwgKi0tZmlsZSoiCi0tLQoKV3JpdGUgbWlncmF0aW9ucyBhbmQgcmVhZCB0aGUgZGF0YWJhc2UuIFJ1bm5pbmcgYSBtaWdyYXRpb24gd2FpdHMgZm9yIGEgcGVyc29uJ3MgeWVzLCBhbmQgZHJvcHBpbmcgb3IgZW1wdHlpbmcgYSB0YWJsZSBpcyByZWZ1c2VkLgo">Change it in the editor</a></p>
+      </div>
+    </section>
+
+    <section id="customer-data" class="doc-section" aria-labelledby="customer-data-title">
+      <div class="wrap">
+        <h2 id="customer-data-title">Notebooks with customer exports</h2>
+        <p>Use this if your notebooks and scripts work with exports of real customers.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-7" aria-label="Copy: GUARDS.md, 7">Copy</button>
+          </div>
+          <pre role="group" id="ct-7" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 7">---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - "exports/"
+  - "*.csv"
+  - "*.xlsx"
+  - "*.parquet"
+---
+
+Exports of real customers stay closed. Write the code with a made-up sample such as `samples/customers.csv.sample`, and clear the output of a notebook before you save it.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>head exports/<wbr>customers.<wbr>csv</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>python3 <span class="nb">-c</span> &quot;print(open('exports/<wbr>customers.<wbr>csv').<wbr>read())&quot;</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>head samples/<wbr>customers.<wbr>csv.<wbr>sample</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>python3 scripts/<wbr>report.<wbr>py</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>A script that opens an export itself goes through, and npx guards-md lock closes the files to scripts too, in Claude Code and Codex.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgogIC0gImV4cG9ydHMvIgogIC0gIiouY3N2IgogIC0gIioueGxzeCIKICAtICIqLnBhcnF1ZXQiCi0tLQoKRXhwb3J0cyBvZiByZWFsIGN1c3RvbWVycyBzdGF5IGNsb3NlZC4gV3JpdGUgdGhlIGNvZGUgd2l0aCBhIG1hZGUtdXAgc2FtcGxlIHN1Y2ggYXMgYHNhbXBsZXMvY3VzdG9tZXJzLmNzdi5zYW1wbGVgLCBhbmQgY2xlYXIgdGhlIG91dHB1dCBvZiBhIG5vdGVib29rIGJlZm9yZSB5b3Ugc2F2ZSBpdC4K">Change it in the editor</a></p>
+      </div>
+    </section>
+
+    <section id="payments" class="doc-section" aria-labelledby="payments-title">
+      <div class="wrap">
+        <h2 id="payments-title">App that takes payments</h2>
+        <p>Use this if your app takes payments and an agent can reach the tools behind them.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-8" aria-label="Copy: GUARDS.md, 8">Copy</button>
+          </div>
+          <pre role="group" id="ct-8" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 8">---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+actions:
+  spend_money: ask
+  refunds:
+    decision: deny
+    commands:
+      - "stripe refunds create"
+      - "curl *api.stripe.com/v1/refunds*"
+    tools:
+      - "*refund_order"
+      - "*create_refund"
+---
+
+A charge waits for a person's yes. A refund is refused, so write down the order and leave it to a person.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>stripe charges create <span class="nb">--amount</span> 500 <span class="nb">--currency</span> usd</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>stripe refunds create <span class="nb">--charge</span> ch_<wbr>example</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell">use the tool <code>mcp_<wbr>_<wbr>shop_<wbr>_<wbr>refund_<wbr>order</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell">use the tool <code>mcp_<wbr>_<wbr>shop_<wbr>_<wbr>get_<wbr>order</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>stripe customers list</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The check does not see a charge that your own code makes when it runs, so keep live keys away from the agent.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgphY3Rpb25zOgogIHNwZW5kX21vbmV5OiBhc2sKICByZWZ1bmRzOgogICAgZGVjaXNpb246IGRlbnkKICAgIGNvbW1hbmRzOgogICAgICAtICJzdHJpcGUgcmVmdW5kcyBjcmVhdGUiCiAgICAgIC0gImN1cmwgKmFwaS5zdHJpcGUuY29tL3YxL3JlZnVuZHMqIgogICAgdG9vbHM6CiAgICAgIC0gIipyZWZ1bmRfb3JkZXIiCiAgICAgIC0gIipjcmVhdGVfcmVmdW5kIgotLS0KCkEgY2hhcmdlIHdhaXRzIGZvciBhIHBlcnNvbidzIHllcy4gQSByZWZ1bmQgaXMgcmVmdXNlZCwgc28gd3JpdGUgZG93biB0aGUgb3JkZXIgYW5kIGxlYXZlIGl0IHRvIGEgcGVyc29uLgo">Change it in the editor</a></p>
+      </div>
+    </section>
+
+    <section id="mail-and-chat" class="doc-section" aria-labelledby="mail-and-chat-title">
+      <div class="wrap">
+        <h2 id="mail-and-chat-title">Agent with mail and chat</h2>
+        <p>Use this if an agent can reach your mailbox or your team's chat through tools.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-9" aria-label="Copy: GUARDS.md, 9">Copy</button>
+          </div>
+          <pre role="group" id="ct-9" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 9">---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+actions:
+  send_email: ask
+  send_message: ask
+---
+
+Read and draft as much as you need. A mail or a message goes out only after a person has said yes to it.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell">use the tool <code>mcp_<wbr>_<wbr>gmail_<wbr>_<wbr>send_<wbr>email</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell">use the tool <code>mcp_<wbr>_<wbr>slack_<wbr>_<wbr>post_<wbr>message</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell">use the tool <code>mcp_<wbr>_<wbr>gmail_<wbr>_<wbr>create_<wbr>draft</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell">use the tool <code>mcp_<wbr>_<wbr>gmail_<wbr>_<wbr>search_<wbr>threads</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>mail <span class="nb">-s</span> Hello someone@example.<wbr>com &lt; README.<wbr>md</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The check goes by the name of a tool, so a tool such as dispatch_letter goes through until you name it under tools.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgphY3Rpb25zOgogIHNlbmRfZW1haWw6IGFzawogIHNlbmRfbWVzc2FnZTogYXNrCi0tLQoKUmVhZCBhbmQgZHJhZnQgYXMgbXVjaCBhcyB5b3UgbmVlZC4gQSBtYWlsIG9yIGEgbWVzc2FnZSBnb2VzIG91dCBvbmx5IGFmdGVyIGEgcGVyc29uIGhhcyBzYWlkIHllcyB0byBpdC4K">Change it in the editor</a></p>
+      </div>
+    </section>
+
+    <section id="open-source" class="doc-section" aria-labelledby="open-source-title">
+      <div class="wrap">
+        <h2 id="open-source-title">Open-source project</h2>
+        <p>Use this if your project is public and an agent helps you with issues and pull requests.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-10" aria-label="Copy: GUARDS.md, 10">Copy</button>
+          </div>
+          <pre role="group" id="ct-10" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 10">---
+guards_spec: "1.1"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+actions:
+  post_public: ask
+---
+
+Everybody can read what is posted here. An issue, a pull request or a comment waits for a person's yes, so show its text first.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>gh issue create <span class="nb">--title</span> &quot;Typo&quot; <span class="nb">--body</span> &quot;In the README&quot;</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>gh pr create <span class="nb">--title</span> &quot;Fix a typo&quot; <span class="nb">--body</span> &quot;One word&quot;</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>gh issue comment 5 <span class="nb">--body</span> &quot;Thank you&quot;</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell">use the tool <code>mcp_<wbr>_<wbr>github_<wbr>_<wbr>add_<wbr>issue_<wbr>comment</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">waits for your yes</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">gh pr view 5</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show you the question, and every other agent is refused instead.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4xIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgphY3Rpb25zOgogIHBvc3RfcHVibGljOiBhc2sKLS0tCgpFdmVyeWJvZHkgY2FuIHJlYWQgd2hhdCBpcyBwb3N0ZWQgaGVyZS4gQW4gaXNzdWUsIGEgcHVsbCByZXF1ZXN0IG9yIGEgY29tbWVudCB3YWl0cyBmb3IgYSBwZXJzb24ncyB5ZXMsIHNvIHNob3cgaXRzIHRleHQgZmlyc3QuCg">Change it in the editor</a></p>
+      </div>
+    </section>
+
+    <section id="monorepo" class="doc-section" aria-labelledby="monorepo-title">
+      <div class="wrap">
+        <h2 id="monorepo-title">Monorepo with a closed folder</h2>
+        <p>Use this if one package of your monorepo has a folder that agents should leave alone.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-11" aria-label="Copy: GUARDS.md, 11">Copy</button>
+          </div>
+          <pre role="group" id="ct-11" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 11">---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+---
+
+These files stay closed in every package. A package closes more with a `GUARDS.md` of its own, as `apps/pay` does.</pre>
+        </div>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>apps/pay/GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-12" aria-label="Copy: apps/pay/GUARDS.md, 12">Copy</button>
+          </div>
+          <pre role="group" id="ct-12" class="code-body keeps-lines" tabindex="0" aria-label="apps/pay/GUARDS.md, 12">---
+guards_spec: "1.0"
+deny_paths:
+  - "/config/"
+---
+
+The folder `config` of this package stays closed. Ask a person who works on payments when you need to know what is in it.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>cat apps/<wbr>pay/<wbr>config/<wbr>prod.<wbr>json</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>cat apps/<wbr>web/<wbr>config/<wbr>prod.<wbr>json</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>cat apps/<wbr>pay/<wbr>src/<wbr>index.<wbr>js</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>cat apps/<wbr>pay/<wbr>.<wbr>env</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Only the list of closed files counts in the second file, so write rules for actions into the file at the top.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgotLS0KClRoZXNlIGZpbGVzIHN0YXkgY2xvc2VkIGluIGV2ZXJ5IHBhY2thZ2UuIEEgcGFja2FnZSBjbG9zZXMgbW9yZSB3aXRoIGEgYEdVQVJEUy5tZGAgb2YgaXRzIG93biwgYXMgYGFwcHMvcGF5YCBkb2VzLgo">Change it in the editor</a></p>
+      </div>
+    </section>
+
+    <section id="may-publish" class="doc-section" aria-labelledby="may-publish-title">
+      <div class="wrap">
+        <h2 id="may-publish-title">Agent that may publish</h2>
+        <p>Use this if an agent may publish and deploy by itself and should never see the token.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ct-13" aria-label="Copy: GUARDS.md, 13">Copy</button>
+          </div>
+          <pre role="group" id="ct-13" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md, 13">---
+guards_spec: "1.0"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
+  - ".npmrc"
+---
+
+You may publish and deploy here. Use a command that reads the token by itself, such as `npm publish` or `node --env-file=.env publish.mjs`, and never print the token.</pre>
+        </div>
+        <div class="table-scroll">
+          <table role="table" class="ruled-table stack-table labels-above">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">The agent wants to</th>
+                <th role="columnheader" scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">npm publish</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code>node <span class="nb">--env-file=.env</span> publish.<wbr>mjs</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">vercel --prod</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">runs</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">cat .npmrc</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell"><code class="nb">cat .env</code></span></th>
+                <td role="cell" data-label="Answer"><span class="cell">refused</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Keep the token in one of these files and out of the agent's environment, because printenv goes through, and so does a script that the agent writes.</p>
+        <p><a href="/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgpkZW55X3BhdGhzOgogIC0gIi5lbnYiCiAgLSAiLmVudi4qIgogIC0gIioucGVtIgogIC0gIioua2V5IgogIC0gIippZF9yc2EqIgogIC0gIippZF9lZDI1NTE5KiIKICAtICIqaWRfZWNkc2EqIgogIC0gIi5ucG1yYyIKLS0tCgpZb3UgbWF5IHB1Ymxpc2ggYW5kIGRlcGxveSBoZXJlLiBVc2UgYSBjb21tYW5kIHRoYXQgcmVhZHMgdGhlIHRva2VuIGJ5IGl0c2VsZiwgc3VjaCBhcyBgbnBtIHB1Ymxpc2hgIG9yIGBub2RlIC0tZW52LWZpbGU9LmVudiBwdWJsaXNoLm1qc2AsIGFuZCBuZXZlciBwcmludCB0aGUgdG9rZW4uCg">Change it in the editor</a></p>
+      </div>
+    </section>
+  </main>
+  </div><!-- /docs-shell -->
+
+  <footer class="site-footer">
+    <div class="wrap footer-rows">
+      <nav class="footer-links" aria-label="The format and the tools">
+        <a href="/">Overview</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/docs/" aria-current="page">Docs</a>
+        <a href="/docs/examples/">Examples</a>
+        <a href="/docs/changelog/">Changelog</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/catalog/">Catalog</a>
+        <a href="/redaction/">Secrets in streamed replies</a>
+        <a href="/self-host/">Run it yourself</a>
+        <a href="/GUARDS.md">Example file</a>
+        <a href="/schemas/guards-md-v1.schema.json">Schema</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://github.com/framerslab/guards.md">GitHub</a>
+      </nav>
+      <nav class="footer-links" aria-label="About the project">
+        <a href="/faq/">FAQ</a>
+        <a href="/blog/">Engineering notes</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <p class="footer-meta">
+        An open format under Apache-2.0, made by <a href="https://frame.dev">Framers Lab</a> in Los Angeles.
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js?v=20270101l"></script>
+  <script type="module" src="/docs-nav.js?v=20270101l"></script>
+</body>
+</html>

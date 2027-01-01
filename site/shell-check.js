@@ -10,7 +10,7 @@
  * Copyright 2026 Framers Lab, Inc. SPDX-License-Identifier: Apache-2.0
  * You may commit, copy and change this file. Keep these lines; you need no separate licence file for it.
  */
-import { Buffer, process } from './shell-check-host.js?v=20270101i';
+import { Buffer, process } from './shell-check-host.js?v=20270101l';
 
 /**
  * guards-core.mjs: Zero-dependency pure JavaScript and WHATWG Web Streams

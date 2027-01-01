@@ -45,6 +45,7 @@ jobs:
         run: |
           node scripts/site/shared-parts.mjs --check
           node scripts/site/spec.mjs --check
+          node scripts/site/docs.mjs --check
           node scripts/site/llms-full.mjs --check
           node scripts/site/packages.mjs --check
           node scripts/site/routes.mjs

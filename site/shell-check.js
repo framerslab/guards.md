@@ -423,7 +423,7 @@ function jsonRows(text) {
     const line = Number(/line (\d+)/.exec(err.message)?.[1] || 1);
     throw new GuardsPolicyParseError('Invalid JSON policy', line);
   }
-  const tokens = text.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^\s{}\[\],:"]+|\n/g);
+  const tokens = text.matchAll(/"(?:[^"\\]|\\.)*"?|[{}\[\],:]|[^\s{}\[\],:"]+|\n/g);
   let line = 1;
   function next() {
     let token = tokens.next().value?.[0];
@@ -6522,6 +6522,8 @@ function runHookRuntime(deps) {
     const atom = (level, path = false) => {
       if (--left < 0 || level > 16) return null;
       space();
+      const here = take(/@'[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??'@|@"[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??"@/y);
+      if (here) return [here[0][1] === "'" ? here[1] ?? '' : { soft: here[2] ?? '' }];
       const quoted = take(/'((?:[^']|'')*)'|"((?:[^"`]|`[\s\S])*)"|(\$(?:\{\w+\}|\w+))/y);
       if (quoted) return [quoted[1] === undefined ? { soft: quoted[2] ?? quoted[3] } : quoted[1].replace(/''/g, "'")];
       if (take(/(?:@|\$)?\(/y)) {
@@ -6808,6 +6810,12 @@ function runHookRuntime(deps) {
       if (ch === '\\' && !native) {
         i += 1;
         if (next !== '\n') add(next || '', true, `\\${next || ''}`);
+      } else if ((ch === '`' && run.shell === 'pwsh') || (ch === '^' && run.shell === 'cmd' && next && !/[ \t]/.test(next))) {
+        // PowerShell's ` and cmd's ^ take the next sign as it stands. At the end of a line the line goes on: Get-Content ` and .env below it.
+        const end = next === '\n' ? 1 : next === '\r' && src[i + 2] === '\n' ? 2 : 0;
+        if (!end) add(next || '', true, ch + (next || ''));
+        else if (ch === '`') endWord();
+        i += end || 1;
       } else if ((ch === "'" || ch === '"') && src.indexOf(ch, i + 1) === -1) {
         add(ch, true); // no end to it: not a quote (cmd.exe reads it's as it stands)
       } else if (ch === "'") {
@@ -7571,6 +7579,41 @@ function runHookRuntime(deps) {
     [/\bPath\s*\(\s*$/, /^\s*\)\s*\.\s*read_(?:text|bytes)\b/],
   ];
 
+  // PowerShell. Comparisons, the cmdlets that only say something, and the switches that take no word with them.
+  const PS_COMPARES_RE = /^-[ic]?(?:eq|ne|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split)$/i;
+  const PS_LEAVES_OUT_RE = /^-[ic]?(?:ne|not(?:like|match|contains|in))$/i;
+  const PS_SAYS_RE = /^(?:write-(?:host|output|verbose|warning|error|information|debug)|read-host|throw)$/i;
+  const PS_SWITCH_RE = /^-(?:simplematch|casesensitive|quiet|list|allmatches|notmatch|raw|noemphasis|force|nonewline|passthru|recurse|whatif|confirm|append|noclobber)$/i;
+  const PS_PICKS_RE = /(?:^|[\s)}\]'"])-[ic]?(?:eq|like|match|contains|in)\s+@?\(?\s*(?:(["'])[^"'\n]*\1\s*,\s*)*$/i;
+  // In front of a quote and behind it. `held`: the text may still go into a command around it, Get-Content ('x' -replace 'x','.env').
+  const PS_TEXTS = [
+    { front: /(?:^|[\s)}\]'"])-[ic]?(?:ne|not(?:like|match|contains|in)|split)\s+@?\(?\s*(?:(["'])[^"'\n]*\1\s*,\s*)*$/i },
+    // Where-Object { $_.Name -eq '.env' } picks the file: a text only as long as no command behind it takes what was picked.
+    { front: PS_PICKS_RE, back: /^(?![\s\S]*(?:\b(?:get-(?:content|item)|gc|cat|type|gi|select-string|sls|(?:copy|move|remove|rename|invoke)-item|cpi|cp|copy|mi|mv|move|ri|rm|del|erase|rni|ii|(?:set|add|clear)-content|sc|ac|clc|import-\w+|compress-archive|foreach-object|start-process|readall\w+|openread|opentext|streamreader|node|python\d?|git|tar|curl)\b|%\s*\{|&\s*\$))/i, held: true },
+    { front: /-[ic]?replace\s+(?:(["'])[^"'\n]*\1\s*,\s*)?$/i, held: true },
+    { front: /\.(?:Replace|Contains|StartsWith|EndsWith|IndexOf|LastIndexOf|Split|Trim|TrimStart|TrimEnd|Equals)\s*\(\s*(?:(["'])[^"'\n]*\1\s*,\s*)?$/i, held: true },
+    { front: /\b(?:select-string|sls)\s+(?:-(?:simplematch|casesensitive|quiet|list|allmatches|notmatch|raw|noemphasis)\s+)*$/i, back: /^(?![^|;\n]*\s-pattern\b)/i },
+    { front: /(?:^|[|;&{}(\n])\s*(?:git|grep|rg|findstr|gh|npm|pnpm|yarn|dotnet|cargo|go|jq)\s[^|;&\n(){}]*$/i }, // its words are judged as the command's
+    { front: /\s-pattern\s+(?:(["'])[^"'\n]*\1\s*,\s*)*$/i },
+    { front: /(?:^|[|;{}(\n])\s*(?:write-(?:host|verbose|warning|error|information|debug)|read-host|throw)\b[^|;\n(){}]*$/i },
+    { front: /(?:^|[|;{}(\n])\s*(?:(?:set|add)-content|sc|ac)\b[^|;\n(){}]*\s-value\s+(?:(["'])[^"'\n]*\1\s*,\s*)*$/i },
+    { front: /(?:^|[|;{}(\n])\s*(?:(?:set|add)-content|sc|ac)\s+(?:-(?:literal)?path\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^\s"'|;(){}-][^\s"'|;(){}]*)\s+(?:(["'])[^"'\n]*\1\s*,\s*)*$/i },
+    { front: /(?:^|[;{}(\n])\s*(?:(?:write-output|echo)\s+)?(?:(["'])[^"'\n]*\1\s*,\s*)*$/i, back: /^(?:\s*,\s*(["'])[^"'\n]*\1)*\s*\|\s*(?:out-file|(?:set|add)-content|sc|ac|tee-object|out-null|out-host|write-host|clip|set-clipboard)\b/i },
+  ];
+  // Whether one of the brackets that are still open here belongs to a command or to a call that opens a file.
+  const isHeld = (before) => {
+    let open = 0;
+    for (let i = before.length - 1; i >= 0; i -= 1) {
+      if (before[i] === ')') open += 1;
+      else if (before[i] === '(' && open > 0) open -= 1;
+      else if (before[i] === '(') {
+        const lead = before.slice(0, i);
+        const [, word] = /(?:^|[|;{}(\n])\s*&?\s*([a-z][\w.-]*)\s[^|;{}()\n]*$/i.exec(lead) || [];
+        if (/(?:::\w+|\bNew-Object\s+[\w.]+)\s*$/i.test(lead) || (word && !/^(?:if|elseif|while|until|switch|foreach|for|return)$/i.test(word) && !PS_SAYS_RE.test(word))) return true;
+      }
+    }
+    return false;
+  };
   const SILENT_RE = /^(?:echo|printf|read|mapfile|readarray|for|foreach|select|case|cd|chdir|pushd|popd|set-location|export|local|declare|typeset|readonly|unset|alias|unalias|set|shopt|setopt|shift|return|exit|break|continue|true|false|:|sleep|wait|kill|let|seq|date|pwd|hash|umask|ulimit)$/;
   const RUNNER_RE = /^(?:watch|parallel|nohup|tmux|screen|concurrently|nodemon|entr|hyperfine|expect|unbuffer|at|batch|su|doas|sudo|time|timeout|env|xargs)$/; // a text they are given is a command
   const LOOKER_RE = /^(?:gh|glab|code|cursor|open|xdg-open|start|vale|yamllint|actionlint|shellcheck|markdownlint|markdownlint-cli2|markdown-link-check|lychee|ajv|taplo|jsonlint|cspell|codespell|misspell|typos|proselint|alex|pandoc|glow|mdcat|difft|delta|bat|batcat|hexyl|cloc|tokei|scc|claude|codex|gemini|opencode|aider|dig|drill|host|nslookup|whois|ping6?|traceroute6?|tracepath|mtr|nc|ncat|telnet|nmap|ssh|autossh)$/;
@@ -7595,7 +7638,7 @@ function runHookRuntime(deps) {
     [/\bPath\s*\(\s*$/, /^\s*\)\s*\.\s*(?:exists|is_file|is_dir|is_symlink|stat|name|suffix|stem|parent)\b/],
     [/\bignore_patterns\s*\((?:[^()]*,)?\s*$/, /^/],
     [/\.(?:include|member)\?\s*\(?\s*$/, /^/],
-    [/(?<!\bos\s{0,3})\.(?:replace|replaceAll|endswith|endsWith|startswith|startsWith|split|rsplit|strip|lstrip|rstrip|count|find|index|indexOf|removesuffix|removeprefix|sub|gsub|match|search|includes|test)\s*\(\s*\(?\s*(?:(?:["'][^"'\n]{0,80}["']|\/(?:[^\/\\\n]|\\.){1,80}\/[a-z]{0,6})\s*,\s*)*$/, /^/],
+    [/(?<!\bos\s{0,3})\.(?:replace|replaceAll|endswith|endsWith|startswith|startsWith|split|rsplit|strip|lstrip|rstrip|count|find|index|indexOf|removesuffix|removeprefix|sub|gsub|match|matchAll|search|findall|finditer|fullmatch|compile|scan|includes|test)\s*\(\s*\(?\s*(?:(?:["'][^"'\n]{0,80}["']|\/(?:[^\/\\\n]|\\.){1,80}\/[a-z]{0,6})\s*,\s*)*$/, /^/],
   ];
   // What stands in a one-line program besides its calls. `stored`: the texts it keeps, Python's """…""" and a template literal of
   // several lines, in which nothing is code of its own. `lists`: its lists of texts. `isData` says of a name in quotes that the
@@ -8099,8 +8142,9 @@ function runHookRuntime(deps) {
   function checkShellCommand(repoRootRaw, repoRootReal, baseCwd, rootPolicy, toolName, cmdStr, isSh = false) {
     if (!cmdStr || typeof cmdStr !== 'string') return;
     const dryRun = rootPolicy.mode === 'dry-run';
-    // Codex reports the same shell tool on every platform. On Windows it starts PowerShell. So does another agent whose command starts with a cmdlet.
-    const powerShell = !isSh && (/^(?:powershell|pwsh)$/i.test(toolName) || (windows && ((agent === 'codex' && /^(?:bash|shell|exec_command|exec)$/i.test(toolName)) || CMDLET_FIRST_RE.test(cmdStr))));
+    // Codex and Gemini CLI report the same shell tool on every platform. On Windows they start PowerShell. So does another agent whose command starts
+    // with a cmdlet.
+    const powerShell = !isSh && (/^(?:powershell|pwsh)$/i.test(toolName) || (windows && ((/^(?:codex|gemini)$/.test(agent) && /^(?:bash|shell|exec_command|exec|run_shell_command)$/i.test(toolName)) || CMDLET_FIRST_RE.test(cmdStr))));
     const dotted = /dotglob|globdots|glob_dots/i.test(cmdStr);
     let vars = new Map(); // every value a variable may have by now
     const run = { ids: 0, kinds: new Map(), shell: powerShell ? 'pwsh' : windows && !isSh && !/^(?:bash|sh|zsh)$/i.test(toolName) ? 'cmd' : 'sh' };
@@ -8322,7 +8366,7 @@ function runHookRuntime(deps) {
         return ts.flatMap((t, n) => {
           if (t === '' && (ts.length > 1 || (word.refs.length > 0 && !word.quoted && !whole))) return [];
           const made1 = { ...word, given: word.raw, text: home ? t.replace(/^~\+?/, home) : t, glob: home ? gs[n].replace(/^~\+?/, home) : gs[n], raw: word.refs.length > 0 ? t : word.raw, refs: [], from: word };
-          const opened = whole ? [] : openBraces(made1.glob);
+          const opened = whole ? [] : run.shell === 'sh' ? openBraces(made1.glob) : [made1.glob]; // {a,b} is a list in Bash alone
           return whole || (opened.length === 1 && opened[0] === made1.glob) ? [made1] : opened.map((g) => ({ ...made1, text: bareGlob(g), glob: g, raw: g }));
         });
       });
@@ -8364,13 +8408,13 @@ function runHookRuntime(deps) {
       if (!changes && /^[\w.-]+:\d+(?:\/|$)/.test(text) && !exists(cwd, text)) return; // localhost:3000/.env is an address
       const at = (file, only) => {
         if (windows) file = windowsPath(file);
-        if (!changes && (windows ? /[*?]/ : /[*?\\]/).test(file) && !exists(cwd, file)) return; // a pattern in quotes that opened to nothing: '*.pem', '\.env\.example'
+        if (!changes && /[*?]/.test(file) && !exists(cwd, file)) return; // a pattern in quotes that opened to nothing
         if (!/^(?:\.{1,2}\/?)?$/.test(file) && (!only || exists(cwd, file))) look(cwd, file, changes, left);
       };
       for (const file of pathsOf(word, cwd)) at(file, must);
       const parts = /\s/.test(text) ? [] : text.split(windows ? /[=;,<@]|(?<!^[a-z]):/i : /[=:;,<@]/);
       for (const part of parts.length > 1 ? parts : []) at(part, there || (!changes && isOnlyWord(part)));
-      if (!windows && word.raw && word.raw.includes('\\')) at(word.raw.replace(/\\/g, '/'), must || !changes); // certs\server.pem where it is there: '\.env\.example' is a pattern
+      if (!windows && word.raw && word.raw.includes('\\')) at(word.raw.replace(/\\/g, '/'), must);
       if (word.given && word.given.includes('\\') && /\$\{?pwd\}?/i.test(word.given)) at(word.given.replace(/\$\{?pwd\}?/gi, cwd).replace(/\\/g, '/'), true); // $PWD\.env
     };
     // The words of a command that can be files: no flags, not what is left out, and which of them it writes.
@@ -8452,6 +8496,40 @@ function runHookRuntime(deps) {
         return !one || SECRET_NAME_IN.test(one[1]) || /^(?:items|values|copy|to_h|to_a|each|inspect|entries|toObject|map|select|sort|forEach)$/.test(one[1]);
       });
     };
+    // The words of a PowerShell command that can be files. What it says, compares with, looks for or writes is a text:
+    // Add-Content .gitignore '.env', Where-Object { $_.Name -ne '.env' }, Select-String 'event.key' src\\a.js.
+    const cmdletWords = (head, [first, ...words], isList = false) => {
+      if (PS_SAYS_RE.test(head)) return [];
+      if (first?.quoted && isList) return []; // .Replace('.env.local', '.env'): no command starts with a quoted word, unless & stands in front of it
+      words = words.flatMap((w) => { // -Path:.env is -Path .env
+        const at = w.quoted ? -1 : w.text.search(/(?<=^-[a-z]+):./i);
+        return at === -1 ? [w] : [{ ...w, text: w.text.slice(0, at), glob: '', raw: '' }, { ...w, text: w.text.slice(at + 1), glob: w.text.slice(at + 1).replace(/\\/g, '/'), raw: w.text.slice(at + 1) }];
+      });
+      const is = (w, re) => Boolean(w) && !w.quoted && re.test(w.text);
+      const isValue = (w) => Boolean(w) && (w.quoted || w.text.includes(UNKNOWN) || /^\$|[)\]}]$/.test(w.text)); // $_ and $_.Name stand as they are written
+      const finds = /^(?:select-string|sls)$/i.test(head);
+      const puts = /^(?:(?:set|add)-content|sc|ac)$/i.test(head);
+      const asks = /^(?:where-object|where|\?|foreach-object|%)$/i.test(head); // { $_ -eq '.env' }, where $_ stands for what was handed over
+      const named = words.some((w) => is(w, finds ? /^-pattern$/i : /^-(?:literal)?path$/i));
+      const left = [];
+      if (is(first, PS_COMPARES_RE) && (words[0]?.quoted || is(first, PS_LEAVES_OUT_RE))) while (/,$/.test(words.shift()?.text)); // (Get-Content README.md) -replace 'a', 'b'
+      let place = 0;
+      for (let i = 0; i < words.length; i += 1) {
+        const w = words[i];
+        const before = i === 0 ? first : words[i - 1];
+        // What is in quotes there is judged with the other texts of the line.
+        if ((is(w, PS_COMPARES_RE) && (isValue(before) || asks) && (words[i + 1]?.quoted || is(w, PS_LEAVES_OUT_RE))) || (is(w, PS_LEAVES_OUT_RE) && asks) || (finds && is(w, /^-pattern$/i)) || (puts && is(w, /^-value$/i))) {
+          do i += 1; while (/,$/.test(words[i]?.text)); // 'a', 'b' is one list
+          continue;
+        }
+        if ((finds || puts) && !is(w, /^-[a-z]/i) && !(i > 0 && is(before, /^-[a-z]/i) && !is(before, PS_SWITCH_RE))) {
+          place += 1;
+          if (finds ? !named && place === 1 : named || place > 1) continue;
+        }
+        left.push(w);
+      }
+      return left;
+    };
     const fileWords = (words, head, cwd) => {
       const files = [];
       const writes = (flag) => (OUTPUT_RE.test(flag) && !(flag === '-o' && NO_OUTPUT_O_RE.test(head))) || (head === 'ssh' && flag === '-E') || (head === 'openssl' && flag === '-keyout') || (head === 'sort' && /^-(?!-)[A-Za-z]*o$/.test(flag)) || (head === 'curl' && /^-(?!-)[A-Za-z#]*o$/.test(flag)) || (head === 'wget' && /^-(?!-)[A-Za-z]*[oO]$/.test(flag));
@@ -8464,6 +8542,8 @@ function runHookRuntime(deps) {
         const flag = eq === -1 ? text : text.slice(0, eq);
         if (head === 'zip' && text === '-x') {
           while (words[i + 1] && !words[i + 1].text.startsWith('-')) i += 1;
+        } else if (/^robocopy$/i.test(head) && /^\/x[fd]$/i.test(text)) { // the names it leaves out
+          while (words[i + 1] && !words[i + 1].text.startsWith('/')) i += 1;
         } else if (LEFT_OUT_RE.test(flag) || (keys && keys.test(flag)) || GENERIC_KEY_RE.test(flag) || (/^--env-file(?:-if-exists)?$/.test(flag) && !printsEnv())) {
           if (eq === -1) i += 1;
         } else if (!text.startsWith('-')) {
@@ -8731,7 +8811,7 @@ function runHookRuntime(deps) {
       const files = [...folders].flatMap((dir) => ['pre-commit', 'commit-msg'].map((hook) => hPath.join(dir, hook)));
       return files.concat(HOOK_MANAGERS.map((name) => hPath.join(top, name))).some((file) => {
         const text = read(file);
-        return text === null || /deny-paths-hook\.mjs|guards-md(?::git-|(?:-py)?[ -])(?:pre-commit|commit-msg)/i.test(text)
+        return text === null || /deny-paths-hook\.mjs|guards[-_]md(?:-py)?(?:@[^\s"']+)?["']?(?::git-|[ -])(?:pre-commit|commit-msg)/i.test(text)
           || (/\.pre-commit-config\.ya?ml$/i.test(file) && /framerslab\/guards\.md/i.test(text));
       });
     };
@@ -8754,7 +8834,13 @@ function runHookRuntime(deps) {
       return out;
     };
     // The command itself: `then`, VAR=value and the like off its front, and past sudo, timeout 5, nice -n 10 or xargs -0.
-    const commandOf = (words) => {
+    const commandOf = (given) => {
+      // cmd: if not exist .env copy .env.example .env. The command is the copy, and where there is one it never runs.
+      const asked = run.shell === 'sh' ? -1 : given.findIndex((w) => !/^(?:if|not|\/i)$/i.test(w.text));
+      const asks = /^exist$/i.test(given[asked]?.text) ? asked : -1;
+      const unless = asks > 0 && /^not$/i.test(given[asks - 1].text) ? given[asks + 1]?.text : undefined;
+      const isSet = run.shell === 'pwsh' && given.length > 2 && !given[0].quoted && /^[+]?=$/.test(given[1].text) && !given[1].quoted; // $there = Test-Path '.env'
+      const words = asks >= 0 && given[asks + 2] ? given.slice(asks + 2) : isSet ? given.slice(2) : given;
       let at = 0;
       let xargs = false;
       let dir = '';
@@ -8793,7 +8879,7 @@ function runHookRuntime(deps) {
         at = next;
       }
       const own = words.slice(at);
-      return { head: programName(own[0] && own[0].text), own, xargs, dir, before: words.slice(0, at).filter((w) => !ASSIGNS_RE.test(w.text) && !RESERVED_RE.test(w.text)), words };
+      return { head: programName(own[0] && own[0].text), own, xargs, dir, unless, before: words.slice(0, at).filter((w) => !ASSIGNS_RE.test(w.text) && !RESERVED_RE.test(w.text)), words };
     };
     // The text a shell is told to run: what follows -c, or the rest of the line for cmd and PowerShell.
     const shellText = (own) => {
@@ -8803,6 +8889,10 @@ function runHookRuntime(deps) {
       const encoded = (flag) => /^-e/i.test(flag) && ('-encodedcommand'.startsWith(flag.toLowerCase()) || /^-ec$/i.test(flag));
       const ps = /^(?:pwsh|powershell)$/i.test(head);
       const at = own.findIndex((w, i) => i > 0 && ((whole ? /^(?:-c|-command|\/[ck])$/i : /^-(?!-)[A-Za-z]*c[A-Za-z]*$/).test(w.text) || (ps && encoded(w.text))));
+      if (ps && at === -1) { // powershell "gc .env": without a flag the rest is the command, unless it is a script
+        const first = own.findIndex((w, i) => i > 0 && !w.text.startsWith('-') && !/^-(?:ex\w*|ep|version|v|outputformat|inputformat|windowstyle|w|configurationname|workingdirectory|wd|file|f)$/i.test(own[i - 1].text));
+        if (first > 0 && !/^-(?:file|f)$/i.test(own[first - 1].text) && !/\.ps1$/i.test(own[first].text)) return { text: own.slice(first).map((w) => (w.quoted ? w.text : w.raw)).join(' '), others: own.slice(1, first), given: [] };
+      }
       let from = at + 1;
       while (!whole && at !== -1 && own[from] && /^[-+](?!-)[A-Za-z]+$/.test(own[from].text)) from += /[oO]$/.test(own[from].text) ? 2 : 1; // bash -c -e 'cat .env'
       if (at === -1 || !own[from]) return null;
@@ -8938,9 +9028,12 @@ function runHookRuntime(deps) {
       // `marks` is where the texts stand that it puts together itself: then only those are judged.
       const program = (given, cwd, lang = '', marks = null) => {
         const python = /^(?:i?python|pypy)/.test(lang);
+        const near = powerShell && !lang ? 600 : 80; // how much in front of a text says what it is for
+        const cmdlets = powerShell && !lang; // PowerShell itself: ` is no quote there, and a here-string is one text whatever stands in it
+        if (cmdlets) given = given.replace(/@(["'])[ \t]*\r?\n([\s\S]*?)\r?\n\1@/g, (all, q, body) => (/^\s*[\w.\\/:~$-]+\s*$/.test(body) || (q === '"' && body.includes('$(')) ? all : all.replace(/[^\n]/g, ' ')));
         const isMade = (from, to) => !marks || marks.some(([a, b]) => a < to && from < b);
         const text = marks ? given : (lang === 'tclsh' ? given.replace(/\b(open|source|exec\s+\w+)\s+(?!["-])([^\s\]"]+)/g, '$1 "$2"') : /^(?:js|python|ruby|awk)$/.test(familyOf(lang)) ? given.replace(/\\\r?\n/g, '') : given).replace(/(?:\bqq?|%[qQ])([([{<|!/])([^)\]}>|!/\n]*)[)\]}>|!/]/g, '"$2"').replace(/\bqw\s*[([{<]([^)\]}>]*)[)\]}>]/g, (_m, body) => body.trim().split(/\s+/).map((word) => `"${word}"`).join(', ')); // Perl's q(.env) and qw(.env), Ruby's %q(.env)
-        const inQuotes = (from) => Array.from(from.matchAll(python ? /(["'])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g : /(["'`])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g));
+        const inQuotes = (from) => Array.from(from.matchAll(cmdlets ? /(["'])((?:(?!\1)[^\n]){1,4096})\1/g : python ? /(["'])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g : /(["'`])((?:(?!\1)[^\\\n]|\\.){1,4096})\1/g));
         // Notes and regular expressions hold quotes that are none: /* don't */, /"/g. The texts are looked for with them and without.
         const apart = [];
         const isApart = (at) => apart.some(({ from, to }) => from <= at && at < to);
@@ -8970,8 +9063,7 @@ function runHookRuntime(deps) {
         const isQuoted = (from, to) => [longer, plainer].every((texts) => texts.some((m) => m.index < from - 1 && m.index + m[0].length > to + 1 && m[1] !== '`' && !/(?:\b(?:eval|exec\w*|system|popen|Popen|spawn\w*|run|call|check_\w+|getoutput|sh|shell)\s*\(\s*\[?\s*|\b(?:system|exec|sh)\s+)$/.test(text.slice(Math.max(0, m.index - 40), m.index)))); // text that only quotes the name, unless the program runs that text
         const writes = WRITER_RE.test(text);
         const opens = OPENER_RE.test(text);
-        const justData = (before, after) => (!lang && powerShell && (/\s-pattern\s+$/i.test(before)
-          || (/\b(?:select-string|sls)\s+$/i.test(before) && /^\s+-(?:literal)?path\b/i.test(after))))
+        const justData = (before, after) => (cmdlets && PS_TEXTS.some(({ front, back, held }) => front.test(before) && (!back || back.test(after)) && !(held && isHeld(before))))
           || ASKS_ONLY.some(([call, end]) => call.test(before) && end.test(after));
         let noted = false; // an ignore file it names was judged
         // A raw string and a name in SQL stand as they are.
@@ -9016,7 +9108,7 @@ function runHookRuntime(deps) {
         }
         const isWord = (at) => commandLists.some((list) => list.from < at && at < list.to);
         const sql = /^(?:sqlite3|duckdb)$/.test(lang); // there a name is a value, unless a file is read or written by it
-        for (const m of text.matchAll(python ? /(?<=["'])[^\s"'`]+(?=["'])/g : /(?<=["'`])[^\s"'`]+(?=["'`])/g)) {
+        for (const m of text.matchAll(python || cmdlets ? /(?<=["'])[^\s"'`]+(?=["'])/g : /(?<=["'`])[^\s"'`]+(?=["'`])/g)) {
           if (!isMade(m.index, m.index + m[0].length)) continue;
           // A closing quote and the next opening quote can surround code such as ).replace(/\.env/g,
           // Only skip a span containing a regex token. In a real path string the slashes are part of the string.
@@ -9029,8 +9121,8 @@ function runHookRuntime(deps) {
           const plain = given1.replace(/^(?:\$\{?pwd\}?|\$\(\s*(?:Get-Location|pwd)\s*\))[\\/]/i, '').replace(/\\(?=[\w.])/g, '/'); // PowerShell's "$PWD\.env"
           const file = plain !== given1 && exists(cwd, plain) && !exists(cwd, given1) ? plain : given1;
           if (!file || file.length > STRING_MAX || /^(?:[a-z][a-z0-9+.-]*:\/\/|[./]+$)/i.test(file) || /[\n\r]/.test(file)) continue; // a line to write is no name
-          const before = text.slice(Math.max(0, m.index - 80), m.index - 1).replace(/\\$/, '');
-          const after = text.slice(m.index + m[0].length + 1, m.index + m[0].length + 200);
+          const before = text.slice(Math.max(0, m.index - near), m.index - 1).replace(/\\$/, '');
+          const after = text.slice(m.index + m[0].length + 1, m.index + m[0].length + near + 120);
           if (/\b[ir]?glob(?:Sync)?\s*\(\s*$/.test(before) && hasPattern(file)) {
             name({ text: file, glob: file, raw: file }, cwd);
             const isOpened = (near) => shellPattern(file, /\brglob|\)\.glob/.test(before)).test(near);
@@ -9055,7 +9147,7 @@ function runHookRuntime(deps) {
           }
           const there = exists(cwd, file);
           if (justData(before, after) || (!there && !OWN_HINT_RE.test(file) && (!deniedByName(file) || isOnlyWord(file))) || isQuoted(m.index, m.index + m[0].length)) continue;
-          if (!opens && !writes) continue; // it prints, compares or counts: nothing in it opens a file
+          if (!opens && !writes && !(cmdlets && PS_PICKS_RE.test(before))) continue; // it prints, compares or counts: nothing in it opens a file
           const flows1 = there ? heldIn(cwd, file) : [];
           if (flows1.length > 0 && flows1.every((rel) => FLOW_RE.test(rel))) { // a workflow, or the folder of some
             if (writes || OVERWRITES_RE.test(text)) for (const rel of flows1) record(repoRootReal, rel, leftByProgram(text, repoRootReal, rel));
@@ -9074,8 +9166,8 @@ function runHookRuntime(deps) {
           for (const m of longer.slice(0, 400)) {
             const [from, to] = [m.index + 1, m.index + m[0].length - 1];
             const one = readString(m[2], m.index);
-            if (one.length > 1024 || /[\n\r\0]/.test(one) || /^[./]*$/.test(one) || isStored(m.index) || isData(from, to) || isQuoted(from, to)) continue;
-            if (justData(text.slice(Math.max(0, from - 80), from - 1), text.slice(to + 1, to + 200))) continue;
+            if (one.length > 1024 || /[\n\r\0]/.test(one) || /^[./\\]*$/.test(one) || isStored(m.index) || isData(from, to) || isQuoted(from, to)) continue;
+            if (justData(text.slice(Math.max(0, from - near), from - 1), text.slice(to + 1, to + near + 120))) continue;
             whole.add(one);
             parts.add(one);
             parts.add(one.replace(/^[\s\S]*(?:\}|%s)\/(?=.)/, '').replace(/^\/(?=.)/, (slash) => (exists(cwd, one) ? slash : '')));
@@ -10667,12 +10759,8 @@ function runHookRuntime(deps) {
 
         // The words that are a program, no file: sed's and awk's first one, jq's and yq's filter.
         let words = args.filter((w) => w.text !== '' || w.quoted); // sed '' .env: the empty word is the script
-        if (powerShell && /^(?:select-string|sls)$/i.test(head)) {
-          // A search for 'event.key' says nothing about the file event.key.
-          const pattern = words.findIndex((w) => !w.quoted && /^-pattern$/i.test(w.text));
-          if (pattern !== -1) words.splice(pattern, 2);
-          else if (words[0] && !words[0].text.startsWith('-') && has(/^-(?:literal)?path$/i)) words.shift();
-        } else if (head === 'sed') {
+        if (powerShell) words = cmdletWords(head, own, c.joined !== '&' && !isKnown(head));
+        if (head === 'sed') {
           const made = sedWords(words);
           words = made.words;
           for (const name1 of made.fromFile) {
@@ -10785,8 +10873,10 @@ function runHookRuntime(deps) {
         const takesAll = REMOVER_RE.test(head) || /^(?:(?:bsd)?tar|zip|7z\w*|rar|pax|cpio|robocopy|compress-archive|rename-item|rni)$/i.test(head) || (run.shell !== 'sh' && /^(?:ren|rename)$/i.test(head)) || (!known && own.slice(0, 5).some((w) => /^(?:cp|copy|sync|mv|move|upload[\w-]*|put|push)$/.test(w.text)));
         // req -newkey makes both outputs. Nothing earlier in the line may have made them,
         // and even a dangling symlink counts as an existing destination.
-        const creates = head === 'openssl' && args[0]?.text === 'req' && has(/^-newkey$/) && has(/^-keyout$/) && has(/^-out$/)
-          && !has(/^-(?:in|key|text|pubkey)$/) && !depth && units.length === 1 && !c.sub && !c.to.length && !c.from.length;
+        const creates = head === 'openssl' && ((args[0]?.text === 'req' && has(/^-newkey$/) && has(/^-keyout$/) && has(/^-out$/))
+            || (/^(?:genrsa|genpkey)$/.test(args[0]?.text) && has(/^-out$/)) || (args[0]?.text === 'ecparam' && has(/^-genkey$/) && has(/^-out$/)))
+          && !has(/^-(?:in|key|text|pubkey|paramfile|config)$/) && !depth && !c.sub && !c.from.length
+          && units.every((v) => v.c.n >= c.n || v.own.length === 0 || /^(?:cd|pushd|set-location|mkdir|md|new-item|ni|echo|printf|write-host|out-null|test|\[|test-path)$/i.test(v.head));
         for (const w of files) {
           if (creates && w.generated && !w.text.includes(UNKNOWN) && !hasPattern(w.glob)) {
             const [file] = pathsOf(w, cwd);
@@ -10796,8 +10886,17 @@ function runHookRuntime(deps) {
             }
           }
           if (takesAll && !into.includes(w.text)) for (const file of pathsOf(w, cwd)) refuseClosed(cwd, file, REMOVER_RE.test(head) && !/^(?:mv|move|mi|move-item)$/i.test(head));
+          // rm -rf node_modules/.cache: what stands in such a folder may go as the folder itself, when the folder's own pattern is what closes it.
+          const goes = (file) => {
+            const abs = hPath.resolve(cwd, file);
+            const hit = deniedAt({ abs, real: resolveRealPathBestEffort(abs) });
+            return Boolean(hit) && MADE_AGAIN_RE.test(hit.pat.replace(/\/\*\*$/, '')) && !isOwn(cwd, file);
+          };
+          if (REMOVER_RE.test(head) && !/^(?:mv|move|mi|move-item)$/i.test(head) && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).every(goes)) continue;
           if (touchesOnly && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).every((file) => !isOwn(cwd, file) && !IGNORE_FILE_RE.test(`/${file}`))) continue;
-          for (const dir of [cwd, ...into.map((one) => hPath.resolve(cwd, one))]) name(w, dir, changes || w.written, !known, leftBy(u, cwd, w));
+          // python3 find.py '\.env\.example' gives a script a pattern. It counts as a name where a file of that name is there.
+          const isSearched = !changes && INTERPRETER_RE.test(head) && pathsOf(w, cwd).some((file) => file.includes('\\'));
+          for (const dir of [cwd, ...into.map((one) => hPath.resolve(cwd, one))]) name(w, dir, changes || w.written, !known || isSearched, leftBy(u, cwd, w));
           const core = !known && !w.written && !looksOnly && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).find((file) => exists(cwd, file) && isCore(cwd, file));
           const tool = own.find((o, i) => !o.text.startsWith('-') && (i > 0 || !WRAPPER_RE.test(programName(o.text)))) || own[0];
           if (core) refuseChange(`${toolName}: "${programName(tool.text)}" is given "${core}" and could change it ${HUMAN}. cat, head and grep can read it`);
@@ -10860,7 +10959,8 @@ function runHookRuntime(deps) {
           prev: before ? before.c : null,
           joined: u.c.joined,
           looped: Boolean(around1 && around1.looped) || kinds.some((kindOf) => /^(?:for|while|until)$/.test(kindOf)),
-          never: Boolean(around1 && around1.never) || (u.c.joined === '||' && held === true) || (u.c.joined === '&&' && held === false),
+          never: Boolean(around1 && around1.never) || (u.c.joined === '||' && held === true) || (u.c.joined === '&&' && held === false)
+            || (k === 0 && typeof u.unless === 'string' && !u.unless.includes(UNKNOWN) && exists(u.dirs[0], u.unless)),
           certain: (!around1 || around1.certain) && !u.c.inCase && !kinds.some((kindOf) => /^(?:if|while|until)$/.test(kindOf)) && !(u.c.joined === '||' && held === undefined),
         };
         if (goesByThem(u)) settle();

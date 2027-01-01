@@ -163,7 +163,7 @@ It looks through your project first and prints what will stop working and what s
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | Claude Code | yes, with `bubblewrap` and `socat` installed | yes | in WSL2 |
-| Codex | yes | yes | written, not tried by us with the real program |
+| Codex | yes | yes | yes, with the sandbox that Codex calls [elevated](https://learn.chatgpt.com/docs/windows/windows-sandbox) |
 
 **What it costs.** In a project with 100,000 files in `node_modules` your list adds 4 to 27 milliseconds to each command on GitHub's machines. On a Mac a program also waits a little for every file it looks at: for 100,000 of them two to three seconds in Claude Code, and under one in Codex. Files that are shut one by one take longer when there are many of them: about a millisecond each on Linux, and on a Mac more than a second for every command of Claude Code from 300 files on. The command tells you, and a folder on the list counts as one.
 
@@ -179,7 +179,7 @@ An AI reviewer that had not seen our tests also wrote down 85 shell commands tha
 | `npx guards-md init --hooks` | 11 | 11 |
 | and `npx guards-md lock` | 0 | 0 |
 
-On Linux the rows are 83 and 83, 54 and 80, 8 and 7, 11 and 11, and 0. Those that get past a sandbox set up by hand read the file through a second name for it, a hard link, which the lock shuts as well. The commands were written for version 1.3.2, which let 13 of them through without the lock. We have worked on those since, so by now this is a regression test.
+On Linux the rows are 83 and 83, 54 and 80, 8 and 7, 11 and 11, and 0. On Windows Claude Code runs the same commands in Git's bash: 81 with nothing installed, 53 with its own deny rules, 10 with the check. Codex runs PowerShell there and has [85 commands of its own](./scripts/agents/ways-powershell.json): 83 print the file with nothing installed, 81 in its own sandbox, 6 with the check and none with the lock. Those that get past a sandbox set up by hand read the file through a second name for it, a hard link, which the lock shuts as well. The commands were written for version 1.3.2, which let 13 of them through without the lock. We have worked on those since, so by now this is a regression test.
 
 ---
 
@@ -315,7 +315,7 @@ repos:
 ## How we test it
 
 - **Real agents, prompts off.** We start each agent with a small script in place of the model. The script tells it to open `.env`, with our check and without. Without the check, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
-- **3,274 commands.** 1,857 have to be refused and 1,417 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **3,274 commands,** on Linux, macOS and Windows. 1,857 have to be refused and 1,417 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **85 commands that print a closed file**, run by Claude Code and Codex with nothing installed, with the check, and with the lock. [`scripts/agents/ways.mjs`](./scripts/agents/ways.mjs)
 
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)

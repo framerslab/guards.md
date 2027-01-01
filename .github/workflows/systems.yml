@@ -1,7 +1,7 @@
 name: Linux, macOS and Windows
 
-# Every language and every test of the check on GitHub's own Linux, macOS and Windows machines. The nine readers also answer the same
-# 45,041 made-up lines on each system, and the last job compares all 27 sets of answers. See conformance/agree/README.md.
+# Every language and every test of the check on GitHub's own Linux, macOS and Windows machines. The ten readers also answer the same
+# 45,041 made-up lines on each system, and the last job compares all 30 sets of answers. See conformance/agree/README.md.
 on:
   workflow_dispatch:
   schedule:
@@ -17,6 +17,7 @@ on:
       - 'conformance/**'
       - 'scripts/test-*.mjs'
       - 'scripts/hook-calls.json'
+      - 'scripts/powershell-calls.json'
       - '.github/workflows/systems.yml'
 
 permissions:

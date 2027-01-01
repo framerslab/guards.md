@@ -757,9 +757,11 @@ The app has a list of its own and doesn't read the file above. Open **Settings**
 
 The app runs the check in `.agents/hooks.json` after you [trust the folder](https://antigravity.google/docs/workspace-trust/). We have only started the CLI, so try it with a made-up value before you rely on it in the app.
 
-### Does Antigravity follow .gitignore?
+### Ignore files: .antigravityignore and .gitignore
 
-In the Antigravity IDE it does, in [strict mode](https://antigravity.google/docs/settings/), Google says. The agent then can't open files that `.gitignore` lists. The CLI has a setting `strict` too. Google says that it asks you before every action, and doesn't mention `.gitignore` there. Both ask before every command, so neither fits a session with prompts off.
+We found no page in Google's documentation that explains an ignore file for Antigravity. Its release notes name one: version 1.1.16 of the CLI fixed [the list of files that `@` offers](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.1.16), so that it leaves out what `.antigravityignore` lists. The notes don't say that the agent's tools keep to that file, and we have not tried it. For a secret, use the deny rule and the sandbox above. [Which ignore file other agents read](https://www.guards.md/ignore-files/)
+
+The Antigravity IDE follows `.gitignore` in [strict mode](https://antigravity.google/docs/settings/), Google says. The agent then can't open files that `.gitignore` lists. The CLI has a setting `strict` too. Google says that it asks you before every action, and doesn't mention `.gitignore` there. Both ask before every command, so neither fits a session with prompts off.
 
 ### Coming from Gemini CLI
 
@@ -771,7 +773,7 @@ For people on the unpaid tier and for Google One users, Antigravity CLI [replace
 - A copy of `.env` under another name.
 - Deleting, pushing and uploading.
 - Files that no line names. Look for a `.env` in a folder below the top.
-For a run that nobody watches, use a container or a virtual machine as well. We did the same test with [Claude Code](https://www.guards.md/agents/claude-code/) and [Codex](https://www.guards.md/agents/codex/). [What each agent needs](https://www.guards.md/agents/)
+For a run that nobody watches, use a container or a virtual machine as well. We did the same test with [Claude Code](https://www.guards.md/agents/claude-code/) and [Codex](https://www.guards.md/agents/codex/). [What prompts off changes in each agent](https://www.guards.md/yolo-mode/) · [What each agent needs](https://www.guards.md/agents/)
 
 ---
 
@@ -977,7 +979,7 @@ Most of these files are made to leave things out of search and indexing. To keep
 | Codex | None documented | [A request for `.codexignore`](https://github.com/openai/codex/issues/205) was closed in August 2025. [Permission profiles](https://learn.chatgpt.com/docs/permissions) can deny files | A permission profile |
 | Cursor, now [Grok Build](https://grok.com/news/cursor-is-now-grok-build) | `.cursorignore` | It covers the agent, Tab and @ mentions. [Terminal and MCP tools are not blocked](https://docs.grok.com/build/agents-window/reference/ignore-file), and the Terminal UI doesn't read the file | A sandbox profile in the Terminal UI, [a hook](https://www.guards.md/agents/#others) in the app |
 | Gemini CLI | `.geminiignore` | It leaves files out of [the tools that support it](https://geminicli.com/docs/cli/gemini-ignore/) | [A check before each call](https://www.guards.md/agents/#gemini-cli) |
-| Antigravity | None documented | In the IDE, [strict mode respects `.gitignore`](https://antigravity.google/docs/settings/) | A deny rule and the terminal sandbox |
+| Antigravity | `.antigravityignore`, named in the release notes only | The release notes of CLI 1.1.16 say that [the list of files that `@` offers](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.1.16) leaves out what it lists. They say nothing about the agent's tools. In the IDE, [strict mode respects `.gitignore`](https://antigravity.google/docs/settings/) | A deny rule and the terminal sandbox |
 | GitHub Copilot | None. An administrator sets content exclusion on GitHub | For Business and Enterprise plans. [It may miss indirect access](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion), and it doesn't cover symbolic links | Content exclusion, or a check before each call. The command line also has [a sandbox](https://www.guards.md/agents/copilot/#sandbox) |
 | OpenCode | None documented | Its read tool asks before it opens `.env`. [Other actions are allowed](https://opencode.ai/docs/permissions/), the shell too | Deny rules for reading and for the shell |
 | Cline | `.clineignore`, [to be deprecated soon](https://docs.cline.bot/customization/clineignore) | It filters what Cline loads by itself. @ mentions and shell commands can still read the files | [The hook script from Cline](https://docs.cline.bot/customization/clineignore). It reads the same file and checks reads, edits and shell commands. In the command line, start Cline with `--act` or `--plan`, because `--yolo` turns hooks off |

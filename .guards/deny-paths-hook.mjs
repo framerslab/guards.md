@@ -4727,7 +4727,7 @@ function runHookRuntime(deps) {
   };
   function entryAt(file) {
     try {
-      return hFs.lstatSync(file);
+      return hFs.lstatSync(file, { throwIfNoEntry: false }); // asked of every folder of a search: an error for each that holds none takes time
     } catch (err) {
       if (err.code === 'ENOENT' || err.code === 'ENOTDIR' ||
           (err.code === 'ERR_INVALID_ARG_VALUE' && file.includes('\0'))) return undefined;

@@ -8551,12 +8551,13 @@ const startCommand = (agent, event) => plainCommand(agent, event).replace('node'
 const strictCommand = (agent, event) => `${startCommand(agent, event)} ; exit $((2*!!($?-ne$true)))`;
 const COULD_NOT_RUN = 'GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository.';
 // Antigravity starts hooks in the folder of its hooks.json. A hook that fails lets the call through there, so the line itself refuses then:
-// with printf in sh, and with echo in cmd.exe, which has no printf and leaves the quotes as they are. The copy in the git folder is a part of its
-// own, because its command line before 1.5.8 lost the quotes of a hook on Windows, and the first part has none. So the check does not hear of the
-// copy, and the agent may not leave the branch itself. That is right here: where the other branch has no .agents, no hook can start at all.
+// with printf in sh, and with echo in cmd.exe, which has no printf and leaves the quotes as they are. An echo there leaves the error code of the
+// command before it, and Antigravity takes no answer that ends with one, so an exit follows. The copy in the git folder is a part of its own,
+// because Antigravity's command line before 1.5.8 lost the quotes of a hook on Windows, and the first part has none. So the check does not hear
+// of the copy, and the agent may not leave the branch itself. That is right here: where the other branch has no .agents, no hook can start at all.
 const ANTIGRAVITY_REFUSAL = `{"decision":"deny","reason":"${COULD_NOT_RUN}"}`;
-const antigravityCommand = (copy) => `node ../${HOOK_FILE} --agent antigravity --event pre ||${copy} printf '${ANTIGRAVITY_REFUSAL}' || echo ${ANTIGRAVITY_REFUSAL}`;
-const ANTIGRAVITY_COMMAND = antigravityCommand(` node -e "process.chdir('..');import(url.pathToFileURL(path.resolve((''+child_process.execSync('git rev-parse --git-common-dir')).trim(),'guards/deny-paths-hook.mjs')))" ${HOOK_FILE} --agent antigravity --event pre ||`);
+const OLD_ANTIGRAVITY_COMMAND = `node ../${HOOK_FILE} --agent antigravity --event pre || printf '${ANTIGRAVITY_REFUSAL}' || echo ${ANTIGRAVITY_REFUSAL}`;
+const ANTIGRAVITY_COMMAND = `${OLD_ANTIGRAVITY_COMMAND.replace('||', () => `|| node -e "process.chdir('..');import(url.pathToFileURL(path.resolve((''+child_process.execSync('git rev-parse --git-common-dir')).trim(),'guards/deny-paths-hook.mjs')))" ${HOOK_FILE} --agent antigravity --event pre ||`)} && exit 0`;
 
 // Every line a version of this tool has written for an agent. Only an entry that is one of these, whole, is ours.
 const OLD_CLAUDE_COMMANDS = [`node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/${HOOK_FILE}'))"`, `node "\${CLAUDE_PROJECT_DIR:-.}/${HOOK_FILE}" --agent claude --event pre`];
@@ -8565,7 +8566,7 @@ const ownCommands = (agent, below) => ({
   codex: [codexCommand(below), codexCommand(''), oldCodexCommand(below), oldCodexCommand(''), `node ${HOOK_FILE}`],
   gemini: [strictCommand('gemini'), strictCommand('gemini', 'post'), plainCommand('gemini'), plainCommand('gemini', 'post')],
   windsurf: [strictCommand('windsurf'), plainCommand('windsurf'), `node ${HOOK_FILE}`],
-  antigravity: [ANTIGRAVITY_COMMAND, antigravityCommand('')],
+  antigravity: [ANTIGRAVITY_COMMAND, OLD_ANTIGRAVITY_COMMAND],
 })[agent] || [startCommand(agent), plainCommand(agent), `node ${HOOK_FILE}`];
 
 const CLAUDE_MATCHER = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor|mcp__.*)$';

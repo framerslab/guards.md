@@ -327,7 +327,7 @@ await group(async () => {
   const today = read();
   const line = (agent, folder = '') => `node ${folder}.guards/deny-paths-hook.mjs --agent ${agent} --event pre`;
   const earlier = today.map((text, i) => (agents[i] === 'cline' ? [...text.split('\n').slice(0, 4), 'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre', ''].join('\n')
-    : text.replace(/ node -e [^|]*\|\|(?= printf)/, '').replace(/node -e .*?"( \.guards\/deny-paths-hook\.mjs --agent \w+ --event \w+)(?: ; exit [^"]*)?/g, 'node$1')));
+    : text.replace(/ node -e [^|]*\|\|(?= printf)/, '').replace(' && exit 0"', '"').replace(/node -e .*?"( \.guards\/deny-paths-hook\.mjs --agent \w+ --event \w+)(?: ; exit [^"]*)?/g, 'node$1')));
   const back = () => files.forEach((rel, i) => p.put(rel, earlier[i]));
   is('their lines are others than those of 1.5.1', today.every((text, i) => text !== earlier[i]) && [`"command": "${line('gemini')}"`, `"command": "${line('windsurf')}"`, 'exec node', `"command": "${line('cursor')}"`, `"powershell": "${line('copilot')}"`, `"command": "${line('antigravity', '../')} || printf '{`].every((text, i) => earlier[i].includes(text)), earlier.join('\n'));
   back();

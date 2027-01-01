@@ -28,6 +28,7 @@ One call can belong to two names. `gh release create v1.2.0` belongs to `publish
 
 - [What goes through](#what-goes-through)
 - [How a command is read](#how-a-command-is-read)
+- [Scripts of the project](#scripts-of-the-project)
 - [How a request to a web address is read](#how-a-request-to-a-web-address-is-read)
 - [How a tool is read](#how-a-tool-is-read)
 - The names: [`publish_package`](#publish_package), [`push_code`](#push_code), [`deploy`](#deploy), [`delete_data`](#delete_data), [`delete_files`](#delete_files), [`spend_money`](#spend_money), [`post_public`](#post_public), [`send_email`](#send_email), [`send_message`](#send_message)
@@ -83,6 +84,18 @@ The specification says [how a pattern is compared](../SPEC.md#patterns-1). Where
 - A dry run lets a command go through only when the last column of its table names the flag. The last word on it counts, so `--dry-run --no-dry-run`, `--dry-run=false` and `--dry-run=none` are real runs. For npm and pnpm `--dry-run false` is one too. Behind `--` a flag doesn't count.
 
 In the tables, `a / b` means one or the other, `*` is any text, and `…` stands for any words in between.
+
+## Scripts of the project
+
+Where a command starts a script of the project, the check opens it and judges the commands in it:
+
+| Started with | What is read |
+| --- | --- |
+| `npm run release`, `npm test`, and the same with pnpm, yarn and bun | that script in `package.json`, with its `pre` and `post` scripts |
+| `make deploy`, `just deploy` | that target in the `Makefile` or `justfile`, with the targets it needs |
+| `./release.sh`, `sh release.sh`, `source release.sh` | the shell script |
+
+Which of the commands in it will run is not worked out. A script with `npm publish` behind an `if` counts as one that publishes. The answer names both: `npm run release`, which runs `npm publish`.
 
 ## How a request to a web address is read
 
@@ -420,16 +433,21 @@ A tool that runs SQL counts when the SQL deletes.
 
 ## delete_files
 
-Agents delete files all day, and git can bring most of them back. So this name covers only what git can't bring back:
+Agents delete files all day, and git can bring most of them back. So this name covers only what git can't bring back. The check asks git what it has:
 
 | What is deleted | For example |
 | --- | --- |
 | Anything outside the project, except in a temporary folder | `rm -rf ~/Documents` |
 | The project's own folder, or its `.git` | `rm -rf .`, `rm -rf .git` |
-| A folder or a pattern in the project that holds files git has no copy of | `git clean -fd` |
-| Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore .`, `git stash drop` |
+| A folder or a pattern in the project, when it holds a file git has no copy of | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
+| Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git stash drop` |
 
-Files that are committed and unchanged can go, and so can a temporary folder such as `/tmp/example`.
+These go through:
+
+- files that are committed and unchanged
+- one file in the project that is deleted by its own name, such as `rm notes.txt`
+- what a build makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
+- a temporary folder, such as `/tmp/example`
 
 Tools:
 
@@ -670,9 +688,12 @@ The check reads commands up to 12 deep in one another, and up to 24 that start o
 | --- | --- |
 | `deny`, and `npm publish` | ``GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.`` |
 | `ask`, and somebody can be asked | ``GUARDS.md actions.publish_package asks you first: `npm publish`.`` |
+| `deny`, and a script that runs it | ``GUARDS.md actions.publish_package refused `npm run release`, which runs `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.`` |
 | `ask`, and nobody can be asked | ``GUARDS.md actions.publish_package refused `npm publish`: a person has to say yes, and nobody can be asked here. Leave it to a person, do not look for another way, and go on with the rest.`` |
 
 A command or a tool is shown with at most 120 characters, and keys and passwords are taken out of it. A question about a tool also names the fields of the call.
+
+Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show a question, so there `ask` asks. In every other agent it refuses. With `GUARDS_NON_INTERACTIVE=1` in the environment it refuses everywhere. Set that where nobody watches.
 
 ## What we have checked in the programs themselves
 

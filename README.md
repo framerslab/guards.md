@@ -145,9 +145,10 @@ $ npm publish
 GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.
 ```
 
-- **`deny`** refuses the call. **`ask`** holds it until you have said yes to this one call. Where the agent has no way to ask, or nobody is there to answer, `ask` refuses.
+- **`deny`** refuses the call. **`ask`** holds it until you have said yes to this one call. Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show that question. In Codex, OpenCode and every other agent `ask` refuses.
 - **Nine names** are known: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email` and `send_message`. For anything else you write a rule of your own, with the commands or the tools it covers.
-- **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents` or `git reset --hard`.
+- **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents`, or `git reset --hard` while there are changes that are not committed.
+- **Scripts of the project are read.** `npm run release`, `make deploy` and `./release.sh` are refused when a command in them is covered.
 - **What goes through:** reading, dry runs and plans (`npm publish --dry-run`, `terraform plan`), a command that no name covers, and a program that does something else than its name says.
 - **Who applies the rules:** in version 1.6.0 the check that `npx guards-md init --hooks` sets up. The libraries for the other languages follow.
 - **With an older check in the project,** run `npx guards-md@latest sync` before you write the first rule. An older check doesn't know `"1.1"` and refuses every call.
@@ -358,7 +359,7 @@ repos:
 
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
-- **[268 shared test cases](./conformance/guards-md-v1/fixtures.json)** cover different parts of the format. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text also run the cases for running answers. Two cases test the converter alone.
+- **[228 shared test cases](./conformance/guards-md-v1/fixtures.json)** cover different parts of the format. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text also run the cases for running answers. Two cases test the converter alone.
 
 Programs that close files test the actual calls they cover separately. [Section 6 of the specification](./SPEC.md#6-saying-that-a-program-follows-this) explains what each program can claim.
 

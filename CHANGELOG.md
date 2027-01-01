@@ -17,7 +17,9 @@ actions:
 ```
 
 - **Nine names** have a meaning: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email` and `send_message`. Each stands for a list of commands, web addresses and tools, all of them in [docs/actions.md](./docs/actions.md).
-- **`deny`** refuses the call, and **`ask`** holds it until a person has said yes to this one call. Where nobody can be asked, `ask` refuses. The rules hold with the prompts off too.
+- **`deny`** refuses the call, and **`ask`** holds it until a person has said yes to this one call. Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show that question. In every other agent `ask` refuses. The rules hold with the prompts off too.
+- **Scripts of the project are read:** a script in `package.json`, a target of a `Makefile` or a `justfile`, and a shell script. `npm run release` is refused when it runs `npm publish`.
+- **`delete_files`** asks git what it has. `rm -rf src/old` goes through when everything in it is committed, and is refused when a file in it is not.
 - **Rules of your own** take patterns for commands and tools: `commands: ["prisma migrate deploy"]`, `tools: ["*refund_order"]`.
 - **Reading, dry runs and plans go through**, and so does a text that only speaks of a command, such as `echo npm publish`.
 - **The check that `npx guards-md init --hooks` sets up applies the rules.** The libraries for the other languages follow.

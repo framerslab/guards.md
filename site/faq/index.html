@@ -91,7 +91,7 @@
             "name": "Can my agent publish and deploy?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. npm publish, git push and cloud tools use their own login, and the check lets them run unless GUARDS.md says otherwise. A program may load .env, as in node --env-file=.env publish.mjs. cat .env and node --env-file=.env -p process.env are refused. A script that is given a token can still print it. How to set it up"
+              "text": "Yes. npm publish, git push and cloud tools use their own login, and the check lets them run unless GUARDS.md says otherwise. npm itself may ask for your second factor at npm publish. A program may load .env, as in node --env-file=.env publish.mjs. cat .env and node --env-file=.env -p process.env are refused. A script that is given a token can still print it. How to set it up"
             }
           },
           {
@@ -381,7 +381,7 @@
         </article>
         <article id="publish" class="faq-item">
           <h2>Can my agent publish and deploy?</h2>
-          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login, and the check lets them run unless GUARDS.md says otherwise. A program may load <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. <code>cat .env</code> and <code>node <span class="nb">--env-file=.env</span> <span class="nb">-p</span> process.env</code> are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
+          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login, and the check lets them run unless GUARDS.md says otherwise. npm itself may ask for your second factor at <code>npm publish</code>. A program may load <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. <code>cat .env</code> and <code>node <span class="nb">--env-file=.env</span> <span class="nb">-p</span> process.env</code> are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
         </article>
         <article id="ask" class="faq-item">
           <h2>Can it ask me before the agent publishes or deploys?</h2>

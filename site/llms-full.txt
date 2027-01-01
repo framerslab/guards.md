@@ -333,7 +333,7 @@ The list is about files, and it does not make the agent careful. It can still de
 
 The check looks for closed files in a command. `npm publish`, `gh release create` and `git push` name none, so the check lets them run, and they use your login. If you want to say yes each time, have the agent ask you first.
 
-- **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `gh release create` or `git push`. At `npm publish`, npm asks for your second factor unless your token may skip it. In npm 12 the agent can run `npm stage publish`, and you release that version yourself with `npm stage approve`.
+- **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `gh release create` or `git push`. At `npm publish`, npm may ask for your second factor. In npm 12 the agent can run `npm stage publish`, which does not ask for it, and you release that version yourself with `npm stage approve`.
 - **With the login files closed.** npm keeps its token in `~/.npmrc`, and the list from the installer does not close that file. `npx guards-md init --hooks --preset publishing` writes a list that closes `.npmrc`, `.aws`, `.ssh` and `.config/gh` as well, and asks you before the agent publishes or deploys. The tools use their logins with it too. [Open it in the editor](https://www.guards.md/editor/?template=publishing)
 - **With a token in .env.** `node --env-file=.env publish.mjs` and `docker compose --env-file .env up` run, and so does a script in `package.json` that loads the file. `npx dotenv -e .env -- npm publish` is refused on the command line, so put it into such a script. `source .env` is refused, because the rest of the line could print a value with `echo`.
 - **With every token open to the agent.** If you want the agent to read your tokens and use them itself, run `npx guards-md init --hooks --preset yolo`, or start from the example [True YOLO mode](https://www.guards.md/editor/?template=yolo) in the editor. The list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`. With `--git` it also refuses a commit that holds a key.
@@ -2114,7 +2114,7 @@ Yes, in the agents we have tested. Turning permission prompts off does not turn 
 
 ### Can my agent publish and deploy?
 
-Yes. `npm publish`, `git push` and cloud tools use their own login, and the check lets them run unless GUARDS.md says otherwise. A program may load `.env`, as in `node --env-file=.env publish.mjs`. `cat .env` and `node --env-file=.env -p process.env` are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
+Yes. `npm publish`, `git push` and cloud tools use their own login, and the check lets them run unless GUARDS.md says otherwise. npm itself may ask for your second factor at `npm publish`. A program may load `.env`, as in `node --env-file=.env publish.mjs`. `cat .env` and `node --env-file=.env -p process.env` are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
 
 ### Can it ask me before the agent publishes or deploys?
 

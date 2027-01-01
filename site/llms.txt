@@ -32,6 +32,7 @@ The hook checks calls before they run, even with permission prompts off. It cann
 ## For your own app
 
 - [Secrets in streamed replies](https://www.guards.md/redaction/): take keys and passwords out of a model's answer while it is being written
+- [Set up GUARDS.md](https://www.guards.md/docs/): coding agents, rules for actions, MCP servers, your own app and CI, step by step
 - [Packages](https://www.guards.md/packages/): JavaScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++ and Elixir
 - [Run it yourself](https://www.guards.md/self-host/): the site, the web API and the MCP server
 

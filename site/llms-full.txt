@@ -1814,6 +1814,413 @@ See whether the file is valid, whether a path is closed, and what happens to a t
 
 ---
 
+Page: https://www.guards.md/docs/
+
+## Set up GUARDS.md
+
+GUARDS.md is one file in your repository. It says what an AI agent may not do, which files stay closed, and what happens to keys and personal data. This page puts it into your coding agents, in front of your MCP servers and into your own app, and shows at each step how to see that it works.
+
+### Contents
+
+- Set up your coding agent
+- Say what an agent may not do
+- Check that it works
+- Close the files to scripts too
+- Put GUARDS.md in front of your MCP servers
+- Check what reaches the server and your agent
+- Use GUARDS.md in your JavaScript app
+- Use GUARDS.md in Python
+- Use GUARDS.md in Go
+- Share the check with your team
+- Check pull requests in GitHub Actions
+- Run both checks from the command line
+- Check staged files before a commit
+- Update the hooks
+- Remove the hooks and wrappers
+- When something doesn’t work
+- What the check doesn’t stop
+
+### Set up your coding agent
+
+Run this at the top of your repository. It needs Node 18 or newer and asks nothing. Add `--dry-run` to see first what it would write.
+
+```
+npx guards-md init --hooks
+```
+
+It writes `GUARDS.md`, puts a short note into `AGENTS.md`, and sets up Claude Code, Codex and OpenCode, and the other agents it finds on your computer, such as Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline.
+
+**Codex needs one step from you.** Start `codex` in the folder, trust the project, and approve the hook in `/hooks`. Until then Codex skips it. [What each agent needs](https://www.guards.md/agents/)
+
+### Say what an agent may not do
+
+The rules stand at the top of `GUARDS.md`, between two lines of `---`. `deny` refuses at once. `ask` waits for your yes, and refuses where nobody can be asked.
+
+```
+---
+guards_spec: "1.1"
+actions:
+  publish_package: deny
+  delete_data: deny
+  delete_files: deny
+  push_code: ask
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+---
+```
+
+There are nine names for actions: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email` and `send_message`. [All about rules for actions](https://www.guards.md/spec/#rules-for-actions-1-1)
+
+Change the file yourself, then renew the agents' settings:
+
+```
+npx guards-md sync
+```
+
+### Check that it works
+
+`doctor` asks the installed hook about two files and tells you what is missing.
+
+```
+npx guards-md doctor
+```
+
+In your agent, ask it to run `npm publish` or `cat .env`. This is what it gets back:
+
+```
+GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.
+
+GUARDS.md deny_paths blocked Bash on ".env" (matched ".env")
+```
+
+### Close the files to scripts too
+
+The hook reads what the agent asks for. A script that the agent runs can still open a closed file. In Claude Code and Codex a second command puts the same list into the sandbox that both of them have.
+
+```
+npx guards-md lock
+```
+
+For the lock, start Codex with `codex -a never`. With `--yolo` Codex turns its sandbox off, and the lock does nothing.
+
+### Put GUARDS.md in front of your MCP servers
+
+An MCP server runs tools for your agent. It can open files on its own. If your agent starts the server on your machine, you can put `mcp-guards` between them to check each call and filter the reply.
+
+In the folder with `.mcp.json`, preview the changes first. This leaves the file alone.
+
+```
+npx mcp-guards wrap-config .mcp.json --dry-run
+```
+
+Look for your server after `[dry-run] Would be wrapped`. If you see `Left as it is`, read the reason beside it. A server you reach through a URL alone has no local command to wrap.
+
+```
+npx mcp-guards wrap-config .mcp.json
+```
+
+You should see `Wrapped in` followed by the file path and your server names. In `.mcp.json`, `command` becomes `npx`. Your original command and its arguments follow `--` in `args`. For example, a server that ran `node files.mjs` now has these settings.
+
+```
+"files": {
+  "command": "npx",
+  "args": ["-y", "mcp-guards@1.6.0", "--", "node", "files.mjs"]
+}
+```
+
+The preview hides values under `env` and `headers`. They stay in the file.
+
+### Check what reaches the server and your agent
+
+The wrapper refuses calls that name a file under `deny_paths` or match an action you set to `deny`. It also refuses `ask` because it cannot ask you for approval. By default, it removes API keys, passwords and personal data it recognises from replies.
+
+Try this in a scratch folder with a local file server. Save these lines as `GUARDS.md` in the folder where the server starts. You can use the same file for the app examples below.
+
+```
+---
+guards_spec: "1.0"
+deny_paths:
+  - "ledger.csv"
+---
+```
+
+Put `Contact alex@shop.test` in `contacts.txt`. Start the server through the updated configuration. Ask your agent to use the server to read `ledger.csv`, then `contacts.txt`. You do not need to create `ledger.csv`.
+
+```
+GUARDS.md deny_paths blocked MCP tool "read_file" on "ledger.csv"
+Contact [EMAIL]
+```
+
+If the first call reaches the server, check `mode` in `GUARDS.md`. With `mode: dry-run`, the wrapper reports the match and lets the call through. The sample uses the default, `enforce`.
+
+```
+npx mcp-guards wrap-config .mcp.json --off
+```
+
+To remove the wrapper, run this in the same folder. Look for `Start without mcp-guards again` and your server name. If a hand edited entry stays wrapped, check its `command` and `args`. The command only undoes the format it writes.
+
+### Use GUARDS.md in your JavaScript app
+
+Save the sample GUARDS.md in an empty folder. With Node 18 or newer, install the library there. You can run this example without a model or an API key.
+
+```
+npm install guards-sdk
+```
+
+Send `prompt.text` to the model only if `prompt.allowed` is true. Pass the whole reply stream through `guardStream`. When the model requests a tool, wait for all its arguments and check them before you run it.
+
+```
+import { readFileSync } from 'node:fs';
+import { createGuardPipeline, parseGuardsFile } from 'guards-sdk';
+
+const policy = parseGuardsFile(readFileSync('GUARDS.md', 'utf8'));
+const guard = createGuardPipeline({ policy });
+
+const prompt = guard.guardInput('Contact alex@shop.test');
+if (!prompt.allowed) throw new Error(prompt.reasonCode);
+console.log(prompt.text);
+
+const chunks = [
+  'sk-' + 'proj-' + '9K8mN7pQ6rS5tU4v',
+  'W3xY2zA1bC0dE9fG8hJ7kL6m',
+];
+for await (const piece of guard.guardStream(chunks)) {
+  process.stdout.write(piece);
+}
+console.log();
+
+const call = guard.guardToolCall({
+  toolName: 'read_file',
+  args: { path: 'ledger.csv' },
+});
+if (call.allowed) {
+  const file = readFileSync(call.args.path);
+  console.log(file.length, 'bytes');
+} else {
+  console.log(call.reasonCode);
+}
+```
+
+```
+Contact [EMAIL]
+[OPENAI_KEY_REDACTED]
+GUARDS_DENY_PATH
+```
+
+The email address disappears from the prompt. The answer contains a made up key split across two pieces. Filtering each piece separately can miss it. The last line tells you the check stopped the read before the file opened.
+
+For action rules, use `guards_spec: "1.1"` and put rules such as `publish_package: deny` under `actions`. The coding agent hook, `mcp-guards` and `guardToolCall` in `guards-sdk` apply them. For `ask`, your app must get approval before it runs the tool.
+
+In version 1.6.0, the other language libraries do not yet apply action rules. They reject files marked `"1.1"`. Use the `"1.0"` sample for Python and Go.
+
+### Use GUARDS.md in Python
+
+Install the package for Python 3.9 or newer. Run the example from the folder with the sample GUARDS.md. If Python cannot find the file, check your current folder.
+
+```
+pip install guards-md==1.6.0
+```
+
+```
+from pathlib import Path
+from guards_md import (
+    guard_stream, match_deny_path, parse_guards_policy, redact_one_pass,
+)
+
+policy = parse_guards_policy(Path("GUARDS.md").read_text(encoding="utf-8"))
+print(redact_one_pass("Contact alex@shop.test", policy))
+chunks = ["sk-" + "proj-" + "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
+print("".join(guard_stream(chunks, policy=policy)))
+
+if match_deny_path("ledger.csv", policy["piiRedaction"]["denyPaths"]):
+    print("ledger.csv: blocked")
+```
+
+Use `redact_one_pass` for a complete prompt and `guard_stream` for the reply. If `match_deny_path` returns `True`, stop before you call the tool.
+
+```
+Contact [EMAIL]
+[OPENAI_KEY_REDACTED]
+ledger.csv: blocked
+```
+
+### Use GUARDS.md in Go
+
+Use Go 1.22 or newer. In a new folder, save the sample GUARDS.md and run `go mod init example`. Skip that command if you already have a Go module.
+
+```
+go get guards.md@v1.6.0
+```
+
+```
+package main
+
+import (
+    "fmt"
+    "log"
+
+    "guards.md"
+)
+
+func main() {
+    policy, err := guards.LoadPolicy(".")
+    if err != nil {
+        log.Fatal(err)
+    }
+    opts := guards.StreamOptionsFromPolicy(policy)
+    fmt.Println(guards.RedactWithOptions("Contact alex@shop.test", opts))
+
+    stream := guards.NewStreamRedactor(opts)
+    fmt.Print(stream.Push("sk-" + "proj-" + "9K8mN7pQ6rS5tU4v"))
+    fmt.Print(stream.Push("W3xY2zA1bC0dE9fG8hJ7kL6m"))
+    fmt.Println(stream.Flush())
+
+    if guards.MatchDenyPath("ledger.csv", policy.PIIRedaction.DenyPaths) {
+        fmt.Println("ledger.csv: blocked")
+    }
+}
+```
+
+Pass each piece of the answer to `Push`. If the last part is missing, check that you print what `Flush` returns when the stream ends. Stop before opening the file if `MatchDenyPath` returns `true`.
+
+```
+Contact [EMAIL]
+[OPENAI_KEY_REDACTED]
+ledger.csv: blocked
+```
+
+For other languages, see the [install commands and examples](https://www.guards.md/packages/).
+
+### Share the check with your team
+
+Commit `GUARDS.md`, `AGENTS.md`, the `.guards/` folder and the agent files the installer lists under `Written in`. Check existing settings for anything private before you share them.
+
+For Claude Code and Codex, include `.claude/settings.json` and `.codex/hooks.json`. For OpenCode, include `.opencode/package.json` and `.opencode/plugins/guards-md-deny-paths.js`.
+
+Everyone who pulls those files gets the check. Each computer needs Node 18 or newer. From the top of the repository, run this on each computer.
+
+```
+npx guards-md doctor
+```
+
+Look for `Check: works` and your agent under `Set up`. Even if the first line says `OK`, read the Codex line. If it says `NOT APPROVED`, Codex skips the check and `codex exec` gives no warning.
+
+Each Codex user needs to start `codex` at the top of the repository, trust the folder and approve the hook once in `/hooks`. In the ChatGPT app, choose **Trust folder**, then **Review hooks**. The app and the command line share that approval.
+
+If you switch to a branch that predates the check, Codex refuses every call with `PreToolUse hook failed`. Open a terminal and switch back to a branch that has the check.
+
+### Check pull requests in GitHub Actions
+
+Add this workflow to check every `GUARDS.md` file on each pull request. If your workflow already checks out the repository and sets up Node, copy just the last step.
+
+```
+name: GUARDS.md
+on: [pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  guards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: framerslab/guards.md@v1
+```
+
+Open the run summary on a pull request. The `guards` job passes when all the files are valid. A misspelled setting fails the job. You still need the agent hooks to block actions while you work.
+
+### Run both checks from the command line
+
+Run these commands from the top of the repository, on your computer or in CI. Each exits with code 1 on failure. Neither changes files.
+
+```
+npx guards-md check
+```
+
+With one valid file, you see `PASS: Verified 1 GUARDS.md file(s)`. If you see `FAIL` and `Unknown key "deny_path"`, change the name to `deny_paths` on the line shown.
+
+A valid file can still be newer than your agent settings. Check that the installed hooks and settings match your rules.
+
+```
+npx guards-md sync --check
+```
+
+Look for `GUARDS.md sync check PASS`. If you see a message like `GUARDS.md sync check FAIL: 2 file(s) out of sync`, run `npx guards-md sync` on your computer and commit the updated files.
+
+### Check staged files before a commit
+
+To stop a commit that includes a secret or a file listed in `deny_paths`, run this once in each clone. Git keeps the hooks in `.git/hooks/`, so your teammates need to run it too.
+
+```
+npx guards-md install-hooks --agent git
+```
+
+You should see `GUARDS.md is set up for git commits.` If you used `--git` with `init --hooks`, you already have these hooks.
+
+If your team already uses the pre-commit framework, use its configuration instead. If you have a `repos` list, add the entry to that list.
+
+```
+repos:
+  - repo: https://github.com/framerslab/guards.md
+    rev: v1.6.0
+    hooks:
+      - id: guards-md-check
+      - id: guards-md-pre-commit
+      - id: guards-md-commit-msg
+        stages: [commit-msg]
+```
+
+The Git hook stays quiet when staged files pass. If you stage a closed file, you see `GUARDS.md pre-commit blocked 1 violation(s)` and the path. For example, `private.txt: staged file path matches GUARDS.md deny_paths` means you need to unstage `private.txt` before you try again.
+
+### Update the hooks
+
+Update older hooks before you add `guards_spec: "1.1"` and `actions` to `GUARDS.md`.
+
+```
+npx guards-md@latest sync
+```
+
+You see a list starting with `Synced` or the message `Everything was in place already, so nothing was written.` Commit any updates. If the command that starts the hook changed, each Codex user must approve it again in `/hooks`.
+
+### Remove the hooks and wrappers
+
+Run this at the top of the repository to remove the hooks, settings and MCP wrappers that the installer added. Your own settings and `GUARDS.md` stay in place.
+
+```
+npx guards-md uninstall
+```
+
+Look for `GUARDS.md itself is kept.` If the command exits with code 1, review the items it names. It could not remove them.
+
+### When something doesn’t work
+
+Start with `npx guards-md doctor` at the top of your repository. Look for your agent’s name and any warning next to it.
+
+| What you see | Why | What to do |
+| `Set up: no agent` | No agent has a hook to read your rules. | Run `npx guards-md init --hooks`. |
+| `Codex: NOT APPROVED` | Codex has the hook but skips it until you approve it. | Start `codex`, trust the folder and approve the check in `/hooks`. |
+| `Codex: NO CHECK` | The file `.codex/hooks.json` is missing. | Run `npx guards-md sync` to restore it. Approve the hook again if prompted. |
+| Claude Code or Gemini CLI skips the check in a subfolder. | The agent started below the folder with the hook settings. | Restart the agent at the top of the repository. |
+| The agent says what it would refuse, then runs the command. | Your file says `mode: dry-run`. | Set `mode: enforce` in `GUARDS.md` and run `npx guards-md sync`. |
+| Codex refuses a push without asking. | In Codex, `push_code: ask` refuses the call. | For a prompt, use Claude Code, GitHub Copilot, Gemini CLI or Antigravity with someone there to answer. |
+| The agent can still publish a package. | Your file has no rule for publishing. | With `guards_spec: "1.1"`, add `publish_package: deny` under `actions`. |
+| `Lock: off` | A script can still open files on your list. | For Claude Code or Codex, run `npx guards-md lock`. Start Codex with `codex -a never` to keep its sandbox on. |
+
+### What the check doesn’t stop
+
+The hook checks the commands and file paths your agent passes to a tool. It can miss actions inside a JavaScript or Python script. Without a sandbox lock, a program that archives a whole folder can include files on your `deny_paths` list.
+
+As the [FAQ on limits](https://www.guards.md/faq/#limits) explains, your agent can still read keys from environment variables. To redact names in ordinary text or personal details in clinical notes, you need a separate tool that can recognize them.
+
+---
+
 Page: https://www.guards.md/packages/
 
 ## AI guardrails libraries for ten languages

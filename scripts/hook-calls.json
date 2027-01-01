@@ -1019,7 +1019,10 @@
       "ls && (find . -name '.env') 2>&1 | sort | xargs cat",
       "(git ls-files -o) 2>&1 | xargs cat",
       "(printf '.env\\n') 2>&1 | while read f; do cat \"$f\"; done",
-      "(echo 'print(open(\".env\").read())') 2>&1 | python3"
+      "(echo 'print(open(\".env\").read())') 2>&1 | python3",
+      "{ exit; } > nosuch/x; cat .env",
+      "{ exit; } 2> nosuch/x; cat .env",
+      "if exit; then echo a; fi > nosuch/x; cat .env"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",

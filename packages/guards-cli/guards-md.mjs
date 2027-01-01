@@ -3041,7 +3041,7 @@ function runHookRuntime(deps) {
       } else {
         value = runLists(node.body, runs, calm);
       }
-      if (node.is === '(') gone = wasGone; // it leaves the brackets, no more
+      if (node.is === '(' || node.redirect) gone = wasGone; // ( exit ) leaves the brackets, no more, and { exit; } > nosuch/x does not even start
       if (node.redirect) {
         pass(node.redirect, false);
         if (!isQuiet(node.redirect)) stirred = true;

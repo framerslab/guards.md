@@ -1816,7 +1816,7 @@ actions:
             </tbody>
           </table>
         </div>
-        <p>It looks at <code class="nb">rm</code>, <code class="nb">rmdir</code>, <code class="nb">unlink</code>, <code class="nb">shred</code>, <code class="nb">srm</code>, <code class="nb">rimraf</code>, <code class="nb">del</code>, <code class="nb">erase</code>, <code class="nb">rd</code> and <code class="nb">Remove-Item</code>, at <code class="nb">find</code> with <code class="nb">-delete</code>, with <code class="nb">-exec rm</code> or with <code class="nb">xargs rm</code> behind it, and at <code class="nb">git clean</code>, <code class="nb">reset</code>, <code class="nb">switch</code>, <code class="nb">checkout</code>, <code class="nb">restore</code> and <code class="nb">stash</code>. In a project without git every folder and every pattern counts, apart from what a build makes again.</p>
+        <p>It looks at <code class="nb">rm</code>, <code class="nb">rmdir</code>, <code class="nb">unlink</code>, <code class="nb">shred</code>, <code class="nb">srm</code>, <code class="nb">rimraf</code>, <code class="nb">del</code>, <code class="nb">erase</code>, <code class="nb">rd</code> and <code class="nb">Remove-Item</code>, at <code class="nb">find</code> with <code class="nb">-delete</code>, with <code class="nb">-exec rm</code>, <code class="nb">-exec sh -c 'rm &quot;$1&quot;'</code> or <code class="nb">xargs rm</code> behind it, and at <code class="nb">git clean</code>, <code class="nb">reset</code>, <code class="nb">switch</code>, <code class="nb">checkout</code>, <code class="nb">restore</code> and <code class="nb">stash</code>. In a project without git every folder and every pattern counts, apart from what a build makes again.</p>
         <p>These go through:</p>
         <ul class="plain-list">
           <li>files that are committed and unchanged</li>
@@ -1826,7 +1826,7 @@ actions:
           <li>what other commands take away: <code class="nb">&gt; notes.txt</code> and <code class="nb">truncate</code> empty a file, <code class="nb">mv</code> moves it, <code class="nb">rsync --delete</code> and <code class="nb">git branch -D</code> delete</li>
         </ul>
         <p><strong>Files that git ignores count as build output and go through.</strong> So does <code class="nb">data/app.db</code> when <code class="nb">.gitignore</code> names it: put it into <code class="nb">deny_paths</code> if no agent may delete it. Only <code class="nb">git clean -x</code> is asked about ignored files too. <code class="nb">git clean -X</code> takes nothing but ignored files, and goes through.</p>
-        <p>Tools. They are known by their name alone, so such a tool counts for every file, also for one that git has:</p>
+        <p>Tools. In a project the check looks at the file that the tool names, as it does for <code class="nb">rm</code>. A tool that names none counts always. In the library, which has no project to look at, it counts for every file:</p>
         <div class="table-scroll">
           <table role="table" class="ruled-table stack-table labels-above">
             <thead role="rowgroup">

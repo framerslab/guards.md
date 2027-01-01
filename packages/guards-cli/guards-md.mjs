@@ -6546,8 +6546,9 @@ const ownCommands = (agent, below) => ({
 })[agent] || [plainCommand(agent), `node ${HOOK_FILE}`];
 
 const CLAUDE_MATCHER = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor|mcp__.*)$';
-// Codex names an MCP tool mcp__server__tool. A person's approval holds for one matcher, so an entry that is there keeps its own.
+// Codex names an MCP tool mcp__server__tool. Through 1.3.2 our matcher left those tools out.
 const CODEX_MATCHER = '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command|mcp__.*)$';
+const OLD_CODEX_MATCHER = CODEX_MATCHER.replace('|mcp__.*', '');
 // What earlier versions wrote there. Any other matcher is the user's.
 const OLD_CLAUDE_MATCHERS = [
   '^(Read|Edit|MultiEdit|Write|NotebookEdit)$',
@@ -6559,7 +6560,7 @@ const OLD_CLAUDE_MATCHERS = [
 // An action of a project may name any tool (actions.<name>.tools). Claude Code and Codex start the check only for the tools their matcher
 // names, so then it is every tool. An entry with a matcher of the user's own stays as it is.
 const EVERY_TOOL = '*';
-const OUR_CODEX_MATCHERS = [CODEX_MATCHER, CODEX_MATCHER.replace('|mcp__.*', '')]; // the second until 1.3.2
+const OUR_CODEX_MATCHERS = [CODEX_MATCHER, OLD_CODEX_MATCHER];
 const actionsNameTools = (policy) => Object.values(policy?.actions || {}).some((rule) => Array.isArray(rule?.tools) && rule.tools.length > 0);
 
 // Whose entry it is: 'ours', 'theirs' for a line of the user's that starts this folder's hook in its own way, or '' for
@@ -7628,13 +7629,13 @@ const PLANS = {
       const hooks = at(settings, 'hooks', 'object');
       const groups = at(hooks, 'PreToolUse', 'list');
       const command = codexCommand(ctx.below);
-      // A person's approval in Codex holds for exactly this entry. While what 1.3.2 wrote still works, sync leaves it alone.
-      // Only an action that names tools changes it: the hook then has to start for them too, and sync says that it needs a new approval.
+      // A person's approval holds for this entry. Renew it only when an action needs a wider matcher.
+      const oldMatchers = ctx.everyTool ? OUR_CODEX_MATCHERS : ctx.hasActions ? [OLD_CODEX_MATCHER] : [];
       const ours = groups.filter((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => h?.command === command));
-      if (ctx.refresh && ours.length > 0 && !(ctx.everyTool && ours.some((g) => OUR_CODEX_MATCHERS.includes(g.matcher)))) return settings;
+      if (ctx.refresh && ours.length > 0 && !ours.some((g) => oldMatchers.includes(g.matcher))) return settings;
       // onFailure: a hook that cannot start refuses the call too (Codex 0.175; older ones skip the key).
       const hook = { type: 'command', command, commandWindows: codexWindowsCommand(ctx.below, ctx.inGit), onFailure: 'block' };
-      return { ...settings, hooks: { ...hooks, PreToolUse: withOurHook(groups, whose, { ...(ctx.everyTool ? { matcher: EVERY_TOOL, oldMatchers: OUR_CODEX_MATCHERS } : { matcher: CODEX_MATCHER }), hook }) } };
+      return { ...settings, hooks: { ...hooks, PreToolUse: withOurHook(groups, whose, { matcher: ctx.everyTool ? EVERY_TOOL : CODEX_MATCHER, oldMatchers, hook }) } };
     });
   },
   opencode(ctx) {
@@ -8275,6 +8276,7 @@ function applyHooksInstallation(args, opts = {}) {
     // With mode: dry-run, or tool_call off or flag, no listed file is closed, so no agent gets a rule or an ignore line for one.
     closed: dryPolicy ? [] : denyPaths,
     listed: denyPaths,
+    hasActions: Object.keys(policy.actions || {}).length > 0,
     everyTool: actionsNameTools(policy),
   };
 
@@ -9024,6 +9026,12 @@ function cmdDoctor(args) {
       }
     }
     if (agent === 'codex' && present.length > 0) note = `Doctor cannot see whether the hook is approved. ${CODEX_APPROVAL}`;
+    if (agent === 'codex' && configured && Object.keys(tree.rootPolicy?.actions || {}).length > 0) {
+      const groups = openSettings(path.join(dir, relFiles[0])).value.hooks?.PreToolUse;
+      if (Array.isArray(groups) && groups.some((g) => g?.matcher === OLD_CODEX_MATCHER && Array.isArray(g.hooks) && g.hooks.some((h) => whoseHook(h, agent, dir, below) === 'ours'))) {
+        note = `the old matcher skips MCP tools. Run npx guards-md sync and approve the updated hook. ${note}`;
+      }
+    }
     if ((agent === 'claude' || agent === 'codex') && configured && actionsNameTools(tree.rootPolicy) && !startsForEveryTool(agent, dir, below)) note = `an action in GUARDS.md names tools, and this agent does not start the check for all of them. To change that: npx guards-md sync${note ? `. ${note}` : ''}`;
     return { agent, configured, files: present, ...(note ? { note } : {}) };
   });

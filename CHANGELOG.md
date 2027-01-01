@@ -14,7 +14,7 @@ The check reads the commands an agent asks for, so a script that the agent write
 - `.env.example` and other templates stay open, and so do the public certificates that `pip` and others bring along. A second name for a listed file is shut, and so is what a listed link leads to, and the copies that VS Code, Cursor and Claude Code keep of your files.
 - It names what it can't close: a listed file that is committed, since `git show` prints git's own copy, and, on a Mac, a file that opens in a copy of its whole folder.
 - No command can make, change, move or delete a listed file. Where a package comes with a `.env` of its own, or a Python virtualenv is called `.env`, it says so beforehand.
-- With the lock on, the check refuses a `git switch` that would change settings of the agent or of the editor. The sandbox keeps those as they are, and git would leave the old file there and say that it worked.
+- With the lock on, the check refuses a `git switch`, a merge or a rebase that would change files of the agent or of the editor which the sandbox keeps as they are. Git would leave the old file there and say that it worked, or stop half way.
 - If your own Codex settings choose a permission profile, the lock is built on it, so your rules go on counting.
 - `sync` keeps it in line with the list, `doctor` says whether it is on and in order, `lock --off` and `uninstall` give the settings files back as they were.
 - Where it cannot work it writes nothing and says why: Claude Code on Windows itself, Linux without `bubblewrap` and `socat`, a settings file that is in git, more single files than a sandbox takes.

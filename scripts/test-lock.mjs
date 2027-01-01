@@ -93,7 +93,9 @@ const claudeRules = (box, exact) => {
   const both = (x, inside) => [rule(x, inside), ...(/[[\]]/.test(x) && !/[*?]/.test(x) ? [rule(x.replace(/\[/g, '[[]'), inside)] : [])];
   const here = (list) => (list || []).map((x) => x.replace(/^\/(?!\*\*\/).*?\/code\/app\//, './')).filter((x) => x.startsWith('./') || x.startsWith('/**/')).map((x) => x.replace(/^\/(?=\*\*\/)/, ''));
   const deny = here(box.filesystem?.denyRead).flatMap((x) => both(x, '(?:/.*)?'));
-  const allow = here(box.filesystem?.allowRead).flatMap((x) => both(x, ''));
+  // A pattern opens only where a closed one takes the name that the sandbox makes of it, with an x for each star (macos-sandbox-utils.ts, entrySamplePath).
+  const isInside = (x) => !/[*?]/.test(x) || deny.some((r) => r.test(x.replace(/^\.\//, '').replace(/\[[^\]]*\]|[*?]+/g, 'x')));
+  const allow = here(box.filesystem?.allowRead).filter(isInside).flatMap((x) => both(x, ''));
   return { shut: (name) => deny.some((r) => r.test(name)) && !allow.some((r) => r.test(name)) };
 };
 // The files of a project by the names they have on this disk, without those that git, the check and the agents keep.
@@ -257,7 +259,7 @@ if (!onWindows) {
   }
   // Claude Code opens what allowRead names inside a closed folder too, and the check keeps vault/.env.example shut.
   const allow = p.json(CLAUDE).sandbox.filesystem.allowRead;
-  is('with a folder on the list a template opens at the top only, so the one inside that folder stays shut', allow.includes('./.env*.example') && !allow.some((x) => x.includes('**') && x.includes('.env')) && /a template that is made later in a folder below the top stays shut until npx guards-md lock is run again/.test(p.cli('lock').out), allow.join(' '));
+  is('with a folder on the list a template opens at the top only, so the one inside that folder stays shut', allow.includes('./.env.example') && allow.includes('./.env.*.example') && !allow.some((x) => x.includes('**') && x.includes('.env')) && /a template that is made later in a folder below the top stays shut until npx guards-md lock is run again/.test(p.cli('lock').out), allow.join(' '));
   is('a place in the home folder is named apart from what is shut inside this project', /can't read .* and \d+ more in this project, or ~\/\.aws\/\./.test(p.cli('lock').out), p.cli('lock').out);
   is('and in Codex', ['top.txt', 'config/keys.json', 'vault', '~/.aws'].every((x) => p.read(CODEX).includes(`"${x}" = "deny"`)), p.read(CODEX));
   {
@@ -1371,7 +1373,11 @@ if (!onWindows) {
   fs.mkdirSync(path.join(p.home, '.codex'), { recursive: true });
   fs.writeFileSync(path.join(p.home, '.codex/config.toml'), '[sandbox_workspace_write]\nnetwork_access = true\nwritable_roots = [\n  "/srv/extra",\n  "/srv/more",\n]\n\n[tui]\nx = ["no"]\n');
   const r = p.cli('lock', '--agent', 'codex', '--free');
-  is('Codex: the folders a person opened in their own settings are named, since they do not count with the lock', /"writable_roots" in your own settings does not count with the lock, so a command can't write in \/srv\/extra, \/srv\/more\./.test(r.out), r.out);
+  is('Codex: the folders a person opened in their own settings are named, since they do not count with the lock', /"writable_roots" in your settings does not count with the lock, so a command can't write in \/srv\/extra, \/srv\/more\./.test(r.out), r.out);
+  for (const line of ['sandbox_workspace_write.writable_roots = ["/srv/extra"]', 'sandbox_workspace_write = { network_access = true, writable_roots = ["/srv/extra"] }']) {
+    fs.writeFileSync(path.join(p.home, '.codex/config.toml'), `${line}\n`);
+    is(`and in another spelling: ${line.slice(0, 40)}`, /a command can't write in \/srv\/extra\./.test(p.cli('lock', '--agent', 'codex').out));
+  }
   is('Codex on a Mac: --free says what stays shut in .git, and what stops for it', /\.git\/hooks, \.git\/config, \.git\/worktrees and \.git\/modules stay shut, .* So "git worktree add" and "git submodule update" stop, and a new branch does not keep which remote branch it follows\./.test(r.out), r.out);
   p.put('GUARDS.md', policy('**/.env', '**/*.cnf'));
   p.put('infra/openssl.cnf', 'x\n');
@@ -1389,10 +1395,58 @@ if (!onWindows) {
   spawnSync('git', ['add', '-f', '.vscode', '.cursor', '.claude/skills', 'apps'], { cwd: p.dir });
   const r = p.cli('lock', '--free');
   const { held } = p.json(NOTE);
-  is('the note says what each agent cannot write', ['.claude', '.vscode', '.mcp.json', 'GUARDS.md'].every((x) => held.claude.includes(x)) && ['.claude/settings.json', '.vscode/tasks.json', '.codex'].every((x) => held.codex.includes(x)) && [held.claude, held.codex].every((list) => list.includes('apps/web/.env.local')) && ![...held.claude, ...held.codex].some((x) => /^!|^\.cursor$|^\.vscode\/words/.test(x)), JSON.stringify(held));
-  is('lock names the folders in git that a switch cannot change, for each agent', /Claude Code can't change \.claude and \.vscode\. Git would leave an old file there/.test(r.out) && /Codex can't change \.vscode\/tasks\.json\. Git would leave an old file there/.test(r.out), r.out);
+  is('the note says what each agent cannot write', ['.claude/skills', '.claude/settings.json', '**/.vscode', '**/.mcp.json', 'GUARDS.md'].every((x) => held.claude.includes(x)) && !held.claude.includes('.claude') && !held.codex.includes('.mcp.json') && ['.claude/settings.json', '.vscode/tasks.json', '.codex'].every((x) => held.codex.includes(x)) && [held.claude, held.codex].every((list) => list.includes('apps/web/.env.local')) && ![...held.claude, ...held.codex].some((x) => /^!|^\.cursor$|^\.vscode\/words|^\.git\//.test(x)), JSON.stringify(held));
+  is('lock names the folders in git that a switch cannot change, for each agent', /Claude Code can't change \.claude\/skills, \.vscode\. Git would leave an old file there/.test(r.out) && /Codex can't change \.vscode\/tasks\.json\. Git would leave an old file there/.test(r.out), r.out);
   const lines = p.read(CODEX).split('\n').filter((l) => l.endsWith(' = "read"'));
+  p.cli('lock', '--off', '--agent', 'claude');
+  is('with one agent taken out, the note keeps the paths of the other alone', p.json(NOTE).held.claude === undefined && p.json(NOTE).held.codex.includes('.vscode/tasks.json'), p.read(NOTE));
   is('Codex: rules, skills and other words in those folders can be changed', lines.includes('".vscode/tasks.json" = "read"') && !lines.some((l) => /\.cursor|skills|words|"\.vscode"|"\.claude"/.test(l)), lines.join('\n'));
+}
+
+if (!onWindows) {
+  // A link whose target is in git: the lock would be written into that file.
+  const p = place('linked-into-git');
+  p.put('conf/local.json', '{\n  "model": "opus"\n}\n');
+  fs.symlinkSync('../conf/local.json', path.join(p.dir, CLAUDE));
+  spawnSync('git', ['add', 'conf/local.json'], { cwd: p.dir });
+  const r = p.cli('lock', '--agent', 'claude');
+  is('Claude Code is not locked where its file leads to one that is in git', r.exit === 1 && /settings\.local\.json leads to conf\/local\.json, which is in git/.test(r.out) && p.read('conf/local.json') === '{\n  "model": "opus"\n}\n', r.out);
+}
+
+if (!onWindows) {
+  // A folder of an editor that may be listed and not entered.
+  const p = place('shut-editor');
+  p.put('.vscode/tasks.json', '{}\n');
+  fs.chmodSync(path.join(p.dir, '.vscode'), 0o644);
+  const runs = ['lock', 'sync', 'doctor'].map((word) => p.cli(word));
+  is('a .vscode that may not be entered ends nothing in a stack trace', runs.every((r) => r.exit === 0 && !/Error:|^ +at /m.test(r.out)), runs.map((r) => `${r.exit} ${r.out.slice(-300)}`).join('\n'));
+  fs.chmodSync(path.join(p.dir, '.vscode'), 0o755);
+}
+
+if (!onWindows) {
+  // The folders on the way to each file take room in the command line too, and a sign of another script takes three bytes.
+  const p = place('deep-names');
+  p.put('GUARDS.md', policy('**/config.json'));
+  for (let i = 0; i < 400; i += 1) p.put(`${'漢字'.repeat(25)}${i}/a/b/c/d/e/f/config.json`, '');
+  const r = p.cli('lock', '--agent', 'claude');
+  is('Claude Code on a Mac: the room for paths is counted in bytes and with their folders', r.exit === 1 && /400 files here are on the list, and its sandbox on a Mac takes no more than about \d+ with paths as long as these/.test(r.out), r.out.slice(0, 700));
+}
+
+if (!onWindows) {
+  // Two checkouts share one .git/info/exclude, and the lock made it.
+  const p = place('two-checkouts');
+  const file = path.join(p.dir, '.git/info/exclude');
+  fs.rmSync(file, { force: true });
+  spawnSync('git', ['add', '-A'], { cwd: p.dir });
+  spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'start'], { cwd: p.dir });
+  spawnSync('git', ['worktree', 'add', '-q', '../second'], { cwd: p.dir });
+  const there = (...args) => p.cli(...args, '--dir', path.join(p.dir, '../second'));
+  p.cli('lock');
+  there('lock');
+  p.cli('lock', '--off');
+  const between = fs.existsSync(file);
+  there('lock', '--off');
+  is('.git/info/exclude goes with the last of two checkouts, where the lock made it', between && !fs.existsSync(file), `${between} ${fs.existsSync(file)}`);
 }
 
 if (!onWindows) {

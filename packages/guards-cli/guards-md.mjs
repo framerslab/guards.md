@@ -5039,20 +5039,36 @@ function runHookRuntime(deps) {
             const lost = kept.find((_file, i) => !hashes?.[i] || hashes[i] !== blobs[i]);
             if (lost) refuseChange(`git ${sub} would remove or change ${blobs ? '"' + lost + '"' : 'a file that keeps this check in place'} ${HUMAN}`);
           };
-          // With the lock on, this agent's sandbox keeps some paths as they are. A switch leaves the old file there, says that it worked, and the next
-          // commit puts the old one back. An exception of the lock runs outside the sandbox.
-          const checkHeld = (commit) => {
+          // With the lock on, this agent's sandbox keeps some paths as they are, and git cannot replace a file there. A switch and a bisect leave the old
+          // one, say that they worked, and the next commit puts it back. A merge, a rebase, a reset or a revert stops half way, with other files changed.
+          const heldByLock = () => {
             let lock = null;
             try {
               lock = isHere ? JSON.parse(hFs.readFileSync(hPath.join(repoRootReal, '.guards/lock.json'), 'utf8')) : null;
             } catch {
               // there is no lock here
             }
-            const paths = lock?.held?.[agent];
-            if (!Array.isArray(paths) || !paths.length || (agent === 'claude' && Array.isArray(lock.except) && lock.except.some((one) => /^git (?:switch|checkout)\b/.test(one)))) return;
-            const changed = askGit(top() || dir, [...differences, 'HEAD', commit, '--', ...paths.map((one) => ':(top,literal)' + one)], true);
-            if (changed?.length) refuseChange(`git ${sub} would change "${changed[0]}", and the lock keeps that as it is. Git would leave the old file there and still say that it switched. Ask a person to switch`);
+            const paths = Array.isArray(lock?.agents) && lock.agents.includes(agent) ? lock.held?.[agent] : null;
+            if (!Array.isArray(paths)) return [];
+            // An exception of the lock runs outside the sandbox: the command alone, in the words of the exception.
+            const asked = own.map((w) => w.text).join(' ');
+            const isLetOut = agent === 'claude' && units.filter((v) => v.own.length > 0).length === 1 && Array.isArray(lock.except)
+              && lock.except.some((one) => one === asked || (String(one).endsWith(' *') && `${asked} `.startsWith(String(one).slice(0, -1))));
+            return isLetOut ? [] : paths.flatMap((one) => (one.startsWith('**/') ? [':(top,glob)' + one, ':(top,glob)' + one + '/**'] : [':(top,literal)' + one]));
           };
+          const checkHeld = (range, isQuiet = true) => {
+            const specs = heldByLock();
+            const changed = specs.length ? askGit(top() || dir, [...differences, ...range, '--', ...specs], true) : null;
+            if (changed?.length) refuseChange(`git ${sub} would change "${changed[0]}", and the lock keeps that as it is. ${isQuiet ? 'Git would leave the old file there and still say that it worked' : 'Git would stop half way and leave other files changed'}. Ask a person to do it`);
+          };
+          if (/^(?:merge|pull|rebase|cherry-pick|revert|reset)$/.test(sub) && !on(/^--(?:abort|quit|continue|skip|edit-todo)$/) && (sub !== 'reset' || on(/^--(?:h(?:a|ar|ard)?|k(?:e|ee|eep)?|me(?:r|rg|rge)?)$/)) && heldByLock().length) {
+            // Of a pull only what was fetched before is known here.
+            const named = sub === 'pull' ? [plain[1] ? (plain[0] === '.' ? plain[1] : `refs/remotes/${plain[0]}/${plain[1]}`) : '@{upstream}'] : plain.length ? plain.slice(0, 4) : sub === 'rebase' || sub === 'merge' ? ['@{upstream}'] : [];
+            for (const ref of named.filter((one) => !one.includes(UNKNOWN))) {
+              const commit = resolveCommit(ref)?.[0]?.trim();
+              if (commit) checkHeld(/^(?:cherry-pick|revert)$/.test(sub) ? [commit + '^', commit] : sub === 'reset' ? ['HEAD', commit] : ['HEAD...' + commit], false);
+            }
+          }
           // git takes the first letters of an option for the whole: --har, --kee. After git reset --soft old in the same line, HEAD is old.
           const movedTo = units.filter((v) => v.head === 'git' && v.c.n < c.n).flatMap((v) => {
             const words = v.own.slice(1).map((w) => w.text);
@@ -5067,7 +5083,10 @@ function runHookRuntime(deps) {
             if (/^(?:HEAD|@)(?![\w{])/.test(source)) for (const ref of movedTo) checkTree(/^(?:HEAD|@)$/.test(source) ? ref : UNKNOWN);
           }
           // These put another commit's files in place: what git bisect is told to go between, and what git rebase --onto starts from.
-          if (sub === 'bisect' && /^(?:start|good|bad|old|new)$/.test(plain[0] || '')) for (const ref of plain.slice(1).filter((one) => resolveCommit(one)?.length)) checkTree(ref, [], [], true);
+          if (sub === 'bisect' && /^(?:start|good|bad|old|new)$/.test(plain[0] || '')) for (const ref of plain.slice(1).filter((one) => resolveCommit(one)?.length)) {
+            checkTree(ref, [], [], true);
+            checkHeld(['HEAD', ref]);
+          }
           const onto = sub === 'rebase' ? rest.map((w, i) => (/^--onto$/.test(w.text) ? rest[i + 1]?.text : /^--onto=(.+)$/.exec(w.text)?.[1])).find(Boolean) : undefined;
           if (onto && (onto.includes(UNKNOWN) || resolveCommit(onto)?.length)) checkTree(onto, [], [], true);
           if ((sub === 'read-tree' && !on(/^(?:-n|--dry-run)$/) && on(/^(?:-[a-z]*u[a-z]*|--reset)$/)) || (sub === 'sparse-checkout' && /^(?:set|add|init|reapply)$/.test(plain[0] || ''))) {
@@ -5087,6 +5106,7 @@ function runHookRuntime(deps) {
             if (!found) return uncertain();
             const commit = found[0]?.trim();
             if (commit) checkTree(commit, [], stash === 'branch' ? [] : [commit + '^', commit]);
+            if (commit) checkHeld([commit + '^', commit], false);
           }
 
           // What is staged but in no commit goes with git stash, git reset --hard and git checkout -f.
@@ -5277,12 +5297,12 @@ function runHookRuntime(deps) {
                 const matches = remotes[0]?.trim().split('\n') || [];
                 for (const target of matches) {
                   checkTree(target, [], [], !force);
-                  checkHeld(target);
+                  checkHeld(['HEAD', target]);
                 }
                 if (matches.length) return;
               }
               if (commit) checkTree(commit, [], [], !force);
-              if (commit) checkHeld(commit);
+              if (commit) checkHeld(['HEAD', commit]);
               else if (units.some((v) => v.head === 'git' && v.c.n < c.n && v.own.some((w) => w.text === 'fetch'))) {
                 const own = isHere && checkTree(UNKNOWN, [], [], 'list');
                 if (own?.length) refuseChange(`git ${sub} to a branch that is not here yet could change "${own[0]}". Fetch first, then run git ${sub} in a second command`);
@@ -11257,18 +11277,30 @@ function codexOwnProfile() {
   return /^[ \t]*["']?default_permissions["']?[ \t]*=[ \t]*(["'])(.*?)\1/m.exec(top)?.[2] || '';
 }
 // The folders that a person opened for Codex's commands beside the project. They belong to another kind of sandbox setting than a profile.
-function codexWritableRoots() {
-  try {
-    const text = (readOwnText(path.join(codexHome(), 'config.toml')) || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-    const table = /^[ \t]*\[[ \t]*sandbox_workspace_write[ \t]*\][^\n]*\n([\s\S]*?)(?=^[ \t]*\[|$(?![\s\S]))/m.exec(text)?.[1] || '';
-    return [...(/^[ \t]*writable_roots[ \t]*=[ \t]*\[([^\]]*)\]/m.exec(table)?.[1] || '').matchAll(/"([^"\n]+)"|'([^'\n]+)'/g)].map((m) => m[1] || m[2]);
-  } catch {
-    return []; // not a text file
-  }
+function codexWritableRoots(dir) {
+  const roots = [path.join(codexHome(), 'config.toml'), path.join(dir, LOCK_FILES.codex)].flatMap((file) => {
+    try {
+      const text = (readOwnText(file) || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/^[ \t]*#.*$/gm, '');
+      const table = /^[ \t]*\[[ \t]*sandbox_workspace_write[ \t]*\][^\n]*\n([\s\S]*?)(?=^[ \t]*\[|$(?![\s\S]))/m.exec(text)?.[1] || '';
+      const lists = [/^[ \t]*writable_roots[ \t]*=[ \t]*\[([^\]]*)\]/m.exec(table), /^[ \t]*sandbox_workspace_write[ \t]*\.[ \t]*writable_roots[ \t]*=[ \t]*\[([^\]]*)\]/m.exec(text), /^[ \t]*sandbox_workspace_write[ \t]*=[ \t]*\{[^}\n]*?writable_roots[ \t]*=[ \t]*\[([^\]]*)\]/m.exec(text)];
+      return lists.filter(Boolean).flatMap(([, list]) => [...list.matchAll(/"([^"\n]+)"|'([^'\n]+)'/g)].map((m) => m[1] || m[2]));
+    } catch {
+      return []; // not a text file
+    }
+  });
+  return [...new Set(roots)];
 }
 const codexBase = () => {
   const own = codexOwnProfile();
   return own && (!own.startsWith(':') || own === ':read-only') ? own : ':workspace';
+};
+
+const isLink = (at) => {
+  try {
+    return fs.lstatSync(at).isSymbolicLink();
+  } catch {
+    return false;
+  }
 };
 
 function isFile(at) {
@@ -11428,16 +11460,17 @@ const claudeDenies = (paths, here) => {
 // Of the lines for `also` that Codex's file has: they are about one disk, and a shared file is in line without them.
 const ON_THIS_DISK = ' # a listed file or folder leads here, on this disk';
 
-// What it opens again: the templates of the .env kind. Its sandbox opens a pattern only where that lies inside a closed one, and Claude Code hands
-// on a pattern for its project alone, none for the whole disk ("/**/", tried with 2.1.358 on macOS). An entry counts inside a closed folder
-// too, so where a folder is listed with everything in it, a template opens at the top and where one lies now. A public certificate is shut by no
-// pattern but one that names its folder. On macOS each pattern here is held against every file that a program looks at: three of them
-// cost 6 microseconds a look and one 1.4, a path next to nothing. So ".env*.example" is the only one, for .env.example and .env.local.example, and
-// .env.sample and .env.template open where they lie now.
-const TEMPLATE = '.env*.example';
+// What it opens again: the templates of the .env kind. Its sandbox opens a pattern only where that lies inside a closed one, and asks that by a
+// name it makes of the pattern, with an x for each star: ".env*.example" gives ".envx.example", which ".env.*" does not close, and then the
+// templates stay shut (tried with 2.1.358). Claude Code hands on a pattern for its project alone, none for the whole disk ("/**/"). An entry
+// counts inside a closed folder too, so where a folder is listed with everything in it, a template opens at the top and where one lies now. A
+// public certificate is shut by no pattern but one that names its folder. On macOS each pattern here is held against every file that a
+// program looks at, a path costs next to nothing: two patterns take 4 microseconds a look, six take 8. So .env.example and
+// .env.local.example have the patterns, and .env.sample and .env.template open where they lie now.
+const TEMPLATES = ['.env.example', '.env.*.example'];
 const claudeOpens = (paths, here) => {
   const isShown = envKinds(paths).some(hasStar) && paths.shown.some((name) => name.endsWith('.example'));
-  const places = !isShown ? [] : paths.allIn ? [`./${TEMPLATE}`] : process.platform === 'darwin' ? [`./**/${TEMPLATE}`] : here.places.map((place) => `./${inPlace(place, TEMPLATE)}`);
+  const places = !isShown ? [] : TEMPLATES.flatMap((name) => (paths.allIn ? [`./${name}`] : process.platform === 'darwin' ? [`./**/${name}`] : here.places.map((place) => `./${inPlace(place, name)}`)));
   const isNear = places.map((place) => globToRegex(place.slice(1)));
   return [...places, ...here.open.filter((f) => !isNear.some((re) => re.test(`/${f}`))).map((f) => `./${f}`)];
 };
@@ -11662,12 +11695,17 @@ const pathsForCodex = (paths) => paths.inside.filter((p) => !paths.inside.includ
 const isOwnToDisk = (dir) => ['darwin', 'linux'].includes(process.platform) && !isInGit(dir, LOCK_FILES.codex);
 
 function isInGit(dir, rel) {
-  try {
-    execFileSync('git', ['ls-files', '--error-unmatch', '--', rel], { cwd: dir, stdio: 'ignore' });
-    return true;
-  } catch {
-    return false; // not known to git, or no repository
-  }
+  // Where it is a link, what is written lands in the file behind it, and that one can be in git too.
+  const [top, place] = [realPlace(dir), realPlace(path.join(dir, rel))];
+  const behind = isInside(top, place) ? path.relative(top, place).split(path.sep).join('/') : rel;
+  return [...new Set([rel, behind])].some((name) => {
+    try {
+      execFileSync('git', ['ls-files', '--error-unmatch', '--', name], { cwd: dir, stdio: 'ignore' });
+      return true;
+    } catch {
+      return false; // not known to git, or no repository
+    }
+  });
 }
 
 // The .env kind for Codex, which has no way to open a template again: as patterns for every other name.
@@ -11803,8 +11841,11 @@ function hasManyFiles(folder, deep = CODEX_DEPTH) {
 const GIT_ELSEWHERE = ['commondir', 'config.worktree', 'modules', 'worktrees'];
 // There, and no link: Codex on Linux takes none in its list.
 const isThereItself = (at) => {
-  const stat = fs.lstatSync(at, { throwIfNoEntry: false });
-  return Boolean(stat) && !stat.isSymbolicLink();
+  try {
+    return !fs.lstatSync(at).isSymbolicLink();
+  } catch {
+    return false; // missing, or in a folder that may not be entered
+  }
 };
 
 // Codex's settings with the lock in them: the profile's name above the first table, the profile itself at the end.
@@ -11929,7 +11970,7 @@ function planLock(dir, { agents, except, free }, note, keep) {
     const file = path.join(dir, LOCK_FILES[agent]);
     try {
       const isShared = agent === 'claude' && isInGit(dir, LOCK_FILES.claude);
-      const why = lockHindrance(agent, dir, below) || (isShared ? `${LOCK_FILES.claude} is in git, and the lock in it would be about this disk alone. Take it out of git (git rm --cached ${LOCK_FILES.claude}) and run this again` : '') || tooManyFor(agent, here, paths);
+      const why = lockHindrance(agent, dir, below) || (isShared ? (isLink(file) ? `${LOCK_FILES.claude} leads to ${hereIn(realPlace(dir))(realPlace(file))}, which is in git, and the lock in it would be about this disk alone. Put a file of its own in the place of the link, and run this again` : `${LOCK_FILES.claude} is in git, and the lock in it would be about this disk alone. Take it out of git (git rm --cached ${LOCK_FILES.claude}) and run this again`) : '') || tooManyFor(agent, here, paths);
       if (why) {
         plan.left.push({ agent, reason: why, ...earlier(agent) });
         continue;
@@ -11967,13 +12008,15 @@ function planLock(dir, { agents, except, free }, note, keep) {
   for (const agent of plan.note.agents) if (!plan.done.includes(agent)) plan.note[agent] = note[agent];
   // Exceptions are Claude Code's alone. Where it was not locked this time, the note keeps those that stand in its file.
   if (!plan.done.includes('claude')) plan.note.except = note?.except || [];
-  plan.note.held = Object.fromEntries(plan.note.agents.map((agent) => [agent, held(agent, dir, paths)]));
+  const profile = plan.writes.find(([file]) => file === path.join(dir, LOCK_FILES.codex))?.[1] || '';
+  plan.note.held = Object.fromEntries(plan.note.agents.map((agent) => [agent, plan.done.includes(agent) ? held(agent, dir, paths, profile) : note?.held?.[agent] || []]));
   return plan;
 }
 
 // Claude Code's sandbox on Linux is started with three words for each closed file and takes 9,000 (sandbox-runtime,
 // linux-sandbox-utils.ts, BWRAP_MAX_ARGS). On macOS all its rules are one word of a command line, which may have a million signs with the
-// environment: about seven for each sign of a path. With more of them no command starts.
+// environment. A path stands in them three times and more, and so does each folder on the way to it, which the sandbox keeps from being moved.
+// With more of them no command starts.
 const CLAUDE_FILES = 2500;
 const CLAUDE_SIGNS = 600_000;
 // The paths that it gets one by one on a Mac.
@@ -11982,7 +12025,9 @@ const tooManyFor = (agent, here, paths) => {
   if (agent !== 'claude') return '';
   const onLinux = process.platform === 'linux';
   const names = onLinux ? [...here.files, ...here.built, ...here.folders, ...here.also] : singlesOnMac(paths, here);
-  const signs = onLinux ? 0 : names.reduce((n, name) => n + 8 * (here.top.length + name.length + 1), 0);
+  const size = (name) => Buffer.byteLength(name.startsWith('~/') ? path.join(os.homedir(), name.slice(2)) : `${here.top}/${name}`);
+  const above = new Set(names.filter((name) => !name.startsWith('~/')).flatMap((name) => name.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))));
+  const signs = onLinux ? 0 : names.reduce((n, name) => n + 3.5 * size(name), 0) + [...above].reduce((n, name) => n + 3 * size(name), 0);
   const room = onLinux ? CLAUDE_FILES : Math.floor(names.length * CLAUDE_SIGNS / Math.max(signs, 1));
   if (names.length > room) return `${names.length.toLocaleString('en-US')} files here are on the list, and its sandbox ${onLinux ? `on Linux takes no more than about ${room.toLocaleString('en-US')}` : `on a Mac takes no more than about ${room.toLocaleString('en-US')} with paths as long as these`}. List the folder they lie in, with a slash at its end, and it counts as one`;
   // A name such as ".env.*" that is a folder here: the pattern shuts it whole, and its files cannot be told apart.
@@ -12135,51 +12180,61 @@ function otherCheckoutsWithLock(dir) {
 
 // The note and .claude/settings.local.json are one person's own, so this clone of git is told to pass them by. Claude Code
 // does the same for the second when it makes the file itself. The lines stand in .git/info/exclude, which nobody else gets.
-function tellGitAboutLock(dir, on, agents = [], isMade = false) {
+const MADE_HERE = '# This file was not there before the lock.';
+function tellGitAboutLock(dir, on, agents = []) {
   const at = askGit(dir, '--git-path', 'info/exclude');
-  if (at === null) return false;
+  if (at === null) return;
   const file = path.resolve(dir, at);
   // The lines go with the last lock: taken out earlier, git would offer another checkout's note and settings for a commit.
-  if (!on && otherCheckoutsWithLock(dir).length > 0) return false;
+  if (!on && otherCheckoutsWithLock(dir).length > 0) return;
   try {
     const found = readOwnText(file);
     const text = found || '';
     const own = withoutLockBlocks(text, file);
+    const isMade = found === null || text.split('\n').includes(MADE_HERE);
     const top = gitFolderBelowTop(dir) || '';
     // Codex's file holds what is on this one disk, and a Mac's would keep Codex from starting a command on Linux. Where only Claude
     // Code is locked, it is the person's own file and none of our business.
     const hasCodex = (at) => isOwnToDisk(at) && (at === dir ? agents.includes('codex') : codexLockIn(at) !== '');
     const mine = [LOCK_NOTE, LOCK_IGNORE, LOCK_FILES.claude, ...([dir, ...otherCheckoutsWithLock(dir)].some(hasCodex) ? [LOCK_FILES.codex] : [])];
-    const lines = mine.map((rel) => `/${top ? `${top}/` : ''}${rel}`);
+    const lines = [...(isMade ? [MADE_HERE] : []), ...mine.map((rel) => `/${top ? `${top}/` : ''}${rel}`)];
     const next = on ? `${own}${own ? '\n' : ''}${lockBlock(lines).join('\n')}\n` : own;
     if (!on && next === '' && isMade) fs.rmSync(file, { force: true });
     else if (next !== text) writeWhole(file, next, 0o644);
-    return isMade || found === null;
   } catch (err) {
     if (!(err instanceof LeaveAlone)) throw err;
     // The person's own file, and a help for git that is no part of the lock: it stays as it is, and the run goes on.
     console.error(`${err.message}.`);
-    return isMade;
   }
 }
 
-// The paths that an agent's sandbox keeps as they are. "git switch" and "git checkout <branch>" cannot replace a file there, leave the old one and
-// end as if they had worked, and the next "git commit -a" puts the old one back (tried with git 2.50; merge, rebase, pull and reset stop
-// with an error). The note names these paths, and the check refuses such a switch.
-function held(agent, dir, paths) {
-  const own = agent === 'claude' ? [...SANDBOX_NAMES, '.claude', ...keptByRules(dir).filter((at) => !at.startsWith('!'))] : ['.codex', '.agents', '.guards', ...AGENTS_OWN];
+// The paths that an agent's sandbox keeps as they are. git cannot replace a file there: "git switch", "git checkout <branch>" and "git bisect" leave the
+// old one and end as if they had worked, and the next "git commit -a" puts it back. Merge, pull, rebase, reset, revert and cherry-pick stop half way
+// (tried with git 2.50). The note names these paths, and the check refuses such a command.
+// What Claude Code's sandbox keeps in .claude beside the two that are in SANDBOX_NAMES (tried name by name with 2.1.358). Rules, docs, plugins and
+// CLAUDE.md there can be changed.
+const KEPT_IN_CLAUDE = ['hooks', 'launch.json', 'loop.md', 'output-styles', 'scheduled_tasks.json', 'settings.json', 'settings.local.json', 'skills', 'workflows'].map((name) => `.claude/${name}`);
+// `**/` in front: in every folder, as its sandbox has the names of SANDBOX_NAMES.
+function held(agent, dir, paths, profile) {
+  const own = agent === 'claude' ? [...KEPT_IN_CLAUDE, ...SANDBOX_NAMES.map((name) => `**/${name}`), ...keptByRules(dir).filter((at) => !at.startsWith('!'))]
+    : ['.codex', '.agents', ...[...profile.matchAll(/^"([^"~][^"]*)" = "read"/gm)].map(([, name]) => name).filter((name) => !name.startsWith('.git/'))];
   // A listed file that is in git cannot be replaced either.
   const names = [...new Set([...own, ...listedInGit(dir, paths)])];
   return names.filter((name) => !names.some((other) => name.startsWith(`${other}/`))).sort();
 }
-// Of those the ones that git has files in, without what the check itself stands on, since it refuses a switch that changes that in any case, and
-// without listed files, of which lock speaks apart.
-function heldInGit(agent, dir, paths) {
-  const names = held(agent, dir, paths);
+const asPathspecs = (names) => names.flatMap((name) => (name.startsWith('**/') ? [`:(top,glob)${name}`, `:(top,glob)${name}/**`] : [`:(top,literal)${name}`]));
+// Of those the ones that git has files in, by the place they have here. Without what the check itself stands on, since it refuses a switch that
+// changes that in any case, and without listed files, of which lock speaks apart.
+function heldInGit(names, dir, paths) {
+  const placeOf = (file) => names.map((name) => {
+    if (!name.startsWith('**/')) return file === name || file.startsWith(`${name}/`) ? name : '';
+    const at = `/${file}/`.indexOf(`/${name.slice(3)}/`);
+    return at === -1 ? '' : file.slice(0, at + name.length - 3);
+  }).find(Boolean) || '';
   try {
-    const files = execFileSync('git', ['ls-files', '-z', '--', ...names.map((name) => `:(top,literal)${name}`)], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean);
+    const files = execFileSync('git', ['ls-files', '-z', '--', ...asPathspecs(names)], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean);
     const rest = files.filter((f) => !paths.closes(f) && !/(?:^|\/)(?:GUARDS\.md|guards\.lock)$|^\.guards\/|^\.(?:claude|codex|opencode|cursor|gemini|windsurf|agents)\/(?:settings(?:\.local)?|hooks|opencode|package)\.json$|guards-md/.test(f));
-    return names.filter((name) => rest.some((f) => f === name || f.startsWith(`${name}/`)));
+    return [...new Set(rest.map(placeOf))].filter(Boolean).sort();
   } catch {
     return []; // no repository
   }
@@ -12196,14 +12251,7 @@ function isOwnLockIgnore(dir) {
 
 function writeLockNote(dir, note) {
   const file = path.join(dir, LOCK_NOTE);
-  const isMade = (() => {
-    try {
-      return JSON.parse(readOwnText(file) || '{}').exclude === 'made';
-    } catch {
-      return false; // damaged
-    }
-  })();
-  if (tellGitAboutLock(dir, note !== null, note?.agents, isMade) && note !== null) note.exclude = 'made'; // .git/info/exclude was not there before the lock
+  tellGitAboutLock(dir, note !== null, note?.agents);
   if (!isOwnLockIgnore(dir)) {
     // not ours: it stays
   } else if (note?.claude?.env) writeWhole(path.join(dir, LOCK_IGNORE), lockIgnoreText(dir, note.claude.env.theirs));
@@ -12314,7 +12362,7 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
   if (unread) return { touched, left, was: true };
   // Exceptions are Claude Code's, so they go with it, and a later lock does not bring them back unasked.
   try {
-    if (!dryRun && rest.length > 0 && note) writeLockNote(dir, Object.fromEntries(Object.entries({ ...note, agents: rest, except: rest.includes('claude') ? note.except : [] }).filter(([k]) => !out.includes(k))));
+    if (!dryRun && rest.length > 0 && note) writeLockNote(dir, Object.fromEntries(Object.entries({ ...note, agents: rest, except: rest.includes('claude') ? note.except : [], held: Object.fromEntries(Object.entries(note.held || {}).filter(([agent]) => rest.includes(agent))) }).filter(([k]) => !out.includes(k))));
     else if (!dryRun && left.length === 0 && (note || touched.length > 0)) writeLockNote(dir, null);
   } catch (err) {
     if (!err.code) throw err;
@@ -13176,6 +13224,7 @@ function cmdLock(args, off = false) {
   const cannotSplit = codexOn && !ownCodex ? pathsForCodex(plan.paths).filter((p) => !plan.paths.folders.includes(p) && !withoutOpen(p, plan.paths) && [...plan.paths.shown, ...plan.paths.certs].some((name) => closesName(p, name.replace(/\*/g, 'x')))) : [];
   say('Good to know:', [
     ...(plan.done.length > 0 && onDisk.length > 0 ? [`${diskAgents.length < plan.done.length ? `${AGENT_NAMES[diskAgents[0]]} on a Mac: ` : 'On a Mac '}${onDisk.length > 4 ? few(onDisk) : inWords(onDisk)} ${onDisk.length > 1 ? 'are' : 'is'} shut on the whole disk, in other projects and temporary folders too.`] : []),
+    ...(claudeOn && process.platform === 'darwin' && plan.paths.shown.length > 0 ? ['Claude Code on a Mac: a command can\'t make a template such as .env.example either. The agent\'s own file tool can.'] : []),
     ...(claudeOn && !plan.paths.allIn && plan.paths.shown.some((name) => !name.endsWith('.example')) ? [`Claude Code: a new template called ${plan.paths.shown.filter((name) => /^\.env\.\w+$/.test(name) && !name.endsWith('.example')).join(' or ')} stays shut until npx guards-md sync has run. .env.example opens at once.`] : []),
     ...(claudeOn && plan.paths.allIn && plan.paths.shown.length > 0 ? ['Claude Code: a template that is made later in a folder below the top stays shut until npx guards-md lock is run again, because a whole folder is on the list. So does a public certificate that comes later anywhere but in site-packages or vendor.'] : []),
     ...(slowRules.length > 0 ? [`Claude Code: .claude/settings.json has ${slowRules.length} rules such as "${slowRules[0]}", and with its sandbox on they make each command and each file it opens slower. Those of guards-md itself go with npx guards-md sync: the check refuses such a call by itself.`] : []),
@@ -13188,15 +13237,15 @@ function cmdLock(args, off = false) {
       // The caches are this machine's own, and .git/hooks and .git/config hold what git itself starts later.
       wish.free ? `Codex: --free opened commits, the network and ${opened.length > 0 ? `the package caches that are here now (${opened.slice(0, 4).join(', ')}${opened.length > 4 ? ` and ${opened.length - 4} more` : ''})` : 'no package cache, since none is here yet. Once one is there, run this again'}. ${ownCodex && process.platform === 'darwin' ? '.git/hooks, .git/config, .git/worktrees and .git/modules stay shut, because git runs what stands there outside the lock. So "git worktree add" and "git submodule update" stop, and a new' : '.git/hooks and .git/config stay shut, because git runs what stands there outside the lock. So a new'} branch does not keep which remote branch it follows.${process.platform === 'linux' ? ' A file called .git/commondir can have git do that too, and on Linux a command can make one: look for it before you use git here yourself.' : ''} To end it: npx guards-md lock --no-free` : '',
       ![codexBase(), ''].includes(codexOwnProfile()) ? `Codex: your own settings choose "${codexOwnProfile()}", and Codex builds no other profile on that one. In this project the lock counts in its place, so commands write inside the project alone.` : codexBase() !== ':workspace' ? `Codex: the lock is made out of your own permission profile, "${codexBase()}", so what that one closes and opens goes on counting.` : '',
-      codexWritableRoots().length > 0 ? `Codex: "writable_roots" in your own settings does not count with the lock, so a command can't write in ${few(codexWritableRoots())}.` : '',
+      codexWritableRoots(dir).length > 0 ? `Codex: "writable_roots" in your settings does not count with the lock, so a command can't write in ${few(codexWritableRoots(dir))}.` : '',
       ownCodex && codexBefore ? `git passes ${LOCK_FILES.codex} by while the lock is on (.git/info/exclude), because the lines of the lock are about this disk. Your own settings in it are not offered for a commit until the lock is out.` : '',
     ].filter(Boolean) : []),
     ...(isShallow ? ['A new .env file is shut at once at the top of the project, and in folders that had one, a template of one or a package.json just now. In any other folder it is shut once npx guards-md sync has run.'] : []),
     ...(later ? [`A new file under another name on the list${isShallow || envKinds(plan.paths).length === 0 ? '' : ', a key for example,'} opens to a script until npx guards-md sync has run. npx guards-md doctor names it.`] : []),
     ...(plan.done.length > 0 && later ? ['Files in node_modules and other folders of packages stay open, apart from .env files on a Mac: they are other people\'s, and an install has to be able to change them.'] : []),
     ...(plan.done.length > 0 ? [`A command can't ${process.platform === 'darwin' ? 'make, ' : ''}change, move or delete a listed file either, nor delete a folder with one in it${holders.length > 0 ? ` (${few(holders)})` : ''}. Moving such a folder can fail as well.${process.platform === 'darwin' && envKinds(plan.paths).length > 0 ? ' So make .env yourself: cp .env.example .env' : ''}`] : []),
-    ...plan.done.filter((agent) => agent === 'claude' || wish.free).map((agent) => [agent, heldInGit(agent, dir, plan.paths)]).filter(([, list]) => list.length > 0)
-      .map(([agent, list]) => `${AGENT_NAMES[agent]} can't change ${inWords(list)}. Git would leave an old file there and still say that it switched, so the check refuses a "git switch" or "git checkout" to a branch that has another one. Do that switch yourself.`),
+    ...plan.done.filter((agent) => agent === 'claude' || wish.free).map((agent) => [agent, heldInGit(plan.note.held[agent], dir, plan.paths)]).filter(([, list]) => list.length > 0)
+      .map(([agent, list]) => `${AGENT_NAMES[agent]} can't change ${few(list)}. Git would leave an old file there and still say that it switched, or stop a merge half way, so the check refuses a git command that brings a change to one of these. Do that yourself, and a "git pull" too when such files have changed.`),
     // What a person who had no sandbox before meets on the first day (its sandbox page, and tried with 2.1.358).
     ...(claudeOn ? ['Claude Code: with the lock, commands run in its sandbox. They write in this project, the temporary folder and the package caches alone, read nothing in ~/.ssh, ~/.aws and folders like these, and reach the network through a proxy that database drivers and SSH do not use.'] : []),
     ...((claudeOn && process.platform === 'darwin') || (codexOn && wish.free) ? [`A command can still ask a program that runs outside the lock on this machine${codexOn && wish.free ? ', such as Docker' : ''}. A server that you started for this folder (python3 -m http.server) hands out .env.`] : []),

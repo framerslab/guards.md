@@ -774,12 +774,25 @@ for (const command of [`npm test${'\n'.repeat(99_000)}`, `python3 - <<'EOF'\nx =
   git('checkout', '-q', 'main');
   const moves = ['git switch other', 'git checkout other', 'git switch -c mine other', 'git checkout -f other'];
   for (const command of moves) await ask({ command, want: 'allowed', dir: held });
-  write('.guards/lock.json', JSON.stringify({ agents: ['claude'], except: [], held: { claude: ['.claude', '.vscode'] } }));
-  for (const command of moves) await ask({ command, want: 'refused', dir: held });
-  for (const command of ['git switch same', 'git switch -c mine', 'git checkout -b mine', 'git merge other']) await ask({ command, want: 'allowed', dir: held });
-  await ask({ command: 'git switch other', want: 'allowed', dir: held, agent: 'codex' });
-  write('.guards/lock.json', JSON.stringify({ agents: ['claude'], except: ['git switch *'], held: { claude: ['.vscode'] } }));
+  git('checkout', '-q', '-b', 'nested', 'main');
+  fs.mkdirSync(path.join(held, 'sub/.vscode'), { recursive: true });
+  write('sub/.vscode/tasks.json', '{}\n');
+  git('add', '-A');
+  git('commit', '-qm', 'an editor file in a folder below');
+  git('checkout', '-q', 'main');
+  const stops = ['git merge other', 'git rebase other', 'git pull . other', 'git cherry-pick other', 'git reset --hard other', 'git reset --keep other', 'git bisect start other main', 'git switch nested'];
+  for (const command of stops) await ask({ command, want: 'allowed', dir: held });
+  const lock = (more) => write('.guards/lock.json', JSON.stringify({ agents: ['claude'], except: [], held: { claude: ['.claude/skills', '**/.vscode'], codex: ['.vscode'] }, ...more }));
+  lock();
+  for (const command of [...moves, ...stops]) await ask({ command, want: 'refused', dir: held });
+  for (const command of ['git switch same', 'git switch -c mine', 'git checkout -b mine', 'git merge same', 'git rebase same', 'git merge --abort', 'git reset --hard', 'git reset HEAD a.txt', 'git pull', 'git diff other', 'git log -p other']) await ask({ command, want: 'allowed', dir: held });
+  await ask({ command: 'git switch other', want: 'allowed', dir: held, agent: 'codex' }); // that agent is not locked
+  // An exception lets out its own words, and nothing else of the kind.
+  lock({ except: ['git switch main'] });
+  for (const command of ['git switch other', 'git checkout other']) await ask({ command, want: 'refused', dir: held });
+  lock({ except: ['git switch *'] });
   await ask({ command: 'git switch other', want: 'allowed', dir: held });
+  for (const command of ['git checkout other', 'git switch other && git commit -am x']) await ask({ command, want: 'refused', dir: held });
 }
 
 // A pattern that takes for ever in one long line is given up after a second, and the search counts as one that prints it. A usual one is answered.

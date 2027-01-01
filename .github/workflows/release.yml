@@ -43,6 +43,11 @@ on:
         required: false
         default: true
         type: boolean
+      publish_hex:
+        description: "Publish the Elixir package to Hex when HEX_API_KEY is configured"
+        required: false
+        default: true
+        type: boolean
   release:
     types: [published]
 
@@ -425,6 +430,8 @@ jobs:
 
           # A scoped command includes its scope so it cannot replace the unscoped command.
           while IFS=$'\t' read -r dir name bin; do
+            # A release brings a further name up to date. It never makes a new one.
+            curl -fsS -o /dev/null --retry 3 "https://registry.npmjs.org/${name/\//%2F}" </dev/null 2>/dev/null || continue
             RESULTS_FILE=/dev/null npm_config_logs_max=0 publish_pkg_as "$dir" "$name" "$bin" optional </dev/null >/dev/null 2>&1
           done < <(node -e '
             const names = JSON.parse(process.env.EXTRA_PACKAGE_NAMES || "{}").npm || {};
@@ -545,6 +552,8 @@ jobs:
           EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
         run: |
           while IFS= read -r name; do
+            # A release brings a further name up to date. It never makes a new one.
+            curl -fsS -o /dev/null --retry 3 "https://pypi.org/pypi/$name/json" </dev/null 2>/dev/null || continue
             work="$(mktemp -d)"
             (python scripts/release/python-names.py "$name" "$work/project" &&
              python -m build --outdir "$work/dist" "$work/project" &&
@@ -637,6 +646,8 @@ jobs:
           }
           for source in guards-md mcp-guards guards; do
             while IFS= read -r name; do
+              # A release brings a further name up to date. It never makes a new one.
+              curl -fsS -o /dev/null --retry 3 -A 'guards.md release' "https://crates.io/api/v1/crates/$name" </dev/null 2>/dev/null || continue
               publish_other_crate "$source" "$name" </dev/null >/dev/null 2>&1 || true
               sleep 3
             done < <(node -e '
@@ -685,6 +696,8 @@ jobs:
             fi
           fi
           while IFS= read -r name; do
+            # A release brings a further name up to date. It never makes a new one.
+            curl -fsS -o /dev/null --retry 3 "https://api.nuget.org/v3-flatcontainer/${name,,}/index.json" </dev/null 2>/dev/null || continue
             publish_package "$name" </dev/null >/dev/null 2>&1 || true
           done < <(node -e 'for (const name of JSON.parse(process.env.EXTRA_PACKAGE_NAMES || "{}").nuget || []) console.log(name)' 2>/dev/null)
           if [ "$missing" = true ]; then
@@ -727,6 +740,8 @@ jobs:
             fi
           fi
           while IFS= read -r name; do
+            # A release brings a further name up to date. It never makes a new one.
+            curl -fsS -o /dev/null --retry 3 "https://rubygems.org/api/v1/gems/$name.json" </dev/null 2>/dev/null || continue
             (ruby -e '
               src = File.read("guards-md.gemspec")
               File.write("other.gemspec", src.sub(/spec\.name\s*=\s*"guards-md"/, "spec.name = " + ARGV[0].dump))
@@ -735,4 +750,37 @@ jobs:
           if [ "$missing" = true ]; then
             echo "::error::Missing on RubyGems: guards-md $VER"
             exit 1
+          fi
+
+  publish-hex:
+    name: Publish the Elixir package
+    needs: ready
+    if: ${{ needs.ready.outputs.publish == 'true' && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish_hex == true)) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: '1.18'
+          otp-version: '27'
+      - name: Build and publish guards_md
+        working-directory: packages/guards-ex
+        env:
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+          VER: ${{ needs.ready.outputs.version }}
+        run: |
+          if [ -z "$HEX_API_KEY" ]; then
+            echo "::notice::HEX_API_KEY not configured. Skipping Hex."
+            exit 0
+          fi
+          cmp ../../conformance/guards-md-v1/fixtures.json priv/fixtures.json
+          mix local.hex --force
+          mix deps.get
+          if ! mix hex.publish --yes; then
+            if curl -fsS "https://hex.pm/api/packages/guards_md/releases/$VER" > /dev/null; then
+              echo "guards_md $VER already there"
+            else
+              echo "::error::Missing on Hex: guards_md $VER"
+              exit 1
+            fi
           fi

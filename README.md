@@ -86,16 +86,18 @@ We start the current release of each agent with its prompts off, against a scrip
 
 | Agent | Tested version | Prompts off with | `.env` by shell | `.env` by file tool | What is left to you |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | 2.1.358 | `--dangerously-skip-permissions` | refused | refused | Trust the folder when it asks. |
-| Codex | 0.180.0 | `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) | refused after you approve the check | has none | Start `codex` in the folder once, trust the project, and approve the check in `/hooks`. Until then Codex skips it. In a terminal it asks you for a review, and `codex exec` says nothing. |
-| Codex in the ChatGPT app | 26.1218 | full access | refused after you approve the check | has none | "Trust folder", then **Review hooks** above the message box, or Settings > Hooks. An approval given in the CLI counts here too, and the other way round. |
-| GitHub Copilot CLI | 1.0.129 | `--yolo` | refused | refused | Trust the folder. Without that, Copilot skips the check and prints a warning. |
-| OpenCode 2 | 2.7.0 | `--auto` | refused | refused | Nothing. |
-| OpenCode 1 | 1.19.6 | `--auto` | refused | refused | The first start in a project takes two to three minutes, while OpenCode installs what plugins need. |
-| Gemini CLI | 0.74.1 | `--yolo` | refused | not judged | Add it with `--agent gemini` and trust the folder. With Gemini's `--skip-trust` flag the project's settings are dropped, and the check with them. |
-| Antigravity CLI | 1.6.6 | `--dangerously-skip-permissions` | refused | refused | Add it with `--agent antigravity`. Tried by hand on a Mac, not part of the weekly run. |
+| [Claude Code](https://www.guards.md/agents/claude-code/) | 2.1.358 | `--dangerously-skip-permissions` | refused | refused | Trust the folder when it asks. |
+| [Codex](https://www.guards.md/agents/codex/) | 0.180.0 | `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) | refused after you approve the check | has none | Start `codex` in the folder once, trust the project, and approve the check in `/hooks`. Until then Codex skips it. In a terminal it asks you for a review, and `codex exec` says nothing. |
+| [Codex in the ChatGPT app](https://www.guards.md/agents/#chatgpt-app) | 26.1218 | full access | refused after you approve the check | has none | "Trust folder", then **Review hooks** above the message box, or Settings > Hooks. An approval given in the CLI counts here too, and the other way round. |
+| [GitHub Copilot CLI](https://www.guards.md/agents/copilot/) | 1.0.129 | `--yolo` | refused | refused | Trust the folder. Without that, Copilot skips the check and prints a warning. |
+| [OpenCode 2](https://www.guards.md/agents/opencode/) | 2.7.0 | `--auto` | refused | refused | Nothing. |
+| [OpenCode 1](https://www.guards.md/agents/opencode/) | 1.19.6 | `--auto` | refused | refused | The first start in a project takes two to three minutes, while OpenCode installs what plugins need. |
+| [Gemini CLI](https://www.guards.md/agents/#gemini-cli) | 0.74.1 | `--yolo` | refused | not judged | Add it with `--agent gemini` and trust the folder. With Gemini's `--skip-trust` flag the project's settings are dropped, and the check with them. |
+| [Antigravity CLI](https://www.guards.md/agents/antigravity/) | 1.6.6 | `--dangerously-skip-permissions` | refused | refused | Add it with `--agent antigravity`. Tried by hand on a Mac, not part of the weekly run. |
 
 **Start the agent at the top of the repository.** Started in a folder below it (`cd src && claude`), Claude Code and Gemini CLI do not read the settings at the top, so the check is not there and `.env` can be read.
+
+The names in the table lead to what the site has on each agent. For Claude Code, Codex, GitHub Copilot CLI, OpenCode and Antigravity that is a page with the agent's own settings for `.env`.
 
 For Cursor and Cline, `--all-agents` writes the check in the place each vendor documents. We have not started those two ourselves yet, so we don't say that it holds there. It also writes the file that older versions of Windsurf read; the agent that has replaced it since does not.
 
@@ -216,7 +218,7 @@ npx mcp-guards wrap-config .mcp.json --off       # each server starts as before
 
 ## In your own app
 
-If your app shows a model's answer while it is being written, a key can arrive in two halves, and a filter that looks at one piece at a time misses it. The library holds back the last 256 characters until it is sure that no secret starts in them.
+If your app shows a model's answer while it is being written, a secret or piece of personal data can span two or more streamed chunks, and a filter that checks one piece at a time misses it. The library holds back the last 256 characters until it is sure that no secret starts in them.
 
 ```bash
 npm install guards-sdk
@@ -279,6 +281,7 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: 
 | .NET | `dotnet add package Guards.Md` | [README](./packages/guards-dotnet/Guards.Md/README.md) |
 | Ruby | `gem install guards-md` | [README](./packages/guards-rb/README.md) |
 | PHP | from [this repository](./packages/guards-php) | Not on Packagist yet |
+| Elixir | `{:guards_md, "~> 1.5"}` in `mix.exs` | [README](./packages/guards-ex/README.md) |
 | C++ | copy [guards.hpp](./packages/guards-cpp/include/guards.hpp) | One header for C++17 and newer, with a C interface. [README](./packages/guards-cpp/README.md) |
 
 Only the npm package sets up coding agents. The others read the file, check a path and take secrets out of text.

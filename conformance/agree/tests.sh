@@ -11,6 +11,12 @@ rust() { (cd packages/guards-rs && "$@"); }
 java() { (cd packages/guards-md-java && "$@"); }
 # A text with letters of other scripts goes through the command as it is, apart from what is taken out.
 elixir_pipe() { [ "$(printf 'Ключ 🌿 alice@company.org\n' | elixir_package guards.redact)" = 'Ключ 🌿 [EMAIL]' ]; }
+# The first example of the README prints what stands below it.
+elixir_readme() {
+  node -e 'const fs = require("fs"), at = "packages/guards-ex/"; const [, code, out] = /```elixir\n([\s\S]*?)\n```\s+```text\n([\s\S]*?)\n```/.exec(fs.readFileSync(at + "README.md", "utf8").replace(/\r\n/g, "\n")); fs.writeFileSync(at + "readme.exs", code + "\n"); fs.writeFileSync(at + "readme.txt", out + "\n")'
+  elixir_package run readme.exs | tr -d '\r' | diff - packages/guards-ex/readme.txt; local code=$?
+  rm -f packages/guards-ex/readme.exs packages/guards-ex/readme.txt; return $code
+}
 elixir_package() { (cd packages/guards-ex && MIX_ENV=test mix "$@"); }
 case "$1" in
   javascript)
@@ -26,6 +32,7 @@ case "$1" in
     try "compile without warnings" elixir_package compile --warnings-as-errors
     try "the package's own tests" elixir_package test
     try "a text through the command" elixir_pipe
+    try "the first example of the README" elixir_readme
     try "the $cases shared cases" shared elixir_package guards.verify_conformance --fixtures ../../conformance/guards-md-v1/fixtures.json ;;
   php)
     try "the $cases shared cases and the package's own tests" shared php packages/guards-php/test_guards.php ;;

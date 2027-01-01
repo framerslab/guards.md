@@ -20,7 +20,7 @@ In a coding agent the check refuses a closed file before the agent opens it, als
 
 ## Look closer
 
-- [AI agent guardrails](https://www.guards.md/guardrails/): the kinds there are, who decides in each, and what each one leaves open
+- [AI agent guardrails](https://www.guards.md/guardrails/): seven types, who decides in each, and what each one leaves open
 - [Evals](https://www.guards.md/evals/): of 85 commands that print a closed file, 11 got past GUARDS.md in Claude Code on a Mac; with `npx guards-md lock` as well it was none, with Claude Code's own deny rules 55, and with nothing all 85
 - [Specification](https://www.guards.md/spec/): the file format, line by line
 - [Schema](https://www.guards.md/schemas/guards-md-v1.schema.json)
@@ -30,11 +30,12 @@ In a coding agent the check refuses a closed file before the agent opens it, als
 ## For your own app
 
 - [Secrets in streamed replies](https://www.guards.md/redaction/): take keys and passwords out of a model's answer while it is being written
-- [Packages](https://www.guards.md/packages/): JavaScript, Python, Go, Rust, Java, .NET, Ruby, PHP and C++
+- [Packages](https://www.guards.md/packages/): JavaScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++ and Elixir
 - [Run it yourself](https://www.guards.md/self-host/): the site, the web API and the MCP server
 
 ## Optional
 
+- [Announcing GUARDS.md](https://www.guards.md/blog/announcing-guards-md/): why we built it, the four deterministic checks, benchmark results, parser edge cases, limits, and roadmap
 - [The text of all pages](https://www.guards.md/llms-full.txt)
 - [Packages as data](https://www.guards.md/catalog.json)
 - [AGENTS.md, GUARDS.md and llms.txt: which file does what](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)

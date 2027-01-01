@@ -2,7 +2,7 @@
 
 ## 1.5.0, 1 January 2027
 
-The [Elixir package](./packages/guards-ex) reads GUARDS.md, checks paths and redacts text as it arrives, with no runtime dependencies.
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change, before you write a file in the new form. The check of 1.4.0 and older does not know it and refuses every call until the file is changed back.
 
 **GUARDS.md 1.0 is final.** If you have a file from December, check its patterns and move any settings you rely on in subfolders to the file at the top. [Section 8](./SPEC.md#8-files-from-before-10-was-final) lists the changes.
 
@@ -37,6 +37,8 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 **The specification is rewritten in plain words,** and the page on the site is made from [`SPEC.md`](./SPEC.md). It says how the format grows: a new key needs a new version number, and a program that meets a newer file says so and stops.
 
 **Every reader gives the same answer.** For a file written loosely, one language refused what another read: `deny_paths:[]` without a blank, a no-break space behind an entry, two quoted entries without a comma. Each such point has one answer now. The shared test cases went from 69 to 226, and with every change the readers of eight languages also answer the same [45,041 made-up lines](./conformance/agree/README.md) on Linux, macOS and Windows, and a program compares the answers. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text run the cases for running answers. The two converter cases test the tool alone. Programs test the calls they cover separately.
+
+**There is a library for Elixir,** [`guards_md`](./packages/guards-ex/README.md) on Hex. It reads the file, says whether a path is closed, and takes keys and personal data out of a text or of an answer that arrives in pieces.
 
 ## 1.4.0, 31 December 2026
 

@@ -9,6 +9,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/guards-cli/guards-md.mjs');
+const windows = process.platform === 'win32';
+const gitHome = windows && path.join(process.env.ProgramFiles, 'Git');
+const shell = windows ? path.join(gitHome, 'bin', 'bash.exe') : '/bin/sh';
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guards-git-')));
 let wrong = 0;
 let checks = 0;
@@ -28,7 +31,9 @@ function project(name, globalConfig = '') {
   const home = path.join(root, name.replace(/\W+/g, '-'));
   const dir = path.join(home, 'my app');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(home, 'gitconfig'), `[user]\n\tname = t\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n${globalConfig.replaceAll('$HOME', home)}`);
+  // A backslash in a git config value starts an escape such as \t.
+  const gitConfig = globalConfig.replaceAll('$HOME', home.split(path.sep).join('/'));
+  fs.writeFileSync(path.join(home, 'gitconfig'), `[user]\n\tname = t\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n${gitConfig}`);
   const env = { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
   for (const k of Object.keys(env)) if (/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|PREFIX|COMMON_DIR)$/.test(k)) delete env[k];
   delete env.CLAUDE_PROJECT_DIR;
@@ -163,7 +168,7 @@ await group(async () => {
   // 1.3.2 wrote there. Its line names one repository by its absolute path, so uninstall in that repository can take it out.
   const p = project('a line that 1.3.2 left in the shared folder', '[core]\n\thooksPath = $HOME/shared-hooks\n');
   const mine = `node "${p.dir}/.guards/deny-paths-hook.mjs" --agent git-pre-commit # guards-md:git-pre-commit\n`;
-  const other = `node "${p.home}/other${p.dir}/.guards/deny-paths-hook.mjs" --agent git-pre-commit # guards-md:git-pre-commit\n`;
+  const other = `node "${p.home}/other${p.dir.replace(/^[a-z]:/i, '')}/.guards/deny-paths-hook.mjs" --agent git-pre-commit # guards-md:git-pre-commit\n`;
   const shared = p.put('../shared-hooks/pre-commit', `#!/usr/bin/env bash\n${mine}${other}exit 0\n`, 0o755);
   p.cli('init', '--hooks');
   p.cli('uninstall');
@@ -207,7 +212,9 @@ await group(async () => {
   const p = project('an empty hook file git would skip');
   p.put('.git/hooks/pre-commit', '', 0o644);
   const r = install(p);
-  is('an empty hook file that is not executable is not called installed', p.text('.git/hooks/pre-commit') === '' && /not executable/.test(r.out), r.out);
+  // Git for Windows does not use a Unix executable bit.
+  if (windows) is('the empty hook gets the check', r.exit === 0 && bothLines(p), r.out);
+  else is('an empty hook file that is not executable is not called installed', p.text('.git/hooks/pre-commit') === '' && /not executable/.test(r.out), r.out);
   const q = project('sync --check after an install');
   q.cli('init', '--hooks', '--git');
   const c = q.cli('sync', '--check');
@@ -291,7 +298,8 @@ await group(async () => {
   p.put('.git/hooks/commit-msg', '#!/bin/sh\necho own\n', 0o644);
   const r = install(p);
   is('a hook that is a program, not text, keeps its bytes', fs.readFileSync(path.join(p.dir, '.git/hooks/pre-commit')).equals(bytes) && /not a text file/.test(r.out), r.out);
-  is('a hook that is not executable is left alone, with the reason', p.text('.git/hooks/commit-msg') === '#!/bin/sh\necho own\n' && /not executable/.test(r.out), r.out);
+  if (windows) is('the shell hook keeps its own command', p.text(msg).includes('echo own') && marked(p.text(msg)).length === 1, r.out);
+  else is('a hook that is not executable is left alone, with the reason', p.text(msg) === '#!/bin/sh\necho own\n' && /not executable/.test(r.out), r.out);
 });
 
 await group(async () => {
@@ -349,11 +357,14 @@ await group(async () => {
 await group(async () => {
   const p = project('a commit with no Node on the path');
   p.cli('init', '--agent', 'git');
-  const bin = path.join(p.home, 'bin');
-  fs.mkdirSync(bin);
-  for (const name of ['git', 'sh', 'bash', 'dirname', 'basename', 'env']) {
-    const found = p.run('/bin/sh', ['-c', 'command -v ' + name]);
-    fs.symlinkSync(found.out.trim(), path.join(bin, name));
+  // Git for Windows ships the shell and its tools together, without Node.
+  const bin = windows ? ['cmd', 'bin', 'usr/bin'].map((part) => path.join(gitHome, part)).join(path.delimiter) : path.join(p.home, 'bin');
+  if (!windows) {
+    fs.mkdirSync(bin);
+    for (const name of ['git', 'sh', 'bash', 'dirname', 'basename', 'env']) {
+      const found = p.run(shell, ['-c', 'command -v ' + name]);
+      fs.symlinkSync(found.out.trim(), path.join(bin, name));
+    }
   }
   p.put('notes.txt', 'new\n');
   p.git('add', 'notes.txt');
@@ -606,7 +617,7 @@ await group(async () => {
   const c = p.commit('notes');
   is('an ordinary commit goes through with the literal folder name', c.exit === 0, c.out);
   const line = JSON.parse(p.text(path.join(odd, '.codex/hooks.json'))).hooks.PreToolUse[0].hooks[0].command;
-  const call = p.run('/bin/sh', ['-c', line], odd, {}, '{"tool_name":"shell","tool_input":{"command":"ls"}}');
+  const call = p.run(shell, ['-c', line], odd, {}, '{"tool_name":"shell","tool_input":{"command":"ls"}}');
   is('Codex finds the hook under the literal name', call.exit === 0, call.out);
   p.put('a$(pwd)b/.env', 'KEY=made-up\n');
   p.git('add', '-f', 'a$(pwd)b/.env');

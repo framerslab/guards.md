@@ -294,15 +294,18 @@ for (const [folder, body] of [
     const sync = p.cmd('sync');
     ok(sync);
     if (broken) {
-      for (const r of [init, sync]) assert.ok(r.out.includes(name) && r.out.includes('line 4'), r.out);
+      // Discovery prints repository paths. The two hooks report the native absolute name.
+      const pointsToError = (r) => assert.ok(r.out.split(path.sep).join('/').includes(name) && r.out.includes('line 4'), r.out);
+      for (const r of [init, sync]) pointsToError(r);
       ok(p.cmd('pre-commit', '--files', 'README.md'));
+      ok(p.cmd('pre-commit')); // only README.md and src/index.js are staged
       const inside = p.cmd('pre-commit', '--files', `${folder}/free.txt`);
       assert.equal(inside.code, 2, inside.out);
-      assert.ok(inside.out.includes(name) && inside.out.includes('line 4'), inside.out);
+      pointsToError(inside);
       assert.equal(check.code, 1, check.out);
       for (const result of [search, read, check]) {
         assert.notEqual(result.code, 0, result.out);
-        assert.ok(result.out.includes(name) && result.out.includes('line 4'), result.out);
+        pointsToError(result);
       }
     } else {
       ok(search);

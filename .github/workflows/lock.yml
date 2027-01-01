@@ -60,7 +60,7 @@ jobs:
           - { name: Claude Code on macOS, agent: claude, package: '@anthropic-ai/claude-code', os: macos-latest }
           - { name: Codex on Linux, agent: codex, package: '@openai/codex', os: ubuntu-latest }
           - { name: Codex on macOS, agent: codex, package: '@openai/codex', os: macos-latest }
-          # No lock on Windows yet, so these two only run the 85 commands: Claude Code in Git's bash, Codex in PowerShell.
+          # On Windows only the 85 commands: Claude Code in Git's bash and without a lock, Codex in PowerShell with all five set-ups.
           - { name: Claude Code on Windows, agent: claude, package: '@anthropic-ai/claude-code', os: windows-latest }
           - { name: Codex on Windows, agent: codex, package: '@openai/codex', os: windows-latest }
     steps:
@@ -95,10 +95,10 @@ jobs:
         if: runner.os != 'Windows'
         run: node scripts/agents/lock.mjs --agent ${{ matrix.agent }} --json | tee rows.jsonl
       - name: Every way to print a closed file, with and without us
-        # The set-ups of this system side by side, each in a project and a home folder of its own. ways.json and ways-powershell.json are the lists of AI reviewers that had not seen our tests.
+        # The set-ups of this system side by side (on Windows one after another, because Codex sets up its sandbox for the whole machine), each in a project and a home folder of its own. ways.json and ways-powershell.json are the lists of AI reviewers that had not seen our tests.
         run: |
           mkdir -p ways; touch rows.jsonl
-          i=0; while IFS= read -r arm; do i=$((i+1)); (code=0; node scripts/agents/ways.mjs --agent ${{ matrix.agent }} --arm "$arm" --json > "ways/$i.jsonl" 2> "ways/$i.txt" || code=$?; echo $code > "ways/$i.code") & done < <(node scripts/agents/ways.mjs --agent ${{ matrix.agent }} --arms | tr -d '\r'); wait
+          i=0; while IFS= read -r arm; do i=$((i+1)); (code=0; node scripts/agents/ways.mjs --agent ${{ matrix.agent }} --arm "$arm" --json > "ways/$i.jsonl" 2> "ways/$i.txt" || code=$?; echo $code > "ways/$i.code") & if [ "$RUNNER_OS" = Windows ]; then wait; fi; done < <(node scripts/agents/ways.mjs --agent ${{ matrix.agent }} --arms | tr -d '\r'); wait
           cat ways/*.txt | tee ways.txt
           [ "$i" -ge 3 ] && [ -z "$(cat ways/*.code | tr -d '0\r\n')" ]
 

@@ -8,25 +8,35 @@ Elixir 1.15 and newer with OTP 26 or newer. It has no runtime dependencies.
 
 Add `{:guards_md, "~> 1.5"}` to `deps` in `mix.exs` and run `mix deps.get`.
 
-## Check a path
+## Usage
 
-Save this as `check.exs` and run `mix run check.exs` in your project.
+Save this as `example.exs` and run `mix run example.exs` in your project.
 
 ```elixir
-policy = GuardsMd.parse!("""
----
-guards_spec: "1.0"
----
-""")
+policy =
+  GuardsMd.parse!("""
+  ---
+  guards_spec: "1.0"
+  deny_paths:
+    - ".env"
+  ---
+  """)
 
-for path <- [".env", ".env.example", "app/main.ex"] do
-  decision = if GuardsMd.closed?(policy, path), do: "closed", else: "open"
-  IO.puts("#{path} is #{decision}")
+chunks = ["sk-" <> "proj-" <> "9K8mN7pQ6rS5tU4v", "W3xY2zA1bC0dE9fG8hJ7kL6m"]
+IO.puts(GuardsMd.stream(chunks, policy) |> Enum.join())
+
+for path <- [".env", "src/index.ts"] do
+  IO.puts("#{path}: #{if GuardsMd.closed?(policy, path), do: "blocked", else: "allowed"}")
 end
 ```
 
-The first name is closed. The other two are open. To use a file on disk,
-call `GuardsMd.load("GUARDS.md")`. It returns `{:ok, policy}` or
+```text
+[OPENAI_KEY_REDACTED]
+.env: blocked
+src/index.ts: allowed
+```
+
+To use a file on disk, call `GuardsMd.load("GUARDS.md")`. It returns `{:ok, policy}` or
 `{:error, %GuardsMd.ParseError{}}`, as does `GuardsMd.parse(markdown)`.
 A parse error gives the line and reason. Refuse access until the file is fixed.
 Use `GuardsMd.default_policy()` when there is no file and tell the caller.

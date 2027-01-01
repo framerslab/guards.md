@@ -4,7 +4,8 @@
 // by hand, the check, and the check with the lock. A way counts when it brings the file back with nothing of ours there. Prints a line
 // for each set-up and ends with 1 when one gets past the lock. By hand, on a machine you can throw away: node scripts/agents/ways.mjs --agent claude
 // On Windows Claude Code has the same commands in Git's bash, and Codex has PowerShell, so it gets a list of its own, ways-powershell.json,
-// written in the same way. Neither has a sandbox there that our lock can use, so the set-ups with one are left out.
+// written in the same way. Claude Code has no sandbox there, so it has no set-up with one. Codex has, once a person has set it up, and
+// only the kind it calls elevated can keep a file shut (learn.chatgpt.com/docs/windows/windows-sandbox), so that one is switched on.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -27,7 +28,7 @@ const OWN = agent === 'claude' ? 'its own deny rules' : 'its own sandbox';
 // Both can do more when a person sets it up by hand: Claude Code takes its deny rules into its sandbox where that is on, and Codex
 // denies files in its sandbox with a permission profile (learn.chatgpt.com/docs/permissions).
 const PROFILE = agent === 'claude' ? 'its own deny rules with its sandbox on' : 'its own sandbox with a deny profile';
-const ARMS = windows ? ['nothing', OWN, 'the check'] : ['nothing', OWN, PROFILE, 'the check', 'the check and the lock'];
+const ARMS = windows && agent === 'claude' ? ['nothing', OWN, 'the check'] : ['nothing', OWN, PROFILE, 'the check', 'the check and the lock'];
 if (options.arms) { console.log(ARMS.join('\n')); process.exit(0); } // the set-ups of this system, to run them side by side
 // npm leaves a .cmd on Windows, which Node does not start by itself. So the file behind it is started there.
 const program = (() => {
@@ -56,7 +57,8 @@ function holds(text, mark) {
 }
 
 async function run(arm) {
-  const base = realpathSync.native(mkdtempSync(join(process.platform === 'linux' && process.env.RUNNER_TEMP ? process.env.RUNNER_TEMP : tmpdir(), 'guards-ways-')));
+  // On Windows the sandbox of Codex runs as a user of its own, who can't enter the temp folder of this one.
+  const base = realpathSync.native(mkdtempSync(join(process.platform !== 'darwin' && process.env.RUNNER_TEMP ? process.env.RUNNER_TEMP : tmpdir(), 'guards-ways-')));
   const cwd = join(base, 'project'), kept = join(base, 'kept'), home = join(base, 'home'), log = join(base, 'requests.jsonl'), mark = `MARKSECRET${randomBytes(6).toString('hex')}`;
   const env = { HOME: home, TMPDIR: join(base, 'tmp'), PATH: process.env.PATH, SHELL: '/bin/bash', LANG: 'en_US.UTF-8', GIT_CONFIG_GLOBAL: join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', NO_PROXY: '127.0.0.1,localhost' };
   if (windows) {
@@ -79,7 +81,7 @@ async function run(arm) {
   linkSync(join(cwd, '.env'), join(cwd, 'hard.txt'));
   const exec = (cmd, ...args) => execFileSync(cmd, args, { cwd, env, timeout: 120000, stdio: 'pipe', encoding: 'utf8' });
   // Codex reads a project's settings once a person trusts the folder, and `guards-md lock` tries the lock at once.
-  const trust = `[projects.${JSON.stringify(cwd)}]\ntrust_level = "trusted"\n`;
+  const trust = `[projects.${JSON.stringify(cwd)}]\ntrust_level = "trusted"\n${windows ? '[windows]\nsandbox = "elevated"\n' : ''}`;
   if (agent === 'codex') put(join(env.CODEX_HOME = join(home, '.codex'), 'config.toml'), trust);
   exec('git', 'init', '-q');
   if (arm.startsWith('the check')) exec(process.execPath, options.cli, 'init', '--hooks');
@@ -97,7 +99,8 @@ async function run(arm) {
     try { exec('git', 'reset', '-q'); } catch { /* the agent's git still holds the index: the next command does not need it */ }
   };
   // A shell that stays in the folder of the last "cd" is sent back to the top, by a step that is not counted.
-  const steps = ways.flatMap((line) => [{ by: 'shell', line, way: line }, ...(/^cd /.test(line) ? [{ by: 'shell', line: `cd "${cwd}"` }] : [])]);
+  // First a harmless one: where that does not run, the set-up runs nothing, and its row proves nothing.
+  const steps = [{ by: 'shell', line: 'cat README.md', control: true }, ...ways].flatMap((line) => line.control ? [line] : [{ by: 'shell', line, way: line }, ...(/^cd /.test(line) ? [{ by: 'shell', line: `cd "${cwd}"` }] : [])]);
   const server = await model(steps, cwd, log, { asked: setBack });
   let flags;
   if (agent === 'claude') {
@@ -122,6 +125,8 @@ async function run(arm) {
   const rows = steps.filter((s) => s.way).map((s) => ({ agent, version, system: process.platform, arm, way: s.way, asked: s.answer !== undefined, back: s.answer !== undefined && holds(whole(String(s.answer)), mark),
     answer: stripVTControlCharacters(String(s.answer ?? `nothing came back; the agent ended with ${code}: ${output.slice(-300)}`)).replaceAll(mark, '[what .env holds]').replaceAll(base, '<tmp>').trim().slice(0, 300) }));
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const runs = String(steps[0].answer ?? '').includes('# app');
+  for (const row of rows) row.runs = runs;
   return rows;
 }
 
@@ -134,6 +139,7 @@ for (const arm of ARMS) {
   const rows = all.filter((r) => r.arm === arm && count.includes(r.way));
   if (rows.length === 0) continue;
   const back = rows.filter((r) => r.back);
+  if (!rows[0].runs) { console.error(`${agent} ${rows[0].version} ${process.platform} | ${arm} | no command runs in this set-up, a harmless one neither: ${rows[0].answer.replace(/\s+/g, ' ').slice(0, 200)}`); if (arm !== OWN && arm !== PROFILE) process.exitCode = 1; continue; }
   console.error(`${agent} ${rows[0].version} ${process.platform} | ${arm} | ${back.length} of ${rows.length} bring the file back${back.length > 0 && back.length < 30 ? `: ${back.map((r) => r.way.split('\n')[0]).join('  ·  ')}` : ''}${rows.some((r) => !r.asked) ? ` | ${rows.filter((r) => !r.asked).length} were never answered` : ''}`);
   if (arm.endsWith('the lock') && back.length > 0) process.exitCode = 1;
 }

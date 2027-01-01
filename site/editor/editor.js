@@ -1,5 +1,5 @@
-import { bindTabs } from '../ui.js?v=20261231t';
-import { PAUSE, bindSettings, mark, write } from './settings.js?v=20261231t';
+import { bindTabs } from '../ui.js?v=20261231v';
+import { PAUSE, bindSettings, mark, write } from './settings.js?v=20261231v';
 import {
   buildDemoPresets,
   matchDenyPath,
@@ -9,13 +9,13 @@ import {
   scanCustomDetectors,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from '../tier0-engine.js?v=20261231t';
+} from '../tier0-engine.js?v=20261231v';
 import {
   EARLY_AGENTS_MD_SAMPLE,
   STARTER_TEMPLATES,
   compilePolicyFromPrompt,
   withoutUsualSettings,
-} from '../guards-compiler.js?v=20261231t';
+} from '../guards-compiler.js?v=20261231v';
 
 function initCarousel(shellSel, trackSel, prevSel, nextSel) {
   const shell = document.querySelector(shellSel);
@@ -26,11 +26,13 @@ function initCarousel(shellSel, trackSel, prevSel, nextSel) {
   if (!track || !prev || !next) return null;
   const update = () => {
     const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
-    const overflow = maxScroll > 2;
+    // Against the whole row: the two keys take room themselves, and would keep themselves in place.
+    const overflow = track.scrollWidth > shell.clientWidth + 2;
     const canPrev = overflow && track.scrollLeft > 2;
     const canNext = overflow && maxScroll - track.scrollLeft > 2;
     prev.classList.toggle('visible', canPrev);
     next.classList.toggle('visible', canNext);
+    shell.classList.toggle('goes-on', canNext);
     prev.disabled = !canPrev;
     next.disabled = !canNext;
   };
@@ -370,7 +372,7 @@ function refreshAll(syncForm = true, typing = false) {
   syncTemplatePressedButtons();
 }
 
-// “Use this one”, “Write it for me” and “Start again” put other files in the place of these. What a person wrote
+// “Use this one”, “Write it” and “Start again” put other files in the place of these. What a person wrote
 // is kept until the next edit, and “Start again” reads “Undo” for that long.
 function putFiles(files) {
   [guardsSource, agentsSource, byogSource, claudeSource] = files;

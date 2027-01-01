@@ -20,7 +20,7 @@ const file = [
   '  deny_paths:',
   ['env', '    - ".env*"'],
   '    - "*.pem"',
-  '# for MCP servers and your app',
+  '# MCP servers, your app',
   'boundaries:',
   ['send', '  tool_call: block_secrets'],
   ['output', '  tool_output: redact'],
@@ -43,6 +43,15 @@ const stories = [
       ['grep -r KEY src'],
       ['npm test'],
     ] },
+  { id: 'publish', name: 'Publishing', asks: 'agent',
+    says: 'Tools use their own login, and programs can load <code>.env</code>. The two calls that print it are refused.',
+    calls: [
+      ['npm publish'],
+      ['node --env-file=.env publish.mjs'],
+      ['node --env-file=.env -p process.env', 'would print what it loads from ".env"', 'env'],
+      ['docker compose --env-file .env up'],
+      ['docker compose --env-file .env config', 'deny_paths blocked Bash on ".env"', 'env'],
+    ] },
   { id: 'rules', name: 'Its own rules', asks: 'agent',
     says: 'Edits of the list, the check and the settings that start it are refused, and so are commands that name them.',
     calls: [
@@ -61,7 +70,7 @@ const stories = [
       ['git commit --no-verify', 'self-protection blocked git commit --no-verify bypass', 'self'],
       ['git push'],
     ] },
-  { id: 'mcp', name: 'MCP servers', asks: 'mcp',
+  { id: 'mcp', name: 'MCP', asks: 'mcp',
     says: 'An MCP server opens files on its own. A small program in front of each server holds it to the same file.',
     calls: [
       ['files.read("README.md")'],
@@ -128,7 +137,7 @@ const block = (n, side) => `<svg class="${side === 'left' ? 'stopped' : 'passed'
 const wayOf = (w, i) => `<div class="ways" role="tabpanel" id="ways-${w.id}" aria-labelledby="ways-tab-${w.id}"${i ? ' hidden' : ''}>
   <p class="ways-key"><span>did not print it</span> <span>printed the file</span></p>
   <dl class="on-line">
-${w.rows.map(([name, n]) => `    <div class="way" data-stopped="${Math.round((85 - n) / 85 * 4)}"><dt>${name}</dt><dd>${block(85 - n, 'left')}${block(n, 'right')}<span class="count">${n} <small>of 85</small></span> <span class="visually-hidden">commands printed the file</span></dd></div>`).join('\n')}
+${w.rows.map(([name, n]) => `    <div class="way" data-stopped="${Math.round((85 - n) / 85 * 4)}"><dt>${name}</dt><dd>${block(85 - n, 'left')}${block(n, 'right')}<span class="count">${n} <small>of 85 <span class="visually-hidden">commands</span> printed</small></span> <span class="visually-hidden">the file</span></dd></div>`).join('\n')}
   </dl>
   <p class="ways-note">${w.note}</p>
 </div>`;

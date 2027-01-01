@@ -16,7 +16,7 @@ npx guards-md init --hooks
 
 It writes GUARDS.md into your repository, adds a short note to your AGENTS.md, and sets up the check in Claude Code, Codex, OpenCode, and in Antigravity, Cursor and others that are on your computer. In Codex, approve the check once in `/hooks`.
 
-GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiMgZm9yIE1DUCBzZXJ2ZXJzIGFuZCB5b3VyIGFwcApib3VuZGFyaWVzOgogIHRvb2xfY2FsbDogYmxvY2tfc2VjcmV0cwogIHRvb2xfb3V0cHV0OiByZWRhY3QKICBzdHJlYW1fb3V0cHV0OiByZWRhY3QKLS0tCg)
+GUARDS.md [Edit](https://www.guards.md/editor/#policy=LS0tCmd1YXJkc19zcGVjOiAiMS4wIgptb2RlOiBlbmZvcmNlCnBpaV9yZWRhY3Rpb246CiAgZGVueV9wYXRoczoKICAgIC0gIi5lbnYqIgogICAgLSAiKi5wZW0iCiMgTUNQIHNlcnZlcnMsIHlvdXIgYXBwCmJvdW5kYXJpZXM6CiAgdG9vbF9jYWxsOiBibG9ja19zZWNyZXRzCiAgdG9vbF9vdXRwdXQ6IHJlZGFjdAogIHN0cmVhbV9vdXRwdXQ6IHJlZGFjdAotLS0K)
 
 ```
 ---
@@ -26,7 +26,7 @@ pii_redaction:
   deny_paths:
     - ".env*"
     - "*.pem"
-# for MCP servers and your app
+# MCP servers, your app
 boundaries:
   tool_call: block_secrets
   tool_output: redact
@@ -45,6 +45,16 @@ This file closes `.env` and `.env.local`. Opening them by name is refused, and s
 - `grep -r KEY .` **refused** a recursive grep over "." would read ".env"
 - `grep -r KEY src` runs
 - `npm test` runs
+
+#### Publishing
+
+Tools use their own login, and programs can load `.env`. The two calls that print it are refused.
+
+- `npm publish` runs
+- `node --env-file=.env publish.mjs` runs
+- `node --env-file=.env -p process.env` **refused** would print what it loads from ".env"
+- `docker compose --env-file .env up` runs
+- `docker compose --env-file .env config` **refused** deny_paths blocked Bash on ".env"
 
 #### Its own rules
 
@@ -66,7 +76,7 @@ Edits of the list, the check and the settings that start it are refused, and so 
 - `git commit --no-verify` **refused** self-protection blocked git commit --no-verify bypass
 - `git push` runs
 
-#### MCP servers
+#### MCP
 
 An MCP server opens files on its own. A small program in front of each server holds it to the same file.
 
@@ -85,6 +95,7 @@ In your own code, the JavaScript library checks each tool call of your model, an
 - `send_mail("password: …")` **refused** GUARDS_TOOL_CALL_SECRET_BLOCKED
 - `post("The build is green")` runs
 - `reply("Your key is sk-proj-9K8m…")` **runs** Your key is [OPENAI_KEY_REDACTED]
+The same check answers here, in your browser. Nothing is run, and what you type is not sent.
 
 ### How often `.env` was printed
 
@@ -281,6 +292,15 @@ If you work with an agent all day, you have probably turned its permission promp
 
 The list is about files, and it does not make the agent careful. It can still delete, push and upload. When nobody is watching, give it a container or a virtual machine to work in.
 
+### Let an agent publish and deploy
+
+The list closes the files that hold a token. The tools that need the token still read them, so an agent can publish with your account without opening those files.
+
+- **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `npm publish`, `gh release create` or `git push`. The [longer list](https://github.com/framerslab/guards.md/tree/master/examples/prompts-off) also closes files where tools keep their logins, such as `.npmrc` and `.aws`, and all of these still run.
+- **With a token in .env.** `node --env-file=.env publish.mjs` and `docker compose --env-file .env up` run, and so does a script in `package.json` that loads the file. `source .env` is refused, because a later command in that shell could print the values.
+- **With every token open to the agent.** If you want the agent to read your tokens and use them itself, start from the example [True YOLO mode](https://www.guards.md/editor/?template=yolo). Its list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`, and `npx guards-md init --hooks --git` also refuses a commit that holds a key.
+The list does not cover a token that is already in the agent's environment, where `printenv` shows it, or one that a tool prints when asked, as `gh auth token` does. An agent that can change `publish.mjs` can also make it print the token. If a token must never get out, publish from your build server, with a person who approves each release.
+
 ### Guardrails for MCP servers
 
 An MCP server is a separate program that your agent talks to, and it can open files on its own. If your servers run on your machine, this command puts a small program in front of each one:
@@ -351,7 +371,7 @@ We keep a list of shell commands an agent might try. The check has to refuse 1,7
 | Get past the check in ways that reviewers found | 617 | Refused |
 | Everyday work, and commands that only look like the ones above | 1,373 | Let through |
 
-[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work it refused 9. Five read a real `.env` or key file, one would have skipped the check before a commit, one searched a folder too large to look through first, and two were harmless one-line programs.
+[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work, version 1.3.7 refused 16. Six of them read a real `.env` or key file, one would have skipped the check before a commit, six searched folders that were too large to look through in time, and three were harmless.
 
 ### Installing and removing
 
@@ -452,7 +472,7 @@ One rule is about the file next door: `AGENTS.md` **MUST NOT** tell an agent to 
 - Streaming: Same result as scanning the whole response
 - Session vault and memory writes
 - Rules for implementations in other languages
-- Set up once, then enforce on every turn
+- Set up once, then check on every turn
 - Known limits and v1.1 drafts
 - Governance
 
@@ -567,9 +587,9 @@ All conformant `GUARDS.md` runtimes **MUST** work inside streaming agent loops (
 
 | Stage | Check points | Flow API | Execution rules |
 | --- | --- | --- | --- |
-| **Streamed reply chunks** | stream_output | createGuardTransformStream() / guardStream() | Processes chunks via `push(chunk) -> flush()`, keeping 96 characters of emitted left context by default and holding back `holdback_chars` (256) of trailing text, extending up to `max_token_chars` (2048) while a candidate token or multi-part secret prefix touches the end of the buffer. |
-| **Complete messages and tool frames** | input, tool_call, tool_output | guardInput() / guardToolCall() / PreToolUse | Evaluates complete input messages, assembled JSON tool arguments at `content_block_stop` or `function_call_arguments.done`, and tool results synchronously before side effects run. |
-| **When saving memory after a stream** | memory_write | await guardMemoryWrite() at flush() | Scrubs pattern matches locally before calling an optional single-call classifier (`PremiseGuard`) prior to durable storage, adding 0 ms to Time-To-First-Token unless synchronous `stream_output: block` buffering is configured. |
+| Streamed reply chunks | stream_output | createGuardTransformStream() / guardStream() | Processes chunks via `push(chunk) -> flush()`, keeping 96 characters of emitted left context by default and holding back `holdback_chars` (256) of trailing text, extending up to `max_token_chars` (2048) while a candidate token or multi-part secret prefix touches the end of the buffer. |
+| Complete messages and tool frames | input, tool_call, tool_output | guardInput() / guardToolCall() / PreToolUse | Evaluates complete input messages, assembled JSON tool arguments at `content_block_stop` or `function_call_arguments.done`, and tool results synchronously before side effects run. |
+| When saving memory after a stream | memory_write | await guardMemoryWrite() at flush() | Scrubs pattern matches locally before calling an optional single-call classifier (`PremiseGuard`) prior to durable storage, adding 0 ms to Time-To-First-Token unless synchronous `stream_output: block` buffering is configured. |
 
 Across standard response payloads, splitting a UTF-8 or UTF-16 stream at arbitrary chunk boundaries **MUST** produce the same redacted output as scanning the full response in one pass:
 
@@ -631,6 +651,8 @@ The link itself contains the text of this file and any others you tick.
 Start from one of these and change what you need.
 
 - **Coding agents** — Closes .env files, private keys and package tokens.
+- **Publishing and deploying** — Closes the files where tools keep a login, such as .npmrc, .aws and .ssh. The agent can still publish, and sees a token only if a tool or a script prints it.
+- **True YOLO mode** — The agent may read your tokens and passwords and use them directly. The check still refuses edits of these rules, and with --git a commit that holds a key.
 - **Payments** — For an app that handles cards and bank accounts. Takes card and account numbers out of prompts and answers.
 - **Medical records** — For an app that handles patient records. Takes out record numbers, birth dates and addresses. For names in sentences you need a model as well.
 - **Customer support** — The model sees a stand-in for an email address or a phone number. Only the tools you name get the real one.
@@ -1055,6 +1077,14 @@ The same command sets up Codex and OpenCode. Codex needs you to approve the chec
 
 Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. [Test results](https://www.guards.md/evals/#agents)
 
+### Can my agent still publish and deploy?
+
+Yes. `npm publish`, `git push` and cloud tools use their own login and run as before. A program may also start with `.env`, as in `node --env-file=.env publish.mjs`. Commands that would print the file, such as `cat .env`, are refused. A script that is given a token can still print it. [How to set it up](https://www.guards.md/agents/#publish)
+
+### Can I let the agent use my tokens directly?
+
+Yes. Empty the list in `GUARDS.md`, or start from the example True YOLO mode in the editor. The agent then reads `.env` and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`. [Open the example](https://www.guards.md/editor/?template=yolo)
+
 ### Claude Code has deny rules already. Why use this?
 
 Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as `cat`. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them.
@@ -1258,7 +1288,7 @@ If your company decides which packages may be used, point the tool at your own l
 ```
 npx guards-md catalog --catalog ./internal/catalog.json
 
-# or for every call on this machine
+# or for this machine
 export GUARDS_CATALOG_URL="https://packages.example.com/guards/catalog.json"
 ```
 
@@ -1290,8 +1320,11 @@ export const guards = createGuardPipeline({
 Both commands work offline once the package is on the machine.
 
 ```
-npx guards-md check .              # every GUARDS.md in this repository
-npx guards-md verify-conformance   # the 69 shared test cases
+# every GUARDS.md here
+npx guards-md check .
+
+# the 69 shared test cases
+npx guards-md verify-conformance
 ```
 
 ---
@@ -1364,12 +1397,12 @@ A repository can hold three files for AI tools, and their names look alike. They
 
 ```
 shop/
-├── AGENTS.md                 how to build and test the shop
-├── GUARDS.md                 .env files and keys stay closed
-├── .guards/                  the check, written by the installer
-├── docs/public/llms.txt      goes on the documentation site
+├── AGENTS.md             how to build and test the shop
+├── GUARDS.md             .env files and keys stay closed
+├── .guards/              the check, written by the installer
+├── docs/public/llms.txt  goes on the documentation site
 └── services/payments/
-    └── GUARDS.md             closes the settlement files as well
+    └── GUARDS.md         closes the settlement files as well
 ```
 
 The second GUARDS.md is for the payments team. It can close more files in its own folder. It cannot open what the file at the top has closed, unless the file at the top allows that.
@@ -1382,7 +1415,8 @@ With GUARDS.md a program looks at the call before the file is opened. This is wh
 
 ```
 { "tool_name": "Read",
-  "tool_input": { "file_path": "services/payments/.env.production" } }
+  "tool_input": {
+    "file_path": "services/payments/.env.production" } }
 ```
 
 And this is what comes back, with an exit code that tells Claude Code not to go on:
@@ -1395,7 +1429,8 @@ You can try that without an agent, in a repository that has the check:
 
 ```
 echo '{"tool_name":"Read","tool_input":{"file_path":".env"}}' \
-  | node .guards/deny-paths-hook.mjs --agent claude; echo "exit $?"
+  | node .guards/deny-paths-hook.mjs --agent claude
+echo "exit $?"
 ```
 
 ### Which ones do you need?
@@ -1444,7 +1479,8 @@ pii_redaction:
   presets: [secrets, pii]
   vault_enabled: true
   vault_allow_tools:
-    lookup_customer: ["email"]   # this tool may get the real email address
+    # may get the real address
+    lookup_customer: ["email"]
   deny_paths:
     - "**/.env"
 ---
@@ -1510,7 +1546,9 @@ We count page views, and clicks on buttons such as Copy, Share and the menu. For
 
 The counter is [Plausible](https://plausible.io/data-policy), on a server of our own at `analytics.manic.agency`, which Manic Agency LLC runs for us. It uses the IP address and the browser to tell visits apart within one day and to work out country, region and city, and then drops both: they are not stored. What stays are counts, without an end date. We do not sell them or give them to anybody.
 
-If your browser sends Global Privacy Control or Do Not Track, nothing is counted. You can also turn it off here:
+If your browser sends Global Privacy Control or Do Not Track, nothing is counted. You can also turn it off here.
+
+Counting in this browser:
 
 ### What our servers see
 

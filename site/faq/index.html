@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231v" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
-  <script src="/theme-init.js?v=20261231t"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231v" />
+  <script src="/theme-init.js?v=20261231v"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231v" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -84,6 +84,22 @@
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. Test results"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can my agent still publish and deploy?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. npm publish, git push and cloud tools use their own login and run as before. A program may also start with .env, as in node --env-file=.env publish.mjs. Commands that would print the file, such as cat .env, are refused. A script that is given a token can still print it. How to set it up"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I let the agent use my tokens directly?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Empty the list in GUARDS.md, or start from the example True YOLO mode in the editor. The agent then reads .env and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of GUARDS.md. Open the example"
             }
           },
           {
@@ -333,7 +349,7 @@
         </article>
         <article id="claude-env" class="faq-item">
           <h2>How do I stop Claude Code from reading .env?</h2>
-          <p>Run <code>npx guards-md init --hooks</code> at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. <a href="/agents/#claude-code">More about Claude Code</a></p>
+          <p>Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. <a href="/agents/#claude-code">More about Claude Code</a></p>
         </article>
         <article id="ignore" class="faq-item">
           <h2>Does Claude Code leave .env alone by itself?</h2>
@@ -346,6 +362,14 @@
         <article id="yolo" class="faq-item">
           <h2>Does it still work in YOLO mode?</h2>
           <p>Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. <a href="/evals/#agents">Test results</a></p>
+        </article>
+        <article id="publish" class="faq-item">
+          <h2>Can my agent still publish and deploy?</h2>
+          <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login and run as before. A program may also start with <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. Commands that would print the file, such as <code>cat .env</code>, are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
+        </article>
+        <article id="open-tokens" class="faq-item">
+          <h2>Can I let the agent use my tokens directly?</h2>
+          <p>Yes. Empty the list in <code>GUARDS.md</code>, or start from the example True YOLO mode in the editor. The agent then reads <code>.env</code> and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of <code>GUARDS.md</code>. <a href="/editor/?template=yolo">Open the example</a></p>
         </article>
         <article id="deny" class="faq-item">
           <h2>Claude Code has deny rules already. Why use this?</h2>
@@ -373,7 +397,7 @@
         </article>
         <article id="remove" class="faq-item">
           <h2>How do I take it out again?</h2>
-          <p>Run <code>npx guards-md uninstall</code>. It removes what it wrote and leaves GUARDS.md and your own settings as they were.</p>
+          <p>Run <code>npx <span class="nb">guards-md</span> uninstall</code>. It removes what it wrote and leaves GUARDS.md and your own settings as they were.</p>
         </article>
         <article id="speed" class="faq-item">
           <h2>Will it slow my agent down?</h2>
@@ -453,6 +477,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231t"></script>
+  <script type="module" src="/app.js?v=20261231v"></script>
 </body>
 </html>

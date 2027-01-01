@@ -321,10 +321,9 @@ await group(async () => {
   const files = ['.gemini/settings.json', '.windsurf/hooks.json', '.clinerules/hooks/PreToolUse'];
   const read = () => files.map((rel) => fs.readFileSync(path.join(p.dir, rel), 'utf8'));
   const today = read();
-  const end = ' ; exit $((2*!!($?-ne$true)))';
-  const earlier = [...today.slice(0, 2).map((text) => text.replaceAll(end, '')), [...today[2].split('\n').slice(0, 4), 'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre', ''].join('\n')];
+  const earlier = [...today.slice(0, 2).map((text) => text.replace(/node -e .*?"( \.guards\/deny-paths-hook\.mjs --agent \w+ --event \w+) ; exit [^"]*/g, 'node$1')), [...today[2].split('\n').slice(0, 4), 'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre', ''].join('\n')];
   const back = () => files.forEach((rel, i) => p.put(rel, earlier[i]));
-  is('Gemini CLI, Windsurf and Cline get a line that refuses when it fails', today.every((text, i) => text !== earlier[i]), today.join('\n'));
+  is('Gemini CLI, Windsurf and Cline get a line that refuses when it fails', today.every((text, i) => text !== earlier[i]) && earlier[0].includes('"command": "node .guards/deny-paths-hook.mjs --agent gemini --event pre"'), earlier.join('\n'));
   back();
   is('sync brings the lines of 1.5.1 up to date', p.cli(p.dir, 'sync').exit === 0 && read().every((text, i) => text === today[i]), read().join('\n'));
   back();

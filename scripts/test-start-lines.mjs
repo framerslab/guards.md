@@ -107,6 +107,25 @@ for (const [name, shell] of shells) {
   }
 }
 
+// A branch from before the check has no .guards, and a session keeps the lines it has read. They go on from the copy in the git folder.
+spawnSync('git', ['init', '-q'], { cwd: dir, env: withNode });
+const call = (shell, command) => start(shell, gemini.BeforeTool[0].hooks[0].command, { env: withNode }, JSON.stringify({ cwd: dir, tool_name: 'run_shell_command', tool_input: { command } }));
+if (shells.length) call(shells[0][1], 'ls'); // makes the copy
+const away = ['.guards', 'GUARDS.md'].map((name) => [path.join(dir, name), path.join(root, name)]);
+for (const [from, to] of away) fs.renameSync(from, to);
+for (const [name, shell] of shells) {
+  for (const [command, answer] of [['ls', 'allow'], ['git switch -', 'allow'], ['cat .env', 'deny']]) {
+    const r = call(shell, command);
+    is(`Gemini CLI in ${name}, on a branch without .guards: ${command} gets ${answer}`, r.code === 0 && r.out.includes(`"decision":"${answer}"`), `${r.code} ${r.said}`);
+  }
+}
+fs.rmSync(path.join(dir, '.git/guards'), { recursive: true, force: true });
+for (const [name, shell] of shells) {
+  const r = call(shell, 'ls');
+  is(`Gemini CLI in ${name}, without the copy too: a refusal that says what to do`, r.code === 2 && /git switch to one that has it/.test(r.said), `${r.code} ${r.said}`);
+}
+for (const [from, to] of away) fs.renameSync(to, from);
+
 // Cline reads only what its script prints. It starts this one on Linux and macOS; on Windows it looks for PreToolUse.ps1.
 if (!windows) {
   for (const tool of ['sh', 'dirname']) fs.symlinkSync(['/bin', '/usr/bin'].map((folder) => path.join(folder, tool)).find((file) => fs.existsSync(file)), path.join(noNode, tool));
@@ -123,6 +142,9 @@ if (!windows) {
   fs.writeFileSync(hook, 'process.exitCode = 1;\n');
   const failed = cline({ env: withNode });
   is('Cline: a check that fails is a refusal', failed.answer.cancel === true, failed.said);
+  fs.writeFileSync(hook, "console.log('No version is set for node'); process.exitCode = 126;\n");
+  const words = cline({ env: withNode });
+  is('Cline: words that are no answer are a refusal', words.said.includes('"cancel":true'), words.said);
 }
 
 try {

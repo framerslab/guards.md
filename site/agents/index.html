@@ -202,7 +202,7 @@
           </table>
         </div>
         <p class="prose">Start the agent at the top of the repository. Started in a folder below it, as in <code>cd src &amp;&amp; claude</code>, Claude Code and Gemini CLI do not read the settings at the top. The check is not there then, and <code>.env</code> can be read.</p>
-        <p class="prose" id="without-node">Each computer needs Node 18 or newer, on the PATH that the agent gets. An app that you start from the Dock can have another PATH than your terminal. If the agent finds no Node, the check cannot start. Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity and Cursor then refuse each call. Older versions of <a href="#claude-code">Claude Code</a> and <a href="#codex">Codex</a> go on without the check, and so do <a href="#copilot">Local sessions in VS Code</a>. <a href="#others">Cline</a> refuses on macOS and Linux, and has no check on Windows. For OpenCode and Antigravity we have tested this. For the others it is what their documentation or source code says.</p>
+        <p class="prose" id="without-node">Each computer needs Node 18 or newer, on the PATH that the agent gets. An app that you start from the Dock can have another PATH than your terminal. If the agent finds no Node, the check cannot start. Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI, Antigravity and Cursor then refuse each call. Older versions of <a href="#claude-code">Claude Code</a> and <a href="#codex">Codex</a> go on without the check, as does a Codex hook that <code class="nb">guards-md</code> 1.3.2 or earlier wrote, and so do <a href="#copilot">Local sessions in VS Code</a>. <a href="#others">Cline</a> refuses on macOS and Linux, and has no check on Windows. For OpenCode and Antigravity we have tested this. For the others it is what their documentation or source code says.</p>
         <p class="prose">How we start each agent, and <a href="/evals/">what came out</a>, is on the evals page.</p>
       </div>
     </section>
@@ -236,6 +236,7 @@
         <p>On a build machine nobody can approve the check. The flag <code><span class="nb">--dangerously-</span><span class="nb">bypass-hook-trust</span></code> runs every enabled hook without an approval. OpenAI means it for <a href="https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks">one-off automation whose hooks were checked outside Codex</a>, so use it only if you have read and trust all of them. Otherwise an administrator can set up managed hooks, which Codex trusts without asking.</p>
         <p>An update of <code class="nb">guards-md</code> can change the line that starts the check, and Codex then asks for the approval again.</p>
         <p>Versions before 0.173 let a call through when the check itself cannot start, for example without Node, so update first.</p>
+        <p>Did you add the check with <code class="nb">guards-md</code> 1.3.2 or earlier? Then every version of Codex goes on when the check cannot start, and <code>sync</code> does not change that, because you have approved the hook as it is. Run <code>npx <span class="nb">guards-md@latest</span> init <span class="nb">--hooks</span> <span class="nb">--agent codex</span></code> once and approve the hook again.</p>
       </div>
     </section>
 

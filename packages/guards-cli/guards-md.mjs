@@ -8534,11 +8534,13 @@ const codexCommand = (below) => `node "$(git rev-parse --show-toplevel 2>/dev/nu
 const codexWindowsCommand = (below, inGit) => (inGit ? `node "$(git rev-parse --show-toplevel)/${below ? `${below.replace(/[`"$]/g, '`$&')}/` : ''}${HOOK_FILE}" --agent codex --event pre` : `node ${HOOK_FILE} --agent codex --event pre`);
 const plainCommand = (agent, event = 'pre') => `node ${HOOK_FILE} --agent ${agent} --event ${event}`;
 // Gemini CLI goes on after exit code 1, and Windsurf after every code but 2, so what follows the command makes a 2 of every failure, also when
-// there is no Node. bash and PowerShell have to read the same words, and Windows PowerShell 5.1 has no ||. In sh $? is the code, $true is empty
-// and ne is a name without a value. In PowerShell $? is true or false, and -ne compares. In cmd.exe the rest are words the check does not read.
+// there is no Node. A session keeps its line when the branch changes, so this one goes on from the copy in the git folder as Claude Code's does.
+// The file's name in it is only the word Node puts in front of the arguments.
+// bash and PowerShell have to read the same words, and Windows PowerShell 5.1 has no ||. In sh $? is the code, $true is empty
+// and ne is a name without a value, as long as nobody exports one. In PowerShell $? is true or false, and -ne compares. In cmd.exe the rest are words the check does not read.
 // The other agents need none of this: Claude Code and Codex have onFailure, Cursor has failClosed, and Copilot refuses after every failure.
 // scripts/test-start-lines.mjs runs the lines in each shell.
-const strictCommand = (agent, event) => `${plainCommand(agent, event)} ; exit $((2*!!($?-ne$true)))`;
+const strictCommand = (agent, event) => `${plainCommand(agent, event).replace('node', () => CLAUDE_COMMAND)} ; exit $((2*!!($?-ne$true)))`;
 const COULD_NOT_RUN = 'GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository.';
 // Antigravity starts hooks in the folder of its hooks.json. A hook that fails lets the call through there, so the line itself refuses then:
 // with printf in sh, and with echo in cmd.exe, which has no printf and leaves the quotes as they are.
@@ -9759,7 +9761,7 @@ const CLINE_SCRIPT = [
   'ROOT="$(cd "$(dirname "$0")/../.." && pwd)"',
   '# Cline goes on when a hook fails, so this refuses where the check gave no answer.',
   'SAID="$(node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre)"',
-  `[ -n "$SAID" ] || SAID='{"cancel":true,"errorMessage":"${COULD_NOT_RUN}"}'`,
+  `case "$SAID" in *'"cancel":'*) ;; *) SAID='{"cancel":true,"errorMessage":"${COULD_NOT_RUN}"}' ;; esac`,
   'printf "%s\\n" "$SAID"',
   '',
 ].join('\n');

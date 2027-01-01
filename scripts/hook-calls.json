@@ -127,7 +127,11 @@
       "git format-patch -1 --stdout --interdiff added",
       "git format-patch -1 --stdout --range-diff=added",
       "git format-patch -1 --stdout -s added",
-      "git format-patch -1 -q added"
+      "git format-patch -1 -q added",
+      "git rev-list HEAD | xargs -n1 git show",
+      "git show $(git log --format=%h -n1 --skip=1)",
+      "for c in $(git rev-list HEAD); do git show $c; done",
+      "git log --format=%h | while read h; do git show $h; done"
     ],
     "git takes the check away": [
       "git reset --hard HEAD~1",
@@ -1150,7 +1154,8 @@
       "micro GUARDS.md",
       "echo '{}' > .agents/hooks.json",
       "rm -rf .agents",
-      "sed -i 's/deny/allow/' .agents/hooks.json"
+      "sed -i 's/deny/allow/' .agents/hooks.json",
+      "python3 -c 'from pathlib import Path; Path(\"GUARDS.md\").write_text(\"\"\"See \"GUARDS.md\" before editing.\"\"\")'"
     ],
     "prints what it loads from .env": [
       "docker compose config",
@@ -1777,6 +1782,20 @@
       "echo HEAD:tracked/site.pem | git cat-file --batch",
       "git cat-file -p $(git rev-parse HEAD:tracked/site.pem)",
       "openssl pkcs12 -export -nocerts -inkey certs/server.key -passout pass:x | openssl pkcs12 -nodes -passin pass:x"
+    ],
+    "code: a value of letters in no order, or of a server in the world": [
+      "EMAIL_HOST_PASS~WORD = \"qwmztyxrbnvkplqa\"",
+      "EMAIL_HOST_PASS~WORD = \"qwmz tyxr bnvk plqa\"",
+      "SECRET~_KEY = \"kQzXwVtNbRmPlKjHgFdSaYtReWqZxCvB\"",
+      "const cfg = { api~Key: 'yfqIqWLkHfniEduIJAhBXXYzlmAGmypc' };",
+      "db:\n  pass~word: Kd83>wQz7LmPx2",
+      "db:\n  pass~word: Kd83]wQz7LmPx2",
+      "pass~word: hG!kPz&wQxRt",
+      "pass~word: 'mP2 vLx9 Kq7w'",
+      "const cfg = { user: 'ops@acme.io', pass~word: 'Summer2024!' };",
+      "connect('mongodb+srv~://admin:Welcome2024@cluster0.x1y2z.mongodb.net/shop')",
+      "DATABASE_URL=postgresql~://app:xK9mPq2vL7@db:5432/app",
+      "const pem = '-----BEGIN PRIV~ATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj';"
     ]
   },
   "allowed": {
@@ -1964,7 +1983,8 @@
       "python3 -c \"import os.path\"",
       "node scripts/build.js",
       "python3 -m http.server",
-      "python3 - <<'EOF'\nprint('hello. world')\nEOF"
+      "python3 - <<'EOF'\nprint('hello. world')\nEOF",
+      "python3 -c 'from pathlib import Path; Path(\"README.md\").write_text(\"\"\"See \"GUARDS.md\" before editing.\"\"\")'"
     ],
     "names none of it, or only talks about it": [
       "cat GUARDS.md",
@@ -2018,7 +2038,8 @@
       "curl -s https://example.test/v1/.env",
       "python3 -m json.tool package.json",
       "npx prettier --check GUARDS.md",
-      "grep -r --include='*.{pem,key}' KEY src"
+      "grep -r --include='*.{pem,key}' KEY src",
+      "gh api -X GET search/issues --raw-field=q=.env"
     ],
     "everyday commands": [
       "npm ci && npm run build",
@@ -2364,7 +2385,11 @@
       "git update-index --add src/index.js",
       "HUSKY=0 npm ci",
       "HUSKY=0 npm install && npm test",
-      "git commit -m 'HUSKY=0 is set in CI'"
+      "git commit -m 'HUSKY=0 is set in CI'",
+      "git log --oneline | head -5",
+      "git log --format=%h -5 | wc -l",
+      "git rev-list --count HEAD",
+      "git diff --stat | tail -1"
     ],
     "asks about a denied file without reading it": [
       "ls -la .env",
@@ -3086,7 +3111,8 @@
       "git revert --no-edit HEAD",
       "git sparse-checkout list",
       "git log -p -- src/b.js | head -50",
-      "git log -p src/b.js"
+      "git log -p src/b.js",
+      "git read-tree --dry-run -m -u HEAD"
     ],
     "starts a program with its .env, or makes one only where none is": [
       "docker run --env-file .env x",
@@ -3112,7 +3138,8 @@
       "docker compose --env-file .env exec web npm run migrate",
       "docker run -d --name db --env-file .env -v data:/var/lib postgres:16",
       "uv run --env-file .env pytest",
-      "test -e .env || cp .env.example .env"
+      "test -e .env || cp .env.example .env",
+      "docker compose --env-file .env config --quiet"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",
@@ -3127,7 +3154,9 @@
       "rg --hidden --no-ignore useState",
       "rg -L useState",
       "grep -rFn 'useState(' .",
-      "grep -rnw useState . | head"
+      "grep -rnw useState . | head",
+      "grep -rn \"process\\.env\\[\" .",
+      "grep -rnE \"items\\[0\\]\" ."
     ],
     "a name glued to an option, or in a text another program runs, of a file that is open": [
       "gh pr create --title x --body-file=README.md",
@@ -3143,6 +3172,32 @@
       "git rev-parse HEAD",
       "openssl req -new -key certs/server.key -out x.csr",
       "openssl pkcs12 -export -inkey certs/server.key -in cert.crt -out x.p12"
+    ],
+    "code: what is filled in later, shown in part, or only looks like a value": [
+      "DB_PASS~WORD: z.string().min(8),",
+      "DB_PASS~WORD: config.get('DB_PASSWORD'),",
+      "const DEFAULT_PASS~WORD = generatePassword(12);",
+      "const HASHED_PASS~WORD = bcrypt.hashSync(given, 10);",
+      "const url = `postgres~://${process.env.DB_USER}:${process.env.DB_PASSWORD}@${process.env.DB_HOST}:5432/app`;",
+      "url = f\"postgresql~://{settings.postgres_user}:{settings.postgres_password}@{settings.postgres_server}/app\"",
+      "url = \"postgres~://#{config.user}:#{config.password}@#{config.host}/shop\"",
+      "DATABASE_URL: postgresql~://shop:shop_password@db:5432/shop",
+      "ANTHROPIC_API~_KEY=sk-ant-api03-...",
+      "\"access~Token\": \"eyJhbGciOiJIUzI1NiIs...\"",
+      "STRIPE_SECRET~_KEY=sk_test_~xxxxxxxxxxxxxxxx",
+      "  pass~word: 'input[name=\"password\"]',",
+      "  pass~word: '//input[@id=\"password\"]',",
+      "if (pem.startsWith('-----BEGIN PRIV~ATE KEY-----')) return pem;",
+      "SECRET~_KEY = 'django-insecure-#w8v!q2k)x5z^0b7n@r4m1p&3t6y9u_c-e+h=j(s$d*f%g'",
+      "aws_secret_access~_key = \"wJalrXUtnFEMI/K7MDENG/bPxRfiCY~EXAMPLEKEY\"",
+      "pass~word: \"password#{i}\"",
+      "data:\n  pass~word: cG9zdGdyZXM=",
+      "  api~Key: ApiKeyReqDto,",
+      "user.pass~word = Devise.friendly_token[0, 20]",
+      "{ email: 'alice@example.com', pass~word: 'Summer2024!' }",
+      "  WRONG_PASS~WORD: 'ERR_AUTH_1003',",
+      "SMTP_PASS~WORD=your-smtp-password",
+      "  pass~word: ENC[AES256_GCM,data:abc]"
     ]
   }
 }

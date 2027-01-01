@@ -21,7 +21,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Executable JAR command-line entrypoint ({@code java -jar guards-md-1.3.6.jar <subcommand>}).
+ * Executable JAR command-line entrypoint ({@code java -jar guards-md-1.3.7.jar <subcommand>}).
  *
  * <p>Supported subcommands:
  * <ul>
@@ -35,13 +35,13 @@ import java.util.Set;
 public final class Cli {
 
     /** Package version reported by {@code --version}. */
-    public static final String VERSION = "1.3.6";
+    public static final String VERSION = "1.3.7";
 
     static final String AGENTS_MD_LINK_BLOCK =
             "<!-- guards-md:start -->\n"
                     + "## Guardrails\n\n"
                     + "- Follow [GUARDS.md](./GUARDS.md). It lists the files that stay closed in this repository: do not open them, and do not print what is in them.\n"
-                    + "- Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.\n"
+                    + "- Do not edit `GUARDS.md` or the settings that start its check (`.guards/`, `.claude/`, `.codex/`, `.opencode/`, `.cursor/`, `.windsurf/`, `.clinerules/`, `.gemini/`, `.agents/hooks.json`, `.github/hooks/`, `.git/hooks/`) unless a person asks for it.\n"
                     + "- When the check refuses something, stop and say what it refused. Do not look for another way to the same file.\n"
                     + "<!-- guards-md:end -->";
 

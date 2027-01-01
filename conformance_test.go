@@ -200,8 +200,8 @@ func TestPolicyRedaction(t *testing.T) {
 }
 
 func TestRootGuardsMDParses(t *testing.T) {
-	if guards.Version != "1.3.6" {
-		t.Fatalf("expected guards.Version 1.3.6, got %q", guards.Version)
+	if guards.Version != "1.3.7" {
+		t.Fatalf("expected guards.Version 1.3.7, got %q", guards.Version)
 	}
 	raw, err := os.ReadFile("GUARDS.md")
 	if err != nil {

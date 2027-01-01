@@ -33,7 +33,7 @@ The hook checks calls before they run, even with permission prompts off. It cann
 
 - [Secrets in streamed replies](https://www.guards.md/redaction/): take keys and passwords out of a model's answer while it is being written
 - [Set up GUARDS.md](https://www.guards.md/docs/): coding agents, rules for actions, MCP servers, your own app and CI, step by step
-- [Catalog of GUARDS.md files](https://www.guards.md/docs/catalog/): 12 files to copy, each for one kind of project, with what the check answers
+- [Examples to copy](https://www.guards.md/docs/examples/): 12 files to copy, each for one kind of project, with what the check answers
 - [Rules for actions](https://www.guards.md/docs/actions/): every command, web address and tool behind the nine names
 - [Changelog](https://www.guards.md/docs/changelog/): what is new in each version
 - [Packages](https://www.guards.md/packages/): JavaScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++ and Elixir
@@ -45,3 +45,4 @@ The hook checks calls before they run, even with permission prompts off. It cann
 - [The text of all pages](https://www.guards.md/llms-full.txt)
 - [Packages as data](https://www.guards.md/catalog.json)
 - [AGENTS.md, GUARDS.md and llms.txt: which file does what](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/)
+- [Open ecosystem catalog](https://www.guards.md/catalog/): Approved open-source GUARDS.md implementations, optional plugins, complementary security tools, and Pull Request submission guide.

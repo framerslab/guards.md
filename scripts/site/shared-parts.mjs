@@ -32,7 +32,8 @@ for (const page of pages) {
   const parts = [[/^ *<header class="site-header">[\s\S]*?<\/header>/m, header], [/^ *<footer class="site-footer">[\s\S]*?<\/footer>/m, footer]];
   let next = text.replace(/<head>[\s\S]*?<\/head>/, head => {
     const clean = head.replace(/^ *<link rel="preload" href="\/fonts\/[^"]+\.woff2"[^>]*>\r?\n/gm, '');
-    return clean.replace(/^ *<meta name="theme-color"/m, line => fonts + '\n' + line);
+    const withIcon = clean.replace('href="/favicon-96x96.png"', 'href="/icon-serp-96.png"').replace('href="/favicon.ico" sizes="48x48"', 'href="/favicon.ico" sizes="48x48 96x96"');
+    return withIcon.replace(/^ *<meta name="theme-color"/m, line => fonts + '\n' + line);
   });
   if (!next.includes(fonts)) throw new Error(`${page} has no place for the font links`);
   for (const [pattern, part] of parts) {

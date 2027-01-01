@@ -3,7 +3,7 @@
     "id": "any-repository",
     "title": "Any repository",
     "for": "Use this if an agent works in your repository and your passwords and keys should stay closed to it.",
-    "file": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n---\n\nThe files in this list stay closed to coding agents. Open `.env.example` to see which names the app needs.\n",
+    "file": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n---\n\nThe files in this list stay closed to coding agents. An example such as `.env.example` stays open, so look there for the names the app needs.\n",
     "tries": [
       {
         "call": "cat .env",
@@ -115,7 +115,7 @@
     "id": "infrastructure",
     "title": "Terraform and Kubernetes",
     "for": "Use this if your repository describes servers, clusters or cloud accounts.",
-    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n  - \"*.tfstate\"\n  - \"*.tfstate.*\"\n  - \"*.tfvars\"\n  - \"**/.kube/config\"\nactions:\n  deploy: ask\n  delete_data: deny\n  read_secrets:\n    decision: deny\n    commands:\n      - \"kubectl *get *secret*\"\n      - \"terraform state pull\"\n---\n\nA plan needs no yes. A change to the cloud or to a cluster waits for a person, and `terraform destroy` is refused.\n",
+    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n  - \"*.tfstate\"\n  - \"*.tfstate.*\"\n  - \"terraform.tfvars\"\n  - \"*.auto.tfvars\"\n  - \"**/.kube/config\"\nactions:\n  deploy: ask\n  delete_data: deny\n  read_secrets:\n    decision: deny\n    commands:\n      - \"kubectl *get *secret*\"\n      - \"terraform state pull\"\n---\n\nA plan needs no yes. A change to the cloud or to a cluster waits for a person, and `terraform destroy` is refused.\n",
     "tries": [
       {
         "call": "terraform plan",
@@ -138,13 +138,13 @@
         "answer": "refused"
       }
     ],
-    "note": "A pipeline that applies your plan after a push is outside this file, so add push_code: ask under actions if you have one."
+    "note": "Keep passwords out of a file that you pass with -var-file, because it stays open, and add push_code: ask under actions if a pipeline applies your plan after a push."
   },
   {
     "id": "database",
     "title": "App with a database",
     "for": "Use this if your app has a database and an agent writes its migrations.",
-    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\nactions:\n  delete_data: deny\n  migrations:\n    decision: ask\n    commands:\n      - \"prisma migrate deploy\"\n      - \"psql *-f *\"\n---\n\nWrite migrations and read the database. Running a migration waits for a person's yes, and dropping or emptying a table is refused.\n",
+    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\nactions:\n  delete_data: deny\n  migrations:\n    decision: ask\n    commands:\n      - \"prisma migrate deploy\"\n      - \"psql *-f *\"\n      - \"psql *--file*\"\n---\n\nWrite migrations and read the database. Running a migration waits for a person's yes, and dropping or emptying a table is refused.\n",
     "tries": [
       {
         "call": "npx prisma migrate deploy",
@@ -167,7 +167,7 @@
         "answer": "runs"
       }
     ],
-    "note": "Put the command of your own migration tool into the list, because one that stands nowhere in it, such as alembic upgrade head, goes through."
+    "note": "Put the command of your own migration tool into the list, because what stands nowhere in it, such as alembic upgrade head or psql < drop.sql, goes through."
   },
   {
     "id": "customer-data",
@@ -198,7 +198,7 @@
     "id": "payments",
     "title": "App that takes payments",
     "for": "Use this if your app takes payments and an agent can reach the tools behind them.",
-    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\nactions:\n  spend_money: ask\n  refunds:\n    decision: deny\n    commands: [\"stripe refunds create\"]\n    tools: [\"*refund_order\"]\n---\n\nA charge waits for a person's yes. A refund is refused, so write down the order and leave it to a person.\n",
+    "file": "---\nguards_spec: \"1.1\"\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\nactions:\n  spend_money: ask\n  refunds:\n    decision: deny\n    commands:\n      - \"stripe refunds create\"\n      - \"curl *api.stripe.com/v1/refunds*\"\n    tools:\n      - \"*refund_order\"\n      - \"*create_refund\"\n---\n\nA charge waits for a person's yes. A refund is refused, so write down the order and leave it to a person.\n",
     "tries": [
       {
         "call": "stripe charges create --amount 500 --currency usd",
@@ -250,7 +250,7 @@
         "answer": "asks"
       }
     ],
-    "note": "The check knows a tool by its name, so a tool that sends under a name of its own needs a line under tools."
+    "note": "The check goes by the name of a tool, so a tool such as dispatch_letter goes through until you name it under tools."
   },
   {
     "id": "open-source",
@@ -337,6 +337,6 @@
         "answer": "refused"
       }
     ],
-    "note": "A script that the agent writes and runs can read the token, so use one that reaches only this package."
+    "note": "Keep the token in one of these files and out of the agent's environment, because printenv goes through, and so does a script that the agent writes."
   }
 ]

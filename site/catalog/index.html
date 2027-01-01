@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Open ecosystem catalog: GUARDS.md packages, plugins and tools</title>
+  <meta name="description" content="Browse 24 open-source GUARDS.md implementations across 10 languages, optional guardrail plugins, and complementary OSS tools, or submit an addition via Pull Request." />
+  <link rel="canonical" href="https://www.guards.md/catalog/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/catalog/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/catalog/" />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
+  <meta name="theme-color" content="#090E0B" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:site_name" content="GUARDS.md" />
+  <meta property="og:title" content="Open ecosystem catalog: GUARDS.md packages, plugins and tools" />
+  <meta property="og:description" content="Browse 24 open-source GUARDS.md implementations, optional plugins, and complementary OSS tools, or open a PR to add yours." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://www.guards.md/catalog/" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101k" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Open ecosystem catalog: GUARDS.md packages, plugins and tools" />
+  <meta name="twitter:description" content="Browse 24 open-source GUARDS.md implementations, optional plugins, and complementary OSS tools, or open a PR to add yours." />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101k" />
+  <script src="/theme-init.js?v=20270101k"></script>
+  <link rel="modulepreload" href="/ui.js?v=20270101k" />
+  <link rel="stylesheet" href="/styles.css?v=20270101k" />
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "CollectionPage",
+      "name": "GUARDS.md Open Ecosystem Catalog",
+      "url": "https://www.guards.md/catalog/",
+      "description": "Open-source GUARDS.md reference implementations, optional guardrail plugins, complementary security tools, and Pull Request submission guide.",
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "GUARDS.md",
+        "url": "https://www.guards.md/"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "GUARDS.md",
+          "item": "https://www.guards.md/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Catalog",
+          "item": "https://www.guards.md/catalog/"
+        }
+      ]
+    }
+  ]
+}
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="skip-link" href="#main">Skip to the content</a>
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/">
+        <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" />
+        </svg>
+        <span class="wordmark-text">GUARDS.md</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="/docs/">Docs</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/catalog/" aria-current="page">Catalog</a>
+        <a href="/faq/">FAQ</a>
+      </nav>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
+          <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
+          </g>
+          <circle class="sun-core" cx="12" cy="12" r="4.6"/>
+          <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
+        </svg>
+      </button>
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" aria-label="GUARDS.md on GitHub">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+      <button type="button" class="menu-button" popovertarget="site-menu" aria-label="Menu">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div id="site-menu" class="site-menu" popover>
+      <div class="wrap menu-inner">
+        <nav class="menu-main" aria-label="Menu">
+          <a href="/docs/"><span class="menu-name">Docs</span> <span class="menu-line">Set it up, step by step</span></a>
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
+          <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
+          <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
+          <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/catalog/" aria-current="page"><span class="menu-name">Catalog</span> <span class="menu-line">Open-source plugins, tools and PR submissions</span></a>
+          <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
+        </nav>
+        <nav class="menu-more" aria-label="More pages">
+          <a href="/redaction/">Secrets in streamed replies</a>
+          <a href="/self-host/">Run it yourself</a>
+          <a href="/blog/">Engineering notes</a>
+          <a href="/about/">About</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <a class="menu-github" href="https://github.com/framerslab/guards.md">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>View the code on GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="doc-section page-intro">
+      <div class="wrap">
+        <h1>Open ecosystem catalog</h1>
+        <p class="prose">
+          Every package and tool in <a href="/catalog.json"><code>catalog.json</code></a> (<code>npx <span class="nb">guards-md</span> catalog</code>) is open source under an OSI-approved license with a public repository, a direct artifact download URL, and zero signup walls.
+        </p>
+        <div class="action-bar mt-12">
+          <a class="plain-btn is-solid" href="https://github.com/framerslab/guards.md/blob/master/docs/catalog.md">Submit via GitHub PR</a>
+          <a class="plain-btn" href="https://github.com/framerslab/guards.md/issues/new?template=catalog-submission.yml">Propose via Issue Form</a>
+          <a class="plain-btn" href="#submit">Entry template &amp; rules</a>
+          <a class="plain-btn" href="/catalog.json">catalog.json</a>
+        </div>
+        <div class="gov-callout" role="note">
+          <strong>Multi-party governance threshold:</strong> Once three independent implementations in this catalog pass the shared <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json">268-case conformance suite</a>, specification decisions move to a multi-party steering group and transfer to a neutral foundation (<a href="/about/">governance plan</a>).
+        </div>
+
+        <div class="cat-toolbar" role="search" aria-label="Filter catalog entries">
+          <div class="cat-pills" role="group" aria-label="Category filter">
+            <button type="button" class="plain-btn" data-cat-filter="all" aria-pressed="true">All (24)</button>
+            <button type="button" class="plain-btn" data-cat-filter="reference">Reference (10)</button>
+            <button type="button" class="plain-btn" data-cat-filter="optional-plugin">Optional plugins (7)</button>
+            <button type="button" class="plain-btn" data-cat-filter="complementary">Complementary OSS (7)</button>
+          </div>
+          <div class="cat-search-wrap">
+            <label class="visually-hidden" for="cat-search">Search catalog packages and tools</label>
+            <input id="cat-search" class="cat-search-input" type="search" placeholder="Filter by language, boundary, or tool (press /)…" autocomplete="off" spellcheck="false" />
+          </div>
+        </div>
+        <p id="cat-count" class="prose-muted cat-count-line" aria-live="polite">24 verified open-source entries</p>
+      </div>
+    </section>
+
+    <section id="packages" class="doc-section" aria-labelledby="packages-title">
+      <div class="wrap">
+        <h2 id="packages-title">GUARDS.md implementations and optional plugins</h2>
+        <p class="prose">
+          Reference packages parse <code>GUARDS.md</code> directly and pass all 268 conformance cases across Linux, macOS, and Windows (<a href="/packages/">language install matrix</a>). Optional plugins extend streaming and tool pipelines when additional classifiers or NLI checks are needed.
+        </p>
+        <div class="table-scroll" role="region" aria-label="Approved GUARDS.md packages and plugins">
+          <table role="table" class="ruled-table stack-table cat-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Package</th>
+                <th role="columnheader" scope="col">Kind</th>
+                <th role="columnheader" scope="col">Runtime &amp; boundaries</th>
+                <th role="columnheader" scope="col">Install</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row" data-cat-tier="reference" data-cat-search="guards-md guards-md-cli Node.js &gt;= 18 CLI, hook and ignore-file manager for 13 coding agents, offline prompt compiler, and Web Streams runtime (zero dependencies) Apache-2.0 input tool_call tool_output stream_output memory_write npx guards-md@1.6.1 init --hooks">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/guards.md">guards-md</a>
+                  <span class="version">1.6.1</span>
+                </th>
+                <td role="cell" data-label="Kind">Reference · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Node.js &gt;= 18 CLI, hook and ignore-file manager for 13 coding agents, offline prompt compiler, and Web Streams runtime (zero dependencies)<br /><span class="prose-muted">Boundaries: <code>input</code>, <code>tool_call</code>, <code>tool_output</code>, <code>stream_output</code>, <code>memory_write</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-1" class="wraps">npx guards-md@1.6.1 init --hooks</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-1" aria-label="Copy install command for guards-md">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="reference" data-cat-search="create-guards create-guards-initializer Node.js &gt;= 18 repo initializer for npm, pnpm, and bun create (zero dependencies) Apache-2.0 tool_call npm create guards@1.6.1">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/guards.md">create-guards</a>
+                  <span class="version">1.6.1</span>
+                </th>
+                <td role="cell" data-label="Kind">Reference · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Node.js &gt;= 18 repo initializer for npm, pnpm, and bun create (zero dependencies)<br /><span class="prose-muted">Boundaries: <code>tool_call</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-2" class="wraps">npm create guards@1.6.1</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-2" aria-label="Copy install command for create-guards">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="reference" data-cat-search="guards-core guards-core-edge Cloudflare Workers, Vercel Edge, Deno, Bun, Browser, and Node.js &gt;= 18 (zero node:* imports) Apache-2.0 input tool_call tool_output stream_output memory_write npm install --save-exact --ignore-scripts guards-core@1.6.1">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/guards.md">guards-core</a>
+                  <span class="version">1.6.1</span>
+                </th>
+                <td role="cell" data-label="Kind">Reference · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Cloudflare Workers, Vercel Edge, Deno, Bun, Browser, and Node.js &gt;= 18 (zero node:* imports)<br /><span class="prose-muted">Boundaries: <code>input</code>, <code>tool_call</code>, <code>tool_output</code>, <code>stream_output</code>, <code>memory_write</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-3" class="wraps">npm install --save-exact --ignore-scripts guards-core@1.6.1</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-3" aria-label="Copy install command for guards-core">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="reference" data-cat-search="guards-sdk guards-sdk-pipeline Edge, Browser, and Node.js &gt;= 18 five-boundary pipeline, BYOG customGuards, and SSE fetch wrapper Apache-2.0 input tool_call tool_output stream_output memory_write npm install --save-exact --ignore-scripts guards-sdk@1.6.1">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/guards.md">guards-sdk</a>
+                  <span class="version">1.6.1</span>
+                </th>
+                <td role="cell" data-label="Kind">Reference · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Edge, Browser, and Node.js &gt;= 18 five-boundary pipeline, BYOG customGuards, and SSE fetch wrapper<br /><span class="prose-muted">Boundaries: <code>input</code>, <code>tool_call</code>, <code>tool_output</code>, <code>stream_output</code>, <code>memory_write</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-4" class="wraps">npm install --save-exact --ignore-scripts guards-sdk@1.6.1</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-4" aria-label="Copy install command for guards-sdk">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="reference" data-cat-search="mcp-guards mcp-guards-proxy Node.js &gt;= 18 stdio JSON-RPC 2.0 MCP policy proxy and 5-tool local MCP server (zero dependencies) Apache-2.0 tool_call tool_output npm install --save-exact --ignore-scripts mcp-guards@1.6.1">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/guards.md">mcp-guards</a>
+                  <span class="version">1.6.1</span>
+                </th>
+                <td role="cell" data-label="Kind">Reference · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Node.js &gt;= 18 stdio JSON-RPC 2.0 MCP policy proxy and 5-tool local MCP server (zero dependencies)<br /><span class="prose-muted">Boundaries: <code>tool_call</code>, <code>tool_output</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-5" class="wraps">npm install --save-exact --ignore-scripts mcp-guards@1.6.1</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-5" aria-label="Copy install command for mcp-guards">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="reference" data-cat-search="guards-md guards-md-python Python &gt;= 3.9 standard-library CLI and streaming generator runtime (zero pip dependencies) Apache-2.0 input tool_call tool_output stream_output pip install guards-md==1.6.1">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/guards.md">guards-md</a>
+                  <span class="version">1.6.1</span>
+                </th>
+                <td role="cell" data-label="Kind">Reference · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Python &gt;= 3.9 standard-library CLI and streaming generator runtime (zero pip dependencies)<br /><span class="prose-muted">Boundaries: <code>input</code>, <code>tool_call</code>, <code>tool_output</code>, <code>stream_output</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-6" class="wraps">pip install guards-md==1.6.1</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-6" aria-label="Copy install command for guards-md">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="reference" data-cat-search="guards.md guards-md-go Go &gt;= 1.22 standard-library root module and CLI (zero external dependencies; linear-time RE2) Apache-2.0 input tool_call tool_output stream_output go run guards.md/cmd/guards-md@latest init">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/guards.md">guards.md</a>
+                  <span class="version">1.6.1</span>
+                </th>
+                <td role="cell" data-label="Kind">Reference · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Go &gt;= 1.22 standard-library root module and CLI (zero external dependencies; linear-time RE2)<br /><span class="prose-muted">Boundaries: <code>input</code>, <code>tool_call</code>, <code>tool_output</code>, <code>stream_output</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-7" class="wraps">go run guards.md/cmd/guards-md@latest init</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-7" aria-label="Copy install command for guards.md">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="reference" data-cat-search="guards guards-rs-workspace Rust &gt;= 1.74 library (guards), CLI (guards-md), and native stdio MCP firewall (mcp-guards; regex-lite only) Apache-2.0 input tool_call tool_output stream_output cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/guards.md">guards</a>
+                  <span class="version">1.6.1</span>
+                </th>
+                <td role="cell" data-label="Kind">Reference · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Rust &gt;= 1.74 library (guards), CLI (guards-md), and native stdio MCP firewall (mcp-guards; regex-lite only)<br /><span class="prose-muted">Boundaries: <code>input</code>, <code>tool_call</code>, <code>tool_output</code>, <code>stream_output</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-8" class="wraps">cargo add --git https://github.com/framerslab/guards.md --tag v1.6.1 guards</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-8" aria-label="Copy install command for guards">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="reference" data-cat-search="md.guards:guards-md guards-md-jvm Java &gt;= 17, Scala 2.13/3, and Kotlin zero-dependency JAR and Flow.Processor stream runtime Apache-2.0 input tool_call tool_output stream_output curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.1/guards-md-1.6.1.jar">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/guards.md">md.guards:guards-md</a>
+                  <span class="version">1.6.1</span>
+                </th>
+                <td role="cell" data-label="Kind">Reference · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Java &gt;= 17, Scala 2.13/3, and Kotlin zero-dependency JAR and Flow.Processor stream runtime<br /><span class="prose-muted">Boundaries: <code>input</code>, <code>tool_call</code>, <code>tool_output</code>, <code>stream_output</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-9" class="wraps">curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.1/guards-md-1.6.1.jar</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-9" aria-label="Copy install command for md.guards:guards-md">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="reference" data-cat-search="framerslab/guards.md guards-github-action GitHub Actions CI composite check for root, nested, and BYOG GUARDS.md files Apache-2.0 tool_call uses: framerslab/guards.md@v1.6.1">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/guards.md">framerslab/guards.md</a>
+                  <span class="version">v1.6.1</span>
+                </th>
+                <td role="cell" data-label="Kind">Reference · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">GitHub Actions CI composite check for root, nested, and BYOG GUARDS.md files<br /><span class="prose-muted">Boundaries: <code>tool_call</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-10" class="wraps">uses: framerslab/guards.md@v1.6.1</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-10" aria-label="Copy install command for framerslab/guards.md">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="optional-plugin" data-cat-search="@framers/agentos agentos-safety-guardrails Node.js &gt;= 18 optional AgentOS GMI runtime bindings for PremiseGuard memory verification (/safety/guardrails) Apache-2.0 input tool_call tool_output stream_output memory_write npm install --save-exact --ignore-scripts @framers/agentos@0.27.0">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/agentos">@framers/agentos</a>
+                  <span class="version">0.27.0</span>
+                </th>
+                <td role="cell" data-label="Kind">Optional plugin · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Node.js &gt;= 18 optional AgentOS GMI runtime bindings for PremiseGuard memory verification (/safety/guardrails)<br /><span class="prose-muted">Boundaries: <code>input</code>, <code>tool_call</code>, <code>tool_output</code>, <code>stream_output</code>, <code>memory_write</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-11" class="wraps">npm install --save-exact --ignore-scripts @framers/agentos@0.27.0</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-11" aria-label="Copy install command for @framers/agentos">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="optional-plugin" data-cat-search="@framers/agentos-ext-pii-redaction agentos-ext-pii-redaction Node.js &gt;= 18 optional 4-tier PII and clinical PHI redactor plugin (regex, local NER, entity merger, and session vault) Apache-2.0 input tool_call tool_output stream_output npm install --save-exact --ignore-scripts @framers/agentos-ext-pii-redaction@0.3.4">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/agentos-extensions">@framers/agentos-ext-pii-redaction</a>
+                  <span class="version">0.3.4</span>
+                </th>
+                <td role="cell" data-label="Kind">Optional plugin · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Node.js &gt;= 18 optional 4-tier PII and clinical PHI redactor plugin (regex, local NER, entity merger, and session vault)<br /><span class="prose-muted">Boundaries: <code>input</code>, <code>tool_call</code>, <code>tool_output</code>, <code>stream_output</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-12" class="wraps">npm install --save-exact --ignore-scripts @framers/agentos-ext-pii-redaction@0.3.4</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-12" aria-label="Copy install command for @framers/agentos-ext-pii-redaction">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="optional-plugin" data-cat-search="@framers/agentos-ext-grounding-guard agentos-ext-grounding-guard Node.js &gt;= 18 optional NLI factual grounding verification guardrail against retrieved RAG and tool context Apache-2.0 tool_output stream_output memory_write npm install --save-exact --ignore-scripts @framers/agentos-ext-grounding-guard@0.12.0">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/agentos-extensions">@framers/agentos-ext-grounding-guard</a>
+                  <span class="version">0.12.0</span>
+                </th>
+                <td role="cell" data-label="Kind">Optional plugin · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Node.js &gt;= 18 optional NLI factual grounding verification guardrail against retrieved RAG and tool context<br /><span class="prose-muted">Boundaries: <code>tool_output</code>, <code>stream_output</code>, <code>memory_write</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-13" class="wraps">npm install --save-exact --ignore-scripts @framers/agentos-ext-grounding-guard@0.12.0</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-13" aria-label="Copy install command for @framers/agentos-ext-grounding-guard">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="optional-plugin" data-cat-search="@framers/agentos-ext-citation-check agentos-ext-citation-check Node.js &gt;= 18 optional quoted-claim and primary-source citation verification guardrail Apache-2.0 tool_output memory_write npm install --save-exact --ignore-scripts @framers/agentos-ext-citation-check@0.4.0">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/agentos-extensions">@framers/agentos-ext-citation-check</a>
+                  <span class="version">0.4.0</span>
+                </th>
+                <td role="cell" data-label="Kind">Optional plugin · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Node.js &gt;= 18 optional quoted-claim and primary-source citation verification guardrail<br /><span class="prose-muted">Boundaries: <code>tool_output</code>, <code>memory_write</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-14" class="wraps">npm install --save-exact --ignore-scripts @framers/agentos-ext-citation-check@0.4.0</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-14" aria-label="Copy install command for @framers/agentos-ext-citation-check">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="optional-plugin" data-cat-search="@framers/agentos-ext-code-safety agentos-ext-code-safety Node.js &gt;= 18 optional static-analysis guardrail for dangerous generated code and shell patterns Apache-2.0 tool_call stream_output npm install --save-exact --ignore-scripts @framers/agentos-ext-code-safety@0.2.3">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/agentos-extensions">@framers/agentos-ext-code-safety</a>
+                  <span class="version">0.2.3</span>
+                </th>
+                <td role="cell" data-label="Kind">Optional plugin · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Node.js &gt;= 18 optional static-analysis guardrail for dangerous generated code and shell patterns<br /><span class="prose-muted">Boundaries: <code>tool_call</code>, <code>stream_output</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-15" class="wraps">npm install --save-exact --ignore-scripts @framers/agentos-ext-code-safety@0.2.3</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-15" aria-label="Copy install command for @framers/agentos-ext-code-safety">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="optional-plugin" data-cat-search="@framers/agentos-ext-ml-classifiers agentos-ext-ml-classifiers Node.js &gt;= 18 optional local ONNX content classifier guardrail (toxic-bert ONNX plus bounded judge) Apache-2.0 input stream_output npm install --save-exact --ignore-scripts @framers/agentos-ext-ml-classifiers@0.3.7">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/agentos-extensions">@framers/agentos-ext-ml-classifiers</a>
+                  <span class="version">0.3.7</span>
+                </th>
+                <td role="cell" data-label="Kind">Optional plugin · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Node.js &gt;= 18 optional local ONNX content classifier guardrail (toxic-bert ONNX plus bounded judge)<br /><span class="prose-muted">Boundaries: <code>input</code>, <code>stream_output</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-16" class="wraps">npm install --save-exact --ignore-scripts @framers/agentos-ext-ml-classifiers@0.3.7</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-16" aria-label="Copy install command for @framers/agentos-ext-ml-classifiers">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="optional-plugin" data-cat-search="@framers/agentos-ext-topicality agentos-ext-topicality Node.js &gt;= 18 optional embedding-based topic-scope enforcement guardrail with bounded judge fallback Apache-2.0 input npm install --save-exact --ignore-scripts @framers/agentos-ext-topicality@0.2.5">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/framerslab/agentos-extensions">@framers/agentos-ext-topicality</a>
+                  <span class="version">0.2.5</span>
+                </th>
+                <td role="cell" data-label="Kind">Optional plugin · <code>Apache-2.0</code></td>
+                <td role="cell" data-label="Runtime &amp; boundaries">Node.js &gt;= 18 optional embedding-based topic-scope enforcement guardrail with bounded judge fallback<br /><span class="prose-muted">Boundaries: <code>input</code></span></td>
+                <td role="cell" data-label="Install">
+                  <div class="copy-row">
+                    <code id="cat-pkg-cmd-17" class="wraps">npm install --save-exact --ignore-scripts @framers/agentos-ext-topicality@0.2.5</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-pkg-cmd-17" aria-label="Copy install command for @framers/agentos-ext-topicality">Copy</button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="complementary" class="doc-section" aria-labelledby="complementary-title">
+      <div class="wrap">
+        <h2 id="complementary-title">Complementary open-source security tools</h2>
+        <p class="prose">
+          Deterministic file and stream hooks do not scan Git history at rest or extract person names from unstructured clinical prose. These open-source tools pair cleanly alongside <code>GUARDS.md</code> to cover those adjacent layers.
+        </p>
+        <div class="table-scroll" role="region" aria-label="Complementary open-source tools">
+          <table role="table" class="ruled-table stack-table cat-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Tool</th>
+                <th role="columnheader" scope="col">License</th>
+                <th role="columnheader" scope="col">Adjacent layer</th>
+                <th role="columnheader" scope="col">Pair with GUARDS.md</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row" data-cat-tier="complementary" data-cat-search="Presidio presidio-local-ner Local NLP and named-entity recognition for person names and clinical PHI in free-text prose free_text_pii_ner MIT pip install presidio-analyzer==2.2.366 presidio-anonymizer==2.2.366">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/data-privacy-stack/presidio">Presidio</a>
+                  <span class="version">2.2.366</span>
+                </th>
+                <td role="cell" data-label="License"><code>MIT</code></td>
+                <td role="cell" data-label="Adjacent layer">Local NLP and named-entity recognition for person names and clinical PHI in free-text prose<br /><span class="prose-muted">Covers: <code>free_text_pii_ner</code></span></td>
+                <td role="cell" data-label="Pair with GUARDS.md">
+                  <div class="copy-row">
+                    <code id="cat-comp-cmd-1" class="wraps">pip install presidio-analyzer==2.2.366 presidio-anonymizer==2.2.366</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-comp-cmd-1" aria-label="Copy command for Presidio">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="complementary" data-cat-search="GLiNER gliner-zero-shot-phi Zero-shot local ONNX named-entity recognition for unstructured clinical PHI, diagnoses, patient names, and custom entity labels free_text_phi_and_custom_ner Apache-2.0 pip install gliner==0.2.31">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/urchade/GLiNER">GLiNER</a>
+                  <span class="version">0.2.31</span>
+                </th>
+                <td role="cell" data-label="License"><code>Apache-2.0</code></td>
+                <td role="cell" data-label="Adjacent layer">Zero-shot local ONNX named-entity recognition for unstructured clinical PHI, diagnoses, patient names, and custom entity labels<br /><span class="prose-muted">Covers: <code>free_text_phi_and_custom_ner</code></span></td>
+                <td role="cell" data-label="Pair with GUARDS.md">
+                  <div class="copy-row">
+                    <code id="cat-comp-cmd-2" class="wraps">pip install gliner==0.2.31</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-comp-cmd-2" aria-label="Copy command for GLiNER">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="complementary" data-cat-search="Gitleaks gitleaks-git-history Git commit history and pre-commit secret scanning at rest alongside runtime stream hooks git_history_at_rest MIT gitleaks git --redact .">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/gitleaks/gitleaks">Gitleaks</a>
+                  <span class="version">8.30.1</span>
+                </th>
+                <td role="cell" data-label="License"><code>MIT</code></td>
+                <td role="cell" data-label="Adjacent layer">Git commit history and pre-commit secret scanning at rest alongside runtime stream hooks<br /><span class="prose-muted">Covers: <code>git_history_at_rest</code></span></td>
+                <td role="cell" data-label="Pair with GUARDS.md">
+                  <div class="copy-row">
+                    <code id="cat-comp-cmd-3" class="wraps">gitleaks git --redact .</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-comp-cmd-3" aria-label="Copy command for Gitleaks">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="complementary" data-cat-search="detect-secrets detect-secrets-baseline Baseline-audited repository secret scanning in CI and pre-commit hooks paired with GUARDS.md stream redaction repository_secret_baseline_audits Apache-2.0 pip install detect-secrets==1.6.1 &amp;&amp; detect-secrets scan">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/Yelp/detect-secrets">detect-secrets</a>
+                  <span class="version">1.6.1</span>
+                </th>
+                <td role="cell" data-label="License"><code>Apache-2.0</code></td>
+                <td role="cell" data-label="Adjacent layer">Baseline-audited repository secret scanning in CI and pre-commit hooks paired with GUARDS.md stream redaction<br /><span class="prose-muted">Covers: <code>repository_secret_baseline_audits</code></span></td>
+                <td role="cell" data-label="Pair with GUARDS.md">
+                  <div class="copy-row">
+                    <code id="cat-comp-cmd-4" class="wraps">pip install detect-secrets==1.6.1 &amp;&amp; detect-secrets scan</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-comp-cmd-4" aria-label="Copy command for detect-secrets">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="complementary" data-cat-search="Promptfoo promptfoo-ci-eval Offline CI regression and adversarial red-team evaluations against guarded endpoints ci_adversarial_regression_testing MIT npx promptfoo@0.128.0 eval --no-share">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/promptfoo/promptfoo">Promptfoo</a>
+                  <span class="version">0.128.0</span>
+                </th>
+                <td role="cell" data-label="License"><code>MIT</code></td>
+                <td role="cell" data-label="Adjacent layer">Offline CI regression and adversarial red-team evaluations against guarded endpoints<br /><span class="prose-muted">Covers: <code>ci_adversarial_regression_testing</code></span></td>
+                <td role="cell" data-label="Pair with GUARDS.md">
+                  <div class="copy-row">
+                    <code id="cat-comp-cmd-5" class="wraps">npx promptfoo@0.128.0 eval --no-share</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-comp-cmd-5" aria-label="Copy command for Promptfoo">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="complementary" data-cat-search="NeMo Guardrails nemo-guardrails-colang Colang conversational topic and dialog rails paired with Python guards-md stream redaction conversational_dialog_rails Apache-2.0 pip install nemoguardrails==0.25.0">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/NVIDIA-NeMo/Guardrails">NeMo Guardrails</a>
+                  <span class="version">0.25.0</span>
+                </th>
+                <td role="cell" data-label="License"><code>Apache-2.0</code></td>
+                <td role="cell" data-label="Adjacent layer">Colang conversational topic and dialog rails paired with Python guards-md stream redaction<br /><span class="prose-muted">Covers: <code>conversational_dialog_rails</code></span></td>
+                <td role="cell" data-label="Pair with GUARDS.md">
+                  <div class="copy-row">
+                    <code id="cat-comp-cmd-6" class="wraps">pip install nemoguardrails==0.25.0</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-comp-cmd-6" aria-label="Copy command for NeMo Guardrails">Copy</button>
+                  </div>
+                </td>
+              </tr>
+              <tr role="row" data-cat-tier="complementary" data-cat-search="Bubblewrap bubblewrap-linux-sandbox Linux unprivileged mount-namespace sandbox mounting system libraries, node_modules, GUARDS.md, and code into /workspace while keeping $HOME and unmounted secret files (.env*, *.pem, *.key) out of the child filesystem unrestricted_shell_execution LGPL-2.0-or-later ( root=$(pwd -P) &amp;&amp; [ -d src ] &amp;&amp; for p in node_modules package.json GUARDS.md src; do [ ! -e &quot;$p&quot; ] || case &quot;$(realpath -- &quot;$p&quot;)/&quot; in &quot;$root/&quot;*) ;; *) echo &quot;path escapes workspace: $p&quot; &gt;&amp;2; exit 1 ;; esac; done &amp;&amp; exec bwrap --unshare-all --share-net --ro-bind /usr /usr --ro-bind-try /bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --ro-bind-try /etc /etc --dev /dev --proc /proc --tmpfs /tmp --ro-bind-try ./node_modules /workspace/node_modules --ro-bind-try ./package.json /workspace/package.json --ro-bind-try ./GUARDS.md /workspace/GUARDS.md --bind ./src /workspace/src --chdir /workspace -- node src/agent.js )">
+                <th role="rowheader" scope="row">
+                  <a href="https://github.com/containers/bubblewrap">Bubblewrap</a>
+                  <span class="version">0.13.1</span>
+                </th>
+                <td role="cell" data-label="License"><code>LGPL-2.0-or-later</code></td>
+                <td role="cell" data-label="Adjacent layer">Linux unprivileged mount-namespace sandbox mounting system libraries, node_modules, GUARDS.md, and code into /workspace while keeping $HOME and unmounted secret files (.env*, *.pem, *.key) out of the child filesystem<br /><span class="prose-muted">Covers: <code>unrestricted_shell_execution</code></span></td>
+                <td role="cell" data-label="Pair with GUARDS.md">
+                  <div class="copy-row">
+                    <code id="cat-comp-cmd-7" class="wraps">( root=$(pwd -P) &amp;&amp; [ -d src ] &amp;&amp; for p in node_modules package.json GUARDS.md src; do [ ! -e &quot;$p&quot; ] || case &quot;$(realpath -- &quot;$p&quot;)/&quot; in &quot;$root/&quot;*) ;; *) echo &quot;path escapes workspace: $p&quot; &gt;&amp;2; exit 1 ;; esac; done &amp;&amp; exec bwrap --unshare-all --share-net --ro-bind /usr /usr --ro-bind-try /bin /bin --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --ro-bind-try /etc /etc --dev /dev --proc /proc --tmpfs /tmp --ro-bind-try ./node_modules /workspace/node_modules --ro-bind-try ./package.json /workspace/package.json --ro-bind-try ./GUARDS.md /workspace/GUARDS.md --bind ./src /workspace/src --chdir /workspace -- node src/agent.js )</code>
+                    <button type="button" class="copy-key" data-copy-target="#cat-comp-cmd-7" aria-label="Copy command for Bubblewrap">Copy</button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="submit" class="doc-section" aria-labelledby="submit-title">
+      <div class="wrap">
+        <h2 id="submit-title">Add a package, agent integration, or tool via Pull Request</h2>
+        <p class="prose">
+          Maintainers of coding agents, MCP servers, language ports, and complementary open-source security tools can submit entries directly to <a href="https://github.com/framerslab/guards.md/blob/master/catalog.json"><code>catalog.json</code></a>.
+        </p>
+        <ul class="plain-list">
+          <li><strong>Open-source license required:</strong> <code>Apache-2.0</code>, <code>MIT</code>, <code>BSD-2-Clause</code>, <code>BSD-3-Clause</code>, or <code>ISC</code> (<code>LGPL-2.0-or-later</code> is also accepted for out-of-process complementary CLI tools).</li>
+          <li><strong>Direct public artifact:</strong> Both <code>repository</code> and <code>download_url</code> must resolve without an account wall, waitlist, or trial signup.</li>
+          <li><strong>Conformance verification:</strong> Native <code>GUARDS.md</code> implementations run against <a href="https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json"><code>conformance/guards-md-v1/fixtures.json</code></a> and include a reproducible <code>verification_command</code>. Complementary tools set <code>"parses_guards_md_natively": false</code> and name <code>addresses_documented_limit</code>.</li>
+        </ul>
+
+        <div class="code-frame mt-12">
+          <div class="code-head">
+            <span>catalog.json entry template (packages[])</span>
+            <button type="button" class="bar-btn" data-copy-target="#cat-tpl-json" aria-label="Copy catalog.json entry template">Copy</button>
+          </div>
+          <pre id="cat-tpl-json" class="code-body" tabindex="0" role="group" aria-label="catalog.json entry template">{
+  &quot;id&quot;: &quot;guards-swift&quot;,
+  &quot;package_name&quot;: &quot;GuardsMD&quot;,
+  &quot;tier&quot;: &quot;community&quot;,
+  &quot;version&quot;: &quot;0.2.0&quot;,
+  &quot;runtime&quot;: &quot;Swift 6.0+ package (Foundation only, macOS and Linux)&quot;,
+  &quot;license&quot;: &quot;Apache-2.0&quot;,
+  &quot;open_source&quot;: true,
+  &quot;requires_signup&quot;: false,
+  &quot;status&quot;: &quot;approved&quot;,
+  &quot;repository&quot;: &quot;https://github.com/example-org/guards-swift&quot;,
+  &quot;download_url&quot;: &quot;https://github.com/example-org/guards-swift/archive/refs/tags/v0.2.0.tar.gz&quot;,
+  &quot;boundaries&quot;: [&quot;input&quot;, &quot;tool_call&quot;, &quot;tool_output&quot;, &quot;stream_output&quot;, &quot;memory_write&quot;],
+  &quot;install_command&quot;: &quot;swift package add-dependency https://github.com/example-org/guards-swift --from 0.2.0&quot;,
+  &quot;verification_command&quot;: &quot;swift test --filter ConformanceTests&quot;
+}</pre>
+        </div>
+
+        <div class="action-bar mt-12">
+          <a class="plain-btn is-solid" href="https://github.com/framerslab/guards.md/blob/master/docs/catalog.md">Read docs/catalog.md &amp; open a PR</a>
+          <a class="plain-btn" href="https://github.com/framerslab/guards.md/issues/new?template=catalog-submission.yml">Open Catalog Submission Issue</a>
+          <a class="plain-btn" href="/docs/">Integration docs</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-rows">
+      <nav class="footer-links" aria-label="The format and the tools">
+        <a href="/">Overview</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/docs/">Docs</a>
+        <a href="/docs/examples/">Examples</a>
+        <a href="/docs/changelog/">Changelog</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/catalog/" aria-current="page">Catalog</a>
+        <a href="/redaction/">Secrets in streamed replies</a>
+        <a href="/self-host/">Run it yourself</a>
+        <a href="/GUARDS.md">Example file</a>
+        <a href="/schemas/guards-md-v1.schema.json">Schema</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://github.com/framerslab/guards.md">GitHub</a>
+      </nav>
+      <nav class="footer-links" aria-label="About the project">
+        <a href="/faq/">FAQ</a>
+        <a href="/blog/">Engineering notes</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <p class="footer-meta">
+        An open format under Apache-2.0, made by <a href="https://frame.dev">Framers Lab</a> in Los Angeles.
+      </p>
+    </div>
+  </footer>
+  <script type="module" src="/app.js?v=20270101k"></script>
+  <script type="module" src="/catalog/catalog.js?v=20270101k"></script>
+</body>
+</html>

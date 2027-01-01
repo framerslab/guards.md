@@ -129,3 +129,7 @@ repos:
 
 [Contributing](./CONTRIBUTING.md)  
 [Apache-2.0](./LICENSE)
+
+## Ecosystem catalog and contributing integrations
+
+Browse conformance-verified libraries, optional plugins, and complementary open-source tools at [www.guards.md/catalog](https://www.guards.md/catalog/), follow the step-by-step setup guide at [www.guards.md/docs](https://www.guards.md/docs/), or [open a Pull Request](./docs/catalog.md) to add a language port, coding-agent integration, or complementary security tool.

@@ -4,7 +4,7 @@
  * plus declarative linear-time BYOG custom detectors (.guards/custom-detectors.json).
  */
 
-import { codePointLen, holdbackCut, reachesLimit } from './editor/reader.js?v=20270101j';
+import { codePointLen, holdbackCut, reachesLimit } from './editor/reader.js?v=20270101k';
 
 /** Built-in Tier-0 deterministic detector specifications across secrets, financial, clinical, and PII groups. */
 export const TIER0_CATEGORIES = [

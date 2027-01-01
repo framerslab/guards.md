@@ -57,7 +57,7 @@
     <lastmod>2027-01-01</lastmod>
   </url>
   <url>
-    <loc>https://www.guards.md/docs/catalog/</loc>
+    <loc>https://www.guards.md/docs/examples/</loc>
     <lastmod>2027-01-01</lastmod>
   </url>
   <url>
@@ -119,5 +119,9 @@
   <url>
     <loc>https://www.guards.md/terms/</loc>
     <lastmod>2026-12-31</lastmod>
+  </url>
+  <url>
+    <loc>https://www.guards.md/catalog/</loc>
+    <lastmod>2027-01-01</lastmod>
   </url>
 </urlset>

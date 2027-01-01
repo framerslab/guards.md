@@ -18,7 +18,7 @@ const REPOSITORY = 'https://github.com/framerslab/guards.md/blob/master/';
 const NAV = [
   ['Get started', [
     ['/docs/', 'Set up GUARDS.md'],
-    ['/docs/catalog/', 'Catalog of GUARDS.md files'],
+    ['/docs/examples/', 'Examples to copy'],
     ['/docs/actions/', 'Rules for actions'],
     ['/yolo-mode/', 'Agents without prompts'],
     ['/ignore-files/', 'Ignore files of each agent'],
@@ -36,6 +36,7 @@ const NAV = [
     ['/redaction/', 'Secrets in streamed replies'],
     ['/guardrails/', 'What guardrails are'],
     ['/self-host/', 'Run it yourself'],
+    ['/catalog/', 'Catalog of packages and tools'],
   ]],
   ['Reference', [
     ['/spec/', 'Specification'],
@@ -46,8 +47,8 @@ const NAV = [
     ['/blog/', 'Engineering notes'],
   ]],
 ];
-// These keep their whole width: the editor is a tool, and the notes are articles.
-const WITHOUT = new Set(['/editor/', '/blog/']);
+// These keep their whole width: the editor and the catalog are tools, and the notes are articles.
+const WITHOUT = new Set(['/editor/', '/blog/', '/catalog/']);
 const fileOf = (address) => path.join(site, address, 'index.html');
 const plain = (html) => html.replace(/<(script|style|svg)\b[\s\S]*?<\/\1>|<button\b[\s\S]*?<\/button>/g, ' ').replace(/<wbr>/g, '').replace(/<\/(?:p|li|td|th|tr|h\d|pre|div)>/g, ' ').replace(/<[^>]+>/g, '')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
@@ -155,15 +156,15 @@ function changelogPage() {
       ...versions.map((one) => { const [head, ...lines] = one.split('\n'); const title = head.slice(3); const id = `v${title.split(',')[0].trim().replace(/[^\w]+/g, '-').toLowerCase()}`; return section(id, md.inline(title), md.blocks(lines, { heading: (text) => `${id}-${slug(text)}` })); })].join('\n\n'),
   });
 }
-function catalogPage() {
+function examplesPage() {
   const md = markdown({ prefix: 'ct' });
-  const entries = JSON.parse(read('scripts/site/catalog.json'));
+  const entries = JSON.parse(read('scripts/site/examples.json'));
   const answers = { refused: 'refused', asks: 'waits for your yes', runs: 'runs' };
   const box = (text, name) => md.frame(text.trimEnd().split('\n'), '', name);
-  return made('/docs/catalog/', {
-    title: 'Catalog: GUARDS.md files to copy for your kind of project', headline: 'Catalog of GUARDS.md files',
+  return made('/docs/examples/', {
+    title: 'Examples: GUARDS.md files to copy for your kind of project', headline: 'Examples of GUARDS.md files',
     description: `${entries.length} GUARDS.md files to copy: npm packages, web apps, Terraform, databases, payments, open source, and agents that run without prompts.`,
-    main: [opening('Catalog of GUARDS.md files', `        <p>${entries.length} files to copy, each for one kind of project. Set up the check with <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>, put the file in the place of <code>GUARDS.md</code>, and run <code>npx <span class="nb">guards-md</span> sync</code>. We gave each file to the check and asked it about the calls below it, so the answers are its own.</p>\n        <p>Every one is a start: take lines from two of them if your project is both. All settings stand in <a href="/spec/#keys">the specification</a>.</p>`),
+    main: [opening('Examples to copy', `        <p>${entries.length} files to copy, each for one kind of project. Set up the check with <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>, put the file in the place of <code>GUARDS.md</code>, and run <code>npx <span class="nb">guards-md</span> sync</code>. We gave each file to the check and asked it about the calls below it, so the answers are its own. Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show you a question. In every other agent a call that waits for your yes is refused.</p>\n        <p>Every one is a start: take lines from two of them if your project is both. All settings stand in <a href="/spec/#keys">the specification</a>.</p>`),
       ...entries.map((one) => section(one.id, escape(one.title), [
         `        <p>${md.inline(one.for)}</p>`, box(one.file, 'GUARDS.md'),
         one.second ? box(one.second.file, one.second.path) : '',
@@ -175,7 +176,7 @@ function catalogPage() {
 }
 
 const next = new Map();
-for (const [address, make] of [['/docs/actions/', actionsPage], ['/docs/changelog/', changelogPage], ['/docs/catalog/', catalogPage]]) next.set(address, make());
+for (const [address, make] of [['/docs/actions/', actionsPage], ['/docs/changelog/', changelogPage], ['/docs/examples/', examplesPage]]) next.set(address, make());
 const all = NAV.flatMap(([, pages]) => pages.map(([to]) => to));
 for (const address of all.filter((one) => !WITHOUT.has(one))) next.set(address, framed(address, next.get(address) ?? fs.readFileSync(fileOf(address), 'utf8').replace(/\r\n/g, '\n')));
 

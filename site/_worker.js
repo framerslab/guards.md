@@ -13,7 +13,7 @@
  *   guards_compile_policy, guards_validate, guards_redact, guards_check_path, and guards_catalog.
  * - /verifier: 301 redirect to /editor/#validate.
  * - /tests/: 301 redirect to /evals/, its new name.
- * - /catalog/, /changelog/ and /actions/: 301 redirect to the page of that name below /docs/.
+ * - /examples/, /changelog/ and /actions/: 301 redirect to the page of that name below /docs/.
  * - POST /api/event: cookieless Plausible aggregate visit counts (honors Sec-GPC: 1 and DNT: 1; strips query strings, fragments, and referrers).
  */
 
@@ -25,7 +25,7 @@ import {
   runRandomCutEquivalence,
   validateCustomDetectorsConfig,
 } from './tier0-engine.js';
-import { createDefaultGuardsPolicy, GuardsPolicyParseError, parseSubfolderPolicy } from './editor/reader.js?v=20270101j';
+import { createDefaultGuardsPolicy, GuardsPolicyParseError, parseSubfolderPolicy } from './editor/reader.js?v=20270101k';
 import { compilePolicyFromPrompt } from './guards-compiler.js';
 
 // Names of ours that show this site, other than www.guards.md. A page asked for on one of them is sent to www.guards.md, so that
@@ -765,7 +765,7 @@ export default {
       const canonicalOrigin = OTHER_NAMES.has(url.hostname) ? 'https://www.guards.md' : url.origin;
       return Response.redirect(`${canonicalOrigin}/evals/${url.search}`, 301);
     }
-    const inDocs = { '/catalog': '/docs/catalog/', '/changelog': '/docs/changelog/', '/actions': '/docs/actions/' }[url.pathname.replace(/\/$/, '')];
+    const inDocs = { '/examples': '/docs/examples/', '/changelog': '/docs/changelog/', '/actions': '/docs/actions/' }[url.pathname.replace(/\/$/, '')];
     if (inDocs) {
       const canonicalOrigin = OTHER_NAMES.has(url.hostname) ? 'https://www.guards.md' : url.origin;
       return Response.redirect(`${canonicalOrigin}${inDocs}${url.search}`, 301);

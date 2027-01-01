@@ -790,6 +790,8 @@ for (const [branch, file] of [['other', 'README.md'], ['old-settings', '.claude/
   inHistory('checkout', '-q', 'main');
 }
 for (const command of ['git diff', 'git diff --cached', 'git diff HEAD', 'git diff -- strict']) await ask({ command, want: 'allowed', dir: history });
+// Ask the same commands again below after both the index and the working copy of .env have changed.
+for (const command of calls.refused['git discards changes in listed files']) await ask({ command, want: 'allowed', dir: history });
 change('.claude/settings.json');
 for (const command of ['git stash', 'git stash push -u', 'git reset --hard HEAD', 'git checkout -f other', 'git switch --discard-changes other', 'git restore .', 'git checkout -- .']) await ask({ command, want: 'refused', dir: history });
 for (const command of ['git stash push -- src', 'git stash push --staged', 'git switch -c new', 'git switch other', 'git checkout other']) await ask({ command, want: 'allowed', dir: history });
@@ -878,6 +880,7 @@ if (fs.existsSync(path.join(history, 'changes.patch'))) throw new Error('The hoo
   fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nfor arg do if test "$arg" = "$SLOW"; then exec sleep 5; fi; done\nexec "$REAL_GIT" "$@"\n', { mode: 0o755 });
   const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const waiting = (command, slow, want) => ask({ command, want, dir, env: { PATH: bin + path.delimiter + process.env.PATH, SLOW: slow, REAL_GIT: realGit } });
+  await waiting('git reset --hard HEAD', 'HEAD', 'allowed'); // only the diff of uncommitted changes times out
   await waiting('git reset --hard policy', 'ls-files', 'refused');
   await waiting('git log -p', 'log', 'refused');
   await waiting('git log -p -- src/a', 'log', 'allowed'); // it shows that file and no other

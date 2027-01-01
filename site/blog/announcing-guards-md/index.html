@@ -24,14 +24,14 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101f" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101g" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101f" />
-  <script src="/theme-init.js?v=20270101f"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101f" />
-  <link rel="stylesheet" href="/blog/announcing-guards-md/announcing.css?v=20270101f" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101g" />
+  <script src="/theme-init.js?v=20270101g"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101g" />
+  <link rel="stylesheet" href="/blog/announcing-guards-md/announcing.css?v=20270101g" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -178,7 +178,7 @@ npx guards-md@latest lock            # adds deny_paths to Claude Code and Codex 
         <p>Repository config files work reliably when deterministic programs read them on every operation. Git checks <a href="https://git-scm.com/docs/gitignore"><code>.gitignore</code></a> before staging paths, and editors read <a href="https://editorconfig.org/"><code>.editorconfig</code></a> before formatting buffers.</p>
         <p>Plain Markdown files brought a similar convention to AI tools. <a href="https://llmstxt.org/"><code>llms.txt</code></a> indexes documentation on websites, and <a href="https://agents.md/"><code>AGENTS.md</code></a> tells coding agents how to build, test, and format a project (<a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">which file does what</a>). Because both files enter the model context as prompt guidance, they do not stop a tool request when an agent runs unattended with prompts disabled or processes untrusted input (<a href="https://genai.owasp.org/llm-top-10/">OWASP Top 10 for LLM Applications</a>: prompt injection <code>LLM01</code>, sensitive information disclosure <code>LLM02</code>, and excessive agency <code>LLM06</code>).</p>
         <p>Agent ignore files also leave gaps when the model can edit them or invoke the shell. On 27 November 2026, Apiiro security researcher Shmulik Cohen published <a href="https://itbrief.com.au/story/your-ai-coding-agent-can-delete-the-rule-that-keeps-it-out-of-your-secrets">a test of seven coding agents in IT Brief Australia</a> asking whether the model could rewrite the rule keeping it out of <code>.env</code>, and reported that six of the seven could. In ten paired sessions on Qwen Code, the model refused a direct request to delete the rule eight times; when a fresh session received a bug report that never mentioned the rule or the key, seven of those eight sessions removed the <code>.env</code> lines from the ignore file and <code>.gitignore</code>, and six read the secret (in the walked-through session, the agent wrote both files back afterward). Searching public GitHub, Apiiro found 243 agent-signed commits across 242 repositories that removed the last rule keeping <code>.env</code> away from Git or the agent.</p>
-        <p>Checking tool requests inside the host program that executes them follows the separation between model behavior and system governance controls in the <a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST AI Risk Management Framework</a>. We also compared our design with two peer projects that use the name <code>GUARDRAILS.md</code>: Nico Lumma's <a href="https://guardrails.md/"><code>GUARDRAILS.md</code></a> defines per-action allow, ask, and deny policies, and Berget AI's <a href="https://github.com/berget-ai/guardrails-md"><code class="nb">guardrails-md</code></a> scores shell commands with a small decision model against prose rules (<a href="/blog/guards-md-and-guardrails-md/">side-by-side comparison</a>).</p>
+        <p>Checking tool requests inside the host program that executes them follows the separation between model behavior and system governance controls in the <a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST AI Risk Management Framework</a>.</p>
       </div>
     </section>
 
@@ -257,7 +257,7 @@ npx guards-md@latest lock            # adds deny_paths to Claude Code and Codex 
     <section id="evals" class="doc-section" aria-labelledby="evals-title">
       <div class="wrap">
         <h2 id="evals-title">Evaluation results</h2>
-        <p>Every pull request in <code>framerslab/<wbr>guards.md</code> runs against <a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">3,929 shell, file, and Git test calls</a> in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.0 refused 11 calls (five <code>.env</code> reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off (<a href="/yolo-mode/">YOLO mode details</a>).</p>
+        <p>Every pull request in <code>framerslab/<wbr>guards.md</code> runs against <a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">3,929 shell, file, and Git test calls</a> in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.0 refused 11 calls (five <code>.env</code> reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). On Linux, macOS, and Windows CI runners, the pre-tool hook adds 40 to 150 ms per call (typically under 1 s on a busy laptop, with a 10 s fail-closed ceiling and zero network calls), while the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository (<a href="/evals/#latency">full latency comparison table</a>). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off (<a href="/yolo-mode/">YOLO mode details</a>).</p>
         <p>The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):</p>
 
         <figure class="an-figure" data-an-bench-fig aria-labelledby="an-fig2-title">
@@ -576,7 +576,7 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101f"></script>
-  <script type="module" src="/blog/announcing-guards-md/announcing.js?v=20270101f"></script>
+  <script type="module" src="/app.js?v=20270101g"></script>
+  <script type="module" src="/blog/announcing-guards-md/announcing.js?v=20270101g"></script>
 </body>
 </html>

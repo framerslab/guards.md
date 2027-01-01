@@ -1,6 +1,6 @@
 // Tabs, the examples of the home page that play one after the other until the reader takes over, and the strokes of the chart.
-import { bindTabs } from './ui.js?v=20270101f';
-import { trackGuardsSiteEvent } from './app.js?v=20270101f';
+import { bindTabs } from './ui.js?v=20270101g';
+import { trackGuardsSiteEvent } from './app.js?v=20270101g';
 
 const still = window.matchMedia('(prefers-reduced-motion: reduce)');
 const wide = window.matchMedia('(min-width: 60.0625em)');
@@ -187,7 +187,7 @@ function initOwn() {
   const field = form.elements.namedItem('command');
   let check = null;
   const load = () => {
-    check ??= import('./try-command.js?v=20270101f').catch((err) => { check = null; throw err; });
+    check ??= import('./try-command.js?v=20270101g').catch((err) => { check = null; throw err; });
     return check;
   };
   const words = {

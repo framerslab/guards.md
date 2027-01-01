@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101f" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101g" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101f" />
-  <script src="/theme-init.js?v=20270101f"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101f" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101g" />
+  <script src="/theme-init.js?v=20270101g"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101g" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -163,7 +163,7 @@
               <tr role="row">
                 <th role="columnheader" scope="col">Agent</th>
                 <th role="columnheader" scope="col">Switch it on with</th>
-                <th role="columnheader" scope="col">What goes</th>
+                <th role="columnheader" scope="col">What it turns off</th>
                 <th role="columnheader" scope="col">What still holds</th>
               </tr>
             </thead>
@@ -171,55 +171,55 @@
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://code.claude.com/docs/en/permission-modes">Claude Code</a></th>
                 <td role="cell" data-label="Switch it on with"><code>claude <span class="nb">--dangerously-</span><span class="nb">skip-permissions</span></code></td>
-                <td role="cell" data-label="What goes">Most permission prompts</td>
+                <td role="cell" data-label="What it turns off">Most permission prompts</td>
                 <td role="cell" data-label="What still holds"><span class="cell">Deny rules, rules that ask, and in most cases a stop before <code class="nb">rm</code> on your home folder</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://learn.chatgpt.com/docs/agent-approvals-security">Codex</a></th>
                 <td role="cell" data-label="Switch it on with"><code class="nb">codex --yolo</code></td>
-                <td role="cell" data-label="What goes">The approvals and the sandbox</td>
+                <td role="cell" data-label="What it turns off">The approvals and the sandbox</td>
                 <td role="cell" data-label="What still holds">A hook that you have approved, in our test</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference">GitHub Copilot CLI</a></th>
                 <td role="cell" data-label="Switch it on with"><code class="nb">copilot --yolo</code></td>
-                <td role="cell" data-label="What goes">The prompts for tools, paths and web addresses</td>
+                <td role="cell" data-label="What it turns off">The prompts for tools, paths and web addresses</td>
                 <td role="cell" data-label="What still holds"><span class="cell">Deny rules, such as <code class="nb">--deny-tool</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://opencode.ai/docs/cli/commands/">OpenCode</a></th>
                 <td role="cell" data-label="Switch it on with"><code>opencode run <span class="nb">--auto</span></code></td>
-                <td role="cell" data-label="What goes">The question for everything that no rule denies</td>
+                <td role="cell" data-label="What it turns off">The question for everything that no rule denies</td>
                 <td role="cell" data-label="What still holds">Deny rules</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://geminicli.com/docs/reference/configuration/">Gemini CLI</a></th>
                 <td role="cell" data-label="Switch it on with"><code class="nb">gemini --yolo</code></td>
-                <td role="cell" data-label="What goes">The approval of every tool call</td>
+                <td role="cell" data-label="What it turns off">The approval of every tool call</td>
                 <td role="cell" data-label="What still holds">A hook in a folder that you trust, in our test</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://antigravity.google/docs/learn/permissions-and-unattended-runs/">Antigravity CLI</a></th>
                 <td role="cell" data-label="Switch it on with"><code>agy <span class="nb">--dangerously-</span><span class="nb">skip-permissions</span></code></td>
-                <td role="cell" data-label="What goes">The prompts. Google says that the terminal sandbox goes too, but it stayed in our test</td>
+                <td role="cell" data-label="What it turns off">The prompts. Google says that the terminal sandbox goes too, but it stayed in our test</td>
                 <td role="cell" data-label="What still holds"><span class="cell">Deny rules and rules that ask. A sandbox that is switched on, <a href="/agents/antigravity/#bypass">until the agent asks to leave it</a></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://docs.grok.com/build/features/permissions">Grok Build</a>, Terminal UI</th>
                 <td role="cell" data-label="Switch it on with"><code>grok <span class="nb">--always-approve</span></code></td>
-                <td role="cell" data-label="What goes">The prompts for tool calls</td>
+                <td role="cell" data-label="What it turns off">The prompts for tool calls</td>
                 <td role="cell" data-label="What still holds"><span class="cell">Deny rules and <code class="nb">PreToolUse</code> hooks</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://docs.grok.com/build/agents-window/agent/security/run-modes">Grok Build</a>, the app that was Cursor</th>
                 <td role="cell" data-label="Switch it on with">"Run Everything" under Settings, Agents</td>
-                <td role="cell" data-label="What goes">The prompts, the sandbox and the reviewing model</td>
+                <td role="cell" data-label="What it turns off">The prompts, the sandbox and the reviewing model</td>
                 <td role="cell" data-label="What still holds">Its protections for the browser, for deleting files and for files outside the workspace can still ask you</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://docs.cline.bot/features/auto-approve">Cline</a></th>
                 <td role="cell" data-label="Switch it on with">"YOLO Mode" under Settings, Features</td>
-                <td role="cell" data-label="What goes">All safety checks, says Cline</td>
+                <td role="cell" data-label="What it turns off">All safety checks, says Cline</td>
                 <td role="cell" data-label="What still holds"><span class="cell">Its page names nothing. In the command line, <a href="https://docs.cline.bot/customization/clineignore"><code class="nb">--yolo</code> turns hooks off</a> as well</span></td>
               </tr>
             </tbody>
@@ -429,6 +429,6 @@ redaction:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101f"></script>
+  <script type="module" src="/app.js?v=20270101g"></script>
 </body>
 </html>

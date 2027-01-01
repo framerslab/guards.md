@@ -90,11 +90,28 @@
   --ui-size: 1.0625rem;
   --code-size: 1rem;
 
-  /* A surface has no frame. The edge is there for readers whose system asks for one. */
-  --edge: 1px solid transparent;
-  --key-hover: #2A3830;
-  --radius: 10px;
-  --radius-large: 18px;
+  /* Tactile hardware button & terminal surface borders */
+  --edge: 1px solid #24332B;
+  --key-hover: #1B2821;
+  --btn-bg: #17221C;
+  --btn-bg-hover: #1B2821;
+  --btn-fg-hover: #B8F5B4;
+  --btn-border: #365041;
+  --btn-border-hover: #6AC18C;
+  --btn-shadow: inset 0 1px 0 rgb(225 255 236 / 0.12), 0 2px 0 #050806, 0 4px 10px rgb(0 0 0 / 0.36);
+  --btn-shadow-hover: inset 0 1px 0 rgb(225 255 236 / 0.2), 0 2px 0 #050806, 0 0 14px rgb(92 190 140 / 0.18);
+  --btn-shadow-active: inset 0 1px 2px rgb(0 0 0 / 0.5), 0 0 0 #050806;
+  --btn-solid-bg: #A9F0A5;
+  --btn-solid-bg-hover: #C8F7C5;
+  --btn-solid-fg: #090E0B;
+  --btn-solid-border: #7AD977;
+  --btn-solid-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 2px 0 #1B4727, 0 4px 14px rgb(92 190 140 / 0.25);
+  --syn-cmt: #A8C2B3;
+  --syn-key: #9DE5F5;
+  --syn-kw: #93EDA8;
+  --syn-str: #F5D598;
+  --radius: 8px;
+  --radius-large: 16px;
 }
 
 :root[data-theme="light"] {
@@ -105,7 +122,25 @@
   --bg: #F8FAF8;
   --surface: #EDF3EE;
   --surface-elev: #DFE9E2;
-  --key-hover: #D0DED5;
+  --edge: 1px solid #C5D6CB;
+  --key-hover: #E4EEE7;
+  --btn-bg: #EBF2ED;
+  --btn-bg-hover: #E4EEE7;
+  --btn-fg-hover: #003516;
+  --btn-border: #97B0A1;
+  --btn-border-hover: #14573C;
+  --btn-shadow: inset 0 1px 0 rgb(255 255 255 / 0.92), 0 2px 0 #B5C8BC, 0 3px 8px rgb(10 22 16 / 0.08);
+  --btn-shadow-hover: inset 0 1px 0 #FFFFFF, 0 2px 0 #89A594, 0 4px 10px rgb(20 87 60 / 0.12);
+  --btn-shadow-active: inset 0 1px 2px rgb(10 22 16 / 0.18), 0 0 0 #89A594;
+  --btn-solid-bg: #073B1C;
+  --btn-solid-bg-hover: #042913;
+  --btn-solid-fg: #F8FAF8;
+  --btn-solid-border: #042611;
+  --btn-solid-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 2px 0 #031B0C, 0 4px 10px rgb(7 59 28 / 0.18);
+  --syn-cmt: #2E4C3B;
+  --syn-key: #004357;
+  --syn-kw: #064D26;
+  --syn-str: #5C2F00;
   --text: #0A1610;
   --muted: #24382C;
   --accent: #003E1A;
@@ -598,13 +633,18 @@ blockquote {
 }
 
 .github-cta {
-  padding-inline: 12px;
+  padding-inline: 14px;
+  border: 1px solid var(--btn-border);
+  border-radius: var(--radius);
+  background-color: var(--btn-bg);
+  box-shadow: var(--btn-shadow);
   font: 600 var(--ui-size)/1.35 var(--sans);
+  transition: transform 90ms ease, background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
 @media (min-width: 60.0625em) {
   .github-cta {
-    margin-right: -12px;
+    margin-right: 0;
   }
 }
 
@@ -614,11 +654,23 @@ blockquote {
   fill: currentColor;
 }
 
-.theme-toggle:hover,
-.github-cta:hover {
+.theme-toggle:hover {
   background: var(--surface);
   color: var(--accent);
   text-decoration: none;
+}
+
+.github-cta:hover {
+  background-color: var(--btn-bg-hover);
+  border-color: var(--btn-border-hover);
+  color: var(--btn-fg-hover);
+  box-shadow: var(--btn-shadow-hover);
+  text-decoration: none;
+}
+
+.github-cta:active {
+  transform: translateY(1px);
+  box-shadow: var(--btn-shadow-active);
 }
 
 /* 05b. The menu on narrow screens. The browser itself opens and closes it (popover), so it works before any script runs. */
@@ -2231,7 +2283,7 @@ html:has(.site-menu:popover-open) {
   }
 }
 
-/* 08. Keys: a soft fill, never an outline */
+/* 08. Tactile terminal keycaps */
 
 .plain-btn,
 .seg-btn,
@@ -2242,19 +2294,23 @@ html:has(.site-menu:popover-open) {
   min-width: var(--target);
   min-height: var(--target);
   max-width: 100%;
-  padding: 6px 16px;
+  padding: 7px 16px;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: var(--edge);
+  border: 1px solid var(--btn-border);
   border-radius: var(--radius);
-  background: var(--surface-elev);
+  background-color: var(--btn-bg);
+  box-shadow: var(--btn-shadow);
   color: var(--text);
-  font: 500 1.0625rem/1.3 var(--sans);
+  font: 560 1.0625rem/1.25 var(--sans);
+  letter-spacing: -0.008em;
   text-align: center;
   text-decoration: none;
   overflow-wrap: normal;
-  transition: background-color 140ms ease, color 140ms ease;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 90ms ease, background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
 .copy-key,
@@ -2262,12 +2318,21 @@ html:has(.site-menu:popover-open) {
   flex: 0 0 auto;
   min-width: 5.6em;
   padding-inline: 12px;
+  font-family: var(--mono-own);
+  font-size: 1rem;
   white-space: nowrap;
 }
 
 :is(.plain-btn, .seg-btn, .copy-key, .bar-btn, .nav-arrow):not(:disabled):hover {
-  background: var(--key-hover);
-  color: var(--accent);
+  background-color: var(--btn-bg-hover);
+  border-color: var(--btn-border-hover);
+  box-shadow: var(--btn-shadow-hover);
+  color: var(--btn-fg-hover);
+}
+
+:is(.plain-btn, .seg-btn, .copy-key, .bar-btn, .nav-arrow):not(:disabled):active {
+  transform: translateY(1px);
+  box-shadow: var(--btn-shadow-active);
 }
 
 /* The copy key. Two sheets that part under the pointer. When the text is copied they give way to a tick that draws itself. */
@@ -2383,18 +2448,23 @@ html:has(.site-menu:popover-open) {
 }
 
 :is(.plain-btn, .seg-btn):is(.is-solid, [aria-pressed="true"], [aria-selected="true"]) {
-  background: var(--accent);
-  color: var(--bg);
-  font-weight: 600;
+  background-color: var(--btn-solid-bg);
+  border-color: var(--btn-solid-border);
+  box-shadow: var(--btn-solid-shadow);
+  color: var(--btn-solid-fg);
+  font-weight: 640;
 }
 
 :is(.plain-btn, .seg-btn):is(.is-solid, [aria-pressed="true"], [aria-selected="true"]):not(:disabled):hover {
-  background: var(--text);
-  color: var(--bg);
+  background-color: var(--btn-solid-bg-hover);
+  border-color: var(--btn-solid-border);
+  color: var(--btn-solid-fg);
 }
 
 :is(.plain-btn, .seg-btn, .nav-arrow):disabled {
-  background: var(--surface);
+  background-color: var(--surface);
+  border-color: transparent;
+  box-shadow: none;
   color: var(--muted);
   cursor: default;
 }
@@ -2562,6 +2632,24 @@ html:has(.site-menu:popover-open) {
 
 pre[data-goes-on] {
   mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
+}
+
+/* Cohesive brand terminal syntax highlighting via CSS Custom Highlight API */
+
+::highlight(syn-cmt) {
+  color: var(--syn-cmt);
+}
+
+::highlight(syn-key) {
+  color: var(--syn-key);
+}
+
+::highlight(syn-kw) {
+  color: var(--syn-kw);
+}
+
+::highlight(syn-str) {
+  color: var(--syn-str);
 }
 
 /* On a phone the two panes of the example show all of their lines. */
@@ -3032,10 +3120,50 @@ input[type="radio"] {
   outline-offset: 1px;
 }
 
+.wb-prompt-examples {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+@media (min-width: 47.5625em) {
+  .wb-prompt-examples {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.wb-chip-btn {
+  padding: 6px 10px;
+  font-family: var(--mono-own);
+  font-size: 1rem;
+}
+
+.wb-compiler-bar.is-attention {
+  border-color: var(--btn-border-hover);
+}
+
+@keyframes wbPulseHighlight {
+  0% {
+    border-color: var(--btn-border-hover);
+    box-shadow: 0 0 0 2px rgb(var(--glow) / 0.35);
+  }
+  100% {
+    border-color: var(--btn-border);
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .is-updated {
+    animation: wbPulseHighlight 900ms ease-out;
+  }
+}
+
 .wb-receipt-line {
-  margin: 6px 0 8px;
-  padding: 7px 10px;
-  border: var(--edge);
+  margin: 6px 0 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--btn-border-hover);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--accent);

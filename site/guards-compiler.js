@@ -9,7 +9,7 @@ import {
   scanDeterministic,
   validateCustomDetectorsConfig,
 } from './tier0-engine.js';
-import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20270101f';
+import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20270101g';
 import { COMPILER_MODEL_VERSION, scoreFacetsInt8 } from './guards-compiler-weights.js';
 
 /** Canonical fenced GUARDS.md link block inserted near the top of existing AGENTS.md files. */
@@ -54,9 +54,11 @@ export const EARLY_AGENTS_MD_DIFF = `--- a/AGENTS.md
 const BASE_DENY_PATHS = createDefaultGuardsPolicy().piiRedaction.denyPaths;
 
 const STACK_PATH_PACKS = {
+  financial: ['**/*.p12', '**/*.jks'],
+  clinical: ['**/*.hl7', '**/*fhir*.json', '**/*.sql', '**/*.sqlite*'],
   terraform_paths: ['**/*.tfvars', '**/*.tfstate', '**/*.tfstate.*'],
   k8s_paths: ['**/kubeconfig*', '**/*secret*.yaml'],
-  cloud_iam_paths: ['**/*service-account*.json', '**/.aws/credentials'],
+  cloud_iam_paths: ['**/*service-account*.json', '**/.aws/credentials', '**/.dev.vars'],
   rails_django_paths: ['**/config/master.key', '**/credentials.yml.enc'],
   jvm_paths: ['**/*.jks', '**/*.keystore', '**/*.p12'],
   mobile_paths: ['**/*.mobileprovision', '**/google-services.json', '**/GoogleService-Info.plist'],

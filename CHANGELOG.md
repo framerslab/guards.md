@@ -9,7 +9,7 @@
 - **The first `.env` of a fresh clone.** `npm install && cp .env.example .env` and `git clone ... && cd ... && cp .env.example .env` were refused, because the check thought of the `.env` that the line makes. They go through as long as there is no `.env`. So does the same copy in an `if` or behind `test -f .env ||` when it cannot run.
 - **Words that only look like files.** A search pattern, a label or the name of a test is no file: `git diff -I 'item.key'`, `node --test --test-name-pattern='event.key'`, `pytest -k test_invalid_rsa_signature`.
 
-**`git clean -fdx` is refused when it would delete a closed file** that git has no copy of, such as `.env`. The message names the `-e` that keeps it. A folder that two patterns close, such as `dist/secrets`, can't be deleted as a build folder any more.
+**`git clean -fdx` is refused when it would delete a closed file** that git has no copy of, such as `.env`. The message names the `-e` that keeps it. A folder that two patterns close, such as `dist/secrets`, can't be deleted as a build folder any more. `git log -pw`, `-pU5` and `-pS KEY` count as printing a patch.
 
 **Long sign-in tokens are found in every language.** A token with many groups in it, or signed with a 4096-bit key, came out whole. So did a long value behind `Bearer`, and the end of a long value behind `ACCESS_TOKEN=` in JavaScript, Ruby, PHP, .NET and Elixir. In Python a key that touched a letter outside ASCII, such as a Chinese one, was not found at all. Ruby, PHP, .NET and Elixir know `Bearer` and `Basic` now. Two new shared cases hold every language to it.
 

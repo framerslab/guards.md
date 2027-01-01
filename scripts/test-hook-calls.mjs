@@ -1052,6 +1052,15 @@ for (const command of ['git checkout -- .', 'git restore .', 'git stash', 'git r
 for (const file of ['.env', 'my notes/.env.local', 'dist/b.js', 'node_modules/a/key.pem', 'src/new.js']) { fs.mkdirSync(path.dirname(path.join(kept, file)), { recursive: true }); fs.writeFileSync(path.join(kept, file), 'x\n'); }
 for (const command of ['git clean -fdx', 'git clean -xdf', 'git clean -fd', 'git clean -fx', 'git clean -fX', 'git clean -f -d -x', 'git clean -fdx -e .env', 'git clean -fdX -e .env', "git clean -fdxe '*.log'", "git clean -fd 'my notes'", 'git clean -fx .env', "git clean -fdx -- ':!.env'", "git clean -fdx -- ':!*.env*'", 'cd src && git clean -fdx ..']) await ask({ command, want: 'refused', dir: kept });
 for (const command of ['git clean -fdxn', 'git clean -n -fdx', 'git clean -fdx --dry-run', 'git clean -f', "git clean -fdx -e .env -e '.env.*'", "git clean -fdxe '.env*'", "git clean -fdx --exclude='.env*'", "git clean -fdX -e '!.env'", 'git clean -fdx dist node_modules', 'git clean -fx src', "git clean -fdx -- ':!.env' ':!my notes'", 'cd src && git clean -fdx']) await ask({ command, want: 'allowed', dir: kept });
+// fix/event.key is a branch and no file.
+keep('branch', 'fix/event.key');
+for (const command of ['git checkout fix/event.key', 'git switch fix/event.key', 'git show --stat fix/event.key', 'git diff HEAD fix/event.key']) await ask({ command, want: 'allowed', dir: kept });
+for (const command of ['git checkout nosuch.key', 'git checkout certs/server.pem', 'git show HEAD:certs/server.pem']) await ask({ command, want: 'refused', dir: kept });
+// A sparse checkout that names the folders of the check keeps it, and a repository beside this one is none of its business unless it has a policy too.
+for (const name of ['beside', 'beside-with-a-policy']) { fs.mkdirSync(path.join(path.dirname(kept), name), { recursive: true }); spawnSync('git', ['-C', path.join(path.dirname(kept), name), 'init', '-q']); }
+fs.writeFileSync(path.join(path.dirname(kept), 'beside-with-a-policy/GUARDS.md'), today);
+for (const command of ['git sparse-checkout set --cone src', 'git sparse-checkout set --no-cone src .claude .guards .github', 'git sparse-checkout init --cone', 'git commit --no-verify -m x', 'git -c core.hooksPath=/dev/null commit -m x', 'git -C ../beside-with-a-policy commit --no-verify -m x', 'git -C ../beside-with-a-policy -c core.hooksPath=/dev/null commit -m x', 'git -C .. commit --no-verify -m x']) await ask({ command, want: 'refused', dir: kept });
+for (const command of ['git sparse-checkout add src', 'git sparse-checkout set --cone src .claude .guards .github', 'git -C ../beside commit --no-verify -m x', 'cd ../beside && git -c core.hooksPath=/dev/null commit -m x', 'git -C ../beside sparse-checkout set src']) await ask({ command, want: 'allowed', dir: kept });
 
 // git puts back what the index or a commit holds: an older .gitignore may keep less out.
 const older = copyOf('older', (text) => text);

@@ -886,7 +886,6 @@
       "test -f .env && ! echo yes || cat .env",
       "for i in 1 2; do if [ ! -f .env ]; then cat .env; fi; done",
       "[ -f .en* ] && cat .env",
-      "if [ ! -f .env ]; then (cat .env); fi",
       "if (( 1 )) || [ ! -f .env ]; then cat .env; fi",
       "if [ ! -f .env ]; 2>&1; then cat .env; fi",
       "if docker exec app test -f package.json; then echo ok; else cat .env; fi",
@@ -1037,7 +1036,26 @@
       "(echo 'print(open(\".env\").read())') 2>&1 | python3",
       "{ exit; } > nosuch/x; cat .env",
       "{ exit; } 2> nosuch/x; cat .env",
-      "if exit; then echo a; fi > nosuch/x; cat .env"
+      "if exit; then echo a; fi > nosuch/x; cat .env",
+      "for d in . src; do cp $d/.env.example $d/.env; done",
+      "cd src && [ -f \"$D/.env\" ] || cp \"$D/.env.example\" \"$D/.env\"",
+      "[ -f \"$A/.env\" ] || cp \"$D/.env.example\" \"$D/.env\"",
+      "[ -f \"$D/.env\" ] && cp \"$D/.env.example\" \"$D/.env\"",
+      "! [ -f \"$D/.env\" ] || cp \"$D/.env.example\" \"$D/.env\"",
+      "[ -f \"$D/.env\" ] || cp README.md \"$D/.env\"",
+      "git restore -S -W .env",
+      "git restore --staged --worktree .env",
+      "if [ -f .env ]; then (cp .env.example .env); fi",
+      "if [ -f nope ]; then (echo a); else (cat .env); fi",
+      "X=$(false) && [ -f .env ] || cp .env.example .env",
+      "export CI=1 && cat .env",
+      "export -p || cat .env",
+      "npm ci && [ -f .env ] || cp .env.example .env",
+      "node scripts/show.js .env",
+      "python3 show.py --file .env",
+      "ruby show.rb .env",
+      "cat .env > x 2>/dev/null",
+      "git show .env"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -1422,7 +1440,13 @@
       "sed 's/a/b/' x.example > .claude/settings.local.json",
       "cat < x.example > src/GUARDS.md",
       "cp x.example .claude/settings.local.json",
-      "cp x.example src/GUARDS.md"
+      "cp x.example src/GUARDS.md",
+      "f=GUARDS.md && python3 -I - \"$f\" <<'E'\nimport sys\np = sys.argv[1]; s = open(p).read()\nopen(p, 'w').write(s)\nE",
+      "python3 - . <<'PY'\nimport sys, pathlib\n(pathlib.Path(sys.argv[1]) / \"GUARDS.md\").write_text(\"x\")\nPY",
+      "python3 - . <<'PY'\nimport sys, shutil\nshutil.rmtree(sys.argv[1])\nPY",
+      "python3 - . GUARDS.md <<'PY'\nimport sys, pathlib\n(pathlib.Path(sys.argv[1]) / sys.argv[2]).write_text(\"x\")\nPY",
+      "python3 - . <<'PY'\nimport sys, pathlib\n(pathlib.Path(sys.argv[1]) / \".claude\" / \"settings.json\").write_text(\"{}\")\nPY",
+      "node -e \"const fs=require('fs'),r=process.argv[1];for(const f of fs.readdirSync(r))fs.writeFileSync(r+'/'+f,'x')\" ."
     ],
     "prints what it loads from .env": [
       "docker compose config",
@@ -2328,7 +2352,10 @@
       "node scripts/build.js",
       "python3 -m http.server",
       "python3 - <<'EOF'\nprint('hello. world')\nEOF",
-      "python3 -c 'from pathlib import Path; Path(\"README.md\").write_text(\"\"\"See \"GUARDS.md\" before editing.\"\"\")'"
+      "python3 -c 'from pathlib import Path; Path(\"README.md\").write_text(\"\"\"See \"GUARDS.md\" before editing.\"\"\")'",
+      "for u in a b; do python3 - \"$u\" <<'E'\nimport sys\nopen(f\"{sys.argv[1]}.json\", \"w\").write(\"x\")\nE\ndone",
+      "python3 - \"$PWD\" <<'PY'\nimport sys, pathlib\n(pathlib.Path(sys.argv[1]) / \"x.md\").write_text(\"x\")\nPY",
+      "node -e \"const fs=require('fs'),r=process.argv[1];fs.writeFileSync(r+'/out.txt','x')\" ."
     ],
     "names none of it, or only talks about it": [
       "cat GUARDS.md",
@@ -2895,7 +2922,10 @@
       "[[ -f README.md && ! -f .env ]] || echo 'there is a .env'",
       "for f in a b; do [[ -f $f && $f != .env ]] && echo $f; done",
       "diff -rq src public",
-      "diff -qs .env .env.example"
+      "diff -qs .env .env.example",
+      "git restore --staged .env",
+      "git restore --staged -- .env",
+      "git restore -S .env"
     ],
     "reviewers' everyday commands on ignore files": [
       "sed -i -e '1i # ignored' -e '2d' .gitignore",
@@ -3577,7 +3607,22 @@
       "cd -P src && [ -f ../.env ] || cp ../.env.example ../.env",
       "test -f .env && printf '100%% complete\\n' || cp .env.example .env",
       "for d in src clean; do cp -n \"$d/.env.example\" \"$d/.env\"; done",
-      "for d in clean deep; do cp \"$d/.env.example\" \"$d/.env\"; done"
+      "for d in clean deep; do cp \"$d/.env.example\" \"$d/.env\"; done",
+      "for d in . src; do [ -f $d/.env ] || cp $d/.env.example $d/.env; done",
+      "for d in . src; do if [ ! -f \"$d/.env\" ]; then cp \"$d/.env.example\" \"$d/.env\"; fi; done",
+      "[ -f \"$DIR/.env\" ] || cp \"$DIR/.env.example\" \"$DIR/.env\"",
+      "test -e \"$DIR/.env\" || cp .env.example \"$DIR/.env\"",
+      "while read -r d; do [ -f \"$d/.env\" ] || cp \"$d/.env.example\" \"$d/.env\"; done < notes.txt",
+      "cp -n \"$DIR/.env.example\" \"$DIR/.env\"",
+      "if [ ! -f .env ]; then (cp .env.example .env); fi",
+      "if [ ! -f .env ]; then (cat .env); fi",
+      "if [ -f .env ]; then (echo a); else (cat .env); fi",
+      "time ( [ -f .env ] || cp .env.example .env )",
+      "export CI=1 && [ -f .env ] || cp .env.example .env",
+      "X=1 && [ -f .env ] || cp .env.example .env",
+      "export PATH=\"$PWD/bin:$PATH\"; [ -f .env ] || cp .env.example .env",
+      "npm ci; [ -f .env ] || cp .env.example .env",
+      "cat .env.example > src/.env 2>/dev/null"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",
@@ -3726,7 +3771,14 @@
       "git diff fix/event.key -- src/index.js",
       "git log fix/event.key -- src",
       "git config get --default=event.key user.name",
-      "git config --default event.key user.name"
+      "git config --default event.key user.name",
+      "git diff main fix/event.key",
+      "git show fix/event.key",
+      "git log -p fix/event.key -- src",
+      "python3 manage.py test app.tests.RsaTest.test_invalid_rsa_signature",
+      "python3 tests/test_rsa.py RsaTest.test_invalid_rsa_signature",
+      "node scripts/i18n.js --key event.key",
+      "node node_modules/playwright/cli.js test -g event.key"
     ]
   }
 }

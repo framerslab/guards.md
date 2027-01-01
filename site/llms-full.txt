@@ -48,7 +48,7 @@ This file closes `.env` and `.env.local`. Opening them by name is refused, and s
 
 #### Publishing
 
-Tools publish with their own login, and a program can start with `.env`. The two commands here that would print the file are refused.
+Tools use their own login, and programs can load `.env`. The two calls that print it are refused.
 
 - `npm publish` runs
 - `node --env-file=.env publish.mjs` runs

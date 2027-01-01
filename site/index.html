@@ -244,7 +244,7 @@ boundaries:
             </ol>
           </div>
           <div class="story" role="tabpanel" id="story-publish" aria-labelledby="story-tab-publish" hidden>
-            <p class="story-says">Tools publish with their own login, and a program can start with <code>.env</code>. The two commands here that would print the file are refused.</p>
+            <p class="story-says">Tools use their own login, and programs can load <code>.env</code>. The two calls that print it are refused.</p>
             <ol class="calls">
               <li class="call is-run"><code class="ask"><span>npm publish</span></code> <span class="answer">runs</span></li>
               <li class="call is-run"><code class="ask"><span>node <span class="nb">--env-file</span>=.env publish.mjs</span></code> <span class="answer">runs</span></li>

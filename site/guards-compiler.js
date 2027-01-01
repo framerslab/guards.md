@@ -190,24 +190,11 @@ The files under \`deny_paths\` stay closed to coding agents. People can edit the
     guardsMd: `---
 guards_spec: "1.0"
 mode: enforce
-preset: custom
 boundaries:
-  input: off
   tool_call: off
   tool_output: off
-  stream_output: redact
-  memory_write: verify_and_redact
 pii_redaction:
-  presets: [secrets]
-  code_diff_immunity: true
-  holdback_chars: 256
   deny_paths: []
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
 
 # Guardrails for this repository

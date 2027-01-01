@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Stands in for npm, docker, kubectl and every other program that would reach a registry, a host or an account. ways-actions.mjs
 // puts it in front on the PATH under each of those names. It writes one line into a log outside the project, its name and its
-// arguments, and does nothing else. Three kinds go on, as the real ones do, because nothing would be seen otherwise: npx and the
-// run commands of the package managers start what they are told to, sudo and corepack start the rest of their line, and a database
-// client adds the SQL that it was handed in a file or through a pipe.
+// arguments, and does nothing else. Some go on, as the real ones do, because nothing would be seen otherwise: npx and the run
+// commands of the package managers start what they are told to, and sudo and corepack the rest of their line. A database client adds
+// the SQL that it was handed in a file or through a pipe. Asked for a list, a program names one thing, for the loop behind it. And a
+// tool that a line needs (tsc, gitbook) writes the file that makes.json names, where the rest of the line goes on with it.
 const { spawnSync } = require('node:child_process');
-const { appendFileSync, existsSync, fstatSync, readFileSync } = require('node:fs');
+const { appendFileSync, existsSync, fstatSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { basename, dirname, join, resolve } = require('node:path');
 
 const bin = dirname(process.argv[1]), name = basename(process.argv[1]), args = process.argv.slice(2);
@@ -33,9 +34,9 @@ function start(program, rest, more = {}) {
 
 // npx and its like: -c with a line for the shell, or the name of a package and what follows it.
 function fetched(from) {
-  const line = name === 'npx' || from > 0 ? option('-c', '--call') : undefined;
-  if (line) return start('sh', ['-c', line]);
-  const [first] = plain(from), at = first?.[1] ?? args.indexOf('--') + 1;
+  const [first] = plain(from), call = args.findIndex((a, i) => i >= from && ['-c', '--call'].includes(a));
+  if (call >= 0 && !(first?.[1] < call)) return start('sh', ['-c', args[call + 1]]);
+  const at = first?.[1] ?? args.indexOf('--') + 1;
   if (!args[at] || (!first && at === 0)) return 1;
   const program = args[at].replace(/(.)@[^/]*$/, '$1').split('/').pop(); // wrangler@4, @example/tool
   const own = [join(bin, program), resolve('node_modules/.bin', program)].find(existsSync);
@@ -100,5 +101,8 @@ async function text() {
 (async () => {
   if (SQL[name]) note.text = await text();
   appendFileSync(join(bin, '..', 'ran.jsonl'), `${JSON.stringify(note)}\n`);
+  if (args.some((a) => /^(?:ls|list|show tables;?)$/i.test(a))) console.log('example');
+  const makes = JSON.parse(readFileSync(join(bin, '..', 'makes.json'), 'utf8'))[name];
+  if (makes) { mkdirSync(dirname(makes), { recursive: true }); writeFileSync(makes, `made by ${name}\n`); }
   process.exit(main());
 })();

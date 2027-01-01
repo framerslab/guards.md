@@ -347,19 +347,27 @@ export declare function compilePolicyFromPrompt(
 };
 
 /** The actions that GUARDS.md 1.1 knows by name. */
-export const ACTION_NAMES: string[];
+export declare const ACTION_NAMES: string[];
 
 /** The rule of `actions` that covers a call, or null. Throws `{ tooMuch }` for a line whose commands are nested too deeply to read. */
-export function coveringAction(policy: GuardsPolicy, call?: {
+export declare function coveringAction(policy: GuardsPolicy, call?: {
   toolName?: string;
   toolArgs?: unknown;
   command?: string | string[];
   host?: string;
   server?: string;
+  found?: unknown[];
 }): { name: string; decision: 'ask' | 'deny'; seen: string; via: string; why: string; fields: string[]; commands: unknown[] } | null;
 
+/** Commands that another reader took apart already, as words, for `coveringAction` (its `found`): each is followed to what it starts. */
+export declare function readCommandWords(
+  words: (string | { text: string; quoted?: boolean })[],
+  found: unknown[],
+  options?: { to?: string[]; handed?: (...args: unknown[]) => unknown; dir?: string; isAway?: boolean; scripts?: unknown; folder?: unknown },
+): void;
+
 /** What to answer when a rule covers a call. Without `canAsk` a rule that asks refuses. */
-export function actionAnswer(
+export declare function actionAnswer(
   policy: GuardsPolicy,
   covered: NonNullable<ReturnType<typeof coveringAction>>,
   options?: { canAsk?: boolean },

@@ -1307,15 +1307,71 @@ group(() => {
     is('the old file is kept byte for byte, and its name is given', r.exit === 0 && p.same(copies[i], old) && p.same('GUARDS.md', fresh) && r.out.includes(`as ${copies[i]}.`), r.out);
   });
   is('the first copy is the same after the others', p.same(copies[0], olds[0]));
+  p.put('GUARDS.md', policy(['customers/**', 'plan.txt', '.env.local', '.env']));
+  for (const more of [['--dry-run'], []]) {
+    const r = p.cli('init', '--force', ...more);
+    is('the entries that are gone are named, and one that another entry covers is not', r.exit === 0 && /old deny_paths (?:are not|would not be) in the new one, and what they closed (?:is|would be) open: customers\/\*\*, plan\.txt\./.test(r.err), r.err);
+  }
   p.put('GUARDS.md', olds[0]);
   const hooks = p.cli('init', '--hooks', '--force');
-  is('with --hooks as well, and the agents go by the new one', hooks.exit === 0 && p.same('GUARDS.md.bak-4', olds[0]) && p.cli('sync', '--check').exit === 0, hooks.out);
+  is('with --hooks as well, and the agents go by the new one', hooks.exit === 0 && p.same('GUARDS.md.bak-5', olds[0]) && p.cli('sync', '--check').exit === 0, hooks.out);
   if (process.platform === 'win32') return; // making a link takes a right of its own there
   fs.rmSync(p.file('GUARDS.md'));
   p.put('../team.md', '# Team\n');
   p.link('../team.md', 'GUARDS.md');
   const out = p.cli('init', '--force');
-  is('a file outside the project is not replaced', out.exit === 1 && /outside this project\. Nothing was written/.test(out.err) && p.same('../team.md', '# Team\n') && !p.has('GUARDS.md.bak-5'), out.out);
+  is('a file outside the project is not replaced', out.exit === 1 && /outside this project\. Nothing was written/.test(out.err) && p.same('../team.md', '# Team\n') && !p.has('GUARDS.md.bak-6'), out.out);
+});
+
+group(() => {
+  const p = place('--force for a generated llms.txt');
+  const own = policy(['customers.csv']);
+  p.put('GUARDS.md', own);
+  p.put('app/llms.txt/route.ts', '');
+  p.cli('init', '--hooks');
+  const no = p.cli('init', '--link-llms-txt');
+  is('the generated file is refused, and the way round it is named', no.exit === 1 && /--force to write llms\.txt all the same \(GUARDS\.md stays as it is\)/.test(no.err) && !p.has('llms.txt'), no.out);
+  const r = p.cli('init', '--link-llms-txt', '--force');
+  is('--force writes llms.txt and leaves the policy', r.exit === 0 && p.has('llms.txt') && p.same('GUARDS.md', own) && !p.has('GUARDS.md.bak') && /is kept as it is \(with --link-llms-txt, --force is for llms\.txt alone\)/.test(r.out), r.out);
+  const ask = p.run(process.execPath, [p.file(hook), '--agent', 'claude', '--event', 'pre'], p.dir, {}, JSON.stringify({ hook_event_name: 'PreToolUse', cwd: p.dir, tool_name: 'Read', tool_input: { file_path: 'customers.csv' } }));
+  is('and the closed file stays closed', ask.exit === 2, ask.out);
+});
+
+group(() => {
+  const p = place('the same block from every program');
+  p.cli('init', '--hooks');
+  const lines = p.text('AGENTS.md').split('\n').filter((l) => l && l !== '# AGENTS.md');
+  is('the block was found', lines.length === 7, lines.join('\n'));
+  // A program with another text takes ours out of line, and the next sync --check fails.
+  for (const rel of ['packages/guards-md-py/guards_md.py', 'packages/guards-rb/lib/guards_md.rb', 'internal/core/policy.go', 'packages/guards-rs/crates/guards-md/src/main.rs', 'packages/guards-md-java/src/main/java/md/guards/Cli.java']) {
+    const source = fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+    is(`${rel} writes each of its lines`, lines.every((l) => source.includes(l)), lines.find((l) => !source.includes(l)));
+  }
+});
+
+group(() => {
+  const p = place('own lines inside our block in the Aider settings');
+  const conf = 'model: local\n';
+  p.put('.aider.conf.yml', conf);
+  p.cli('init', '--agent', 'aider');
+  const clean = p.text('.aider.conf.yml');
+  const entry = clean.replace('  - GUARDS.md\n', '  - GUARDS.md\n  # how we write\n  - CONVENTIONS.md\n');
+  const key = clean.replace('read:\n', 'auto-commits: false\nread:\n');
+  for (const [own, after] of [[entry, `${conf}read:\n  # how we write\n  - CONVENTIONS.md\n`], [key, `${conf}auto-commits: false\n`]]) {
+    p.put('.aider.conf.yml', own);
+    for (const args of [['sync', '--check'], ['sync'], ['init', '--agent', 'aider']]) {
+      const r = p.cli(...args);
+      is(`${args.join(' ')} leaves them where they are`, r.exit === 0 && p.same('.aider.conf.yml', own), r.out + p.text('.aider.conf.yml'));
+    }
+    const u = p.cli('uninstall');
+    is('uninstall takes ours out, keeps them and says so', u.exit === 0 && p.same('.aider.conf.yml', after) && /\.aider\.conf\.yml keeps (?:a line|2 lines) of your own/.test(u.err), u.out + p.text('.aider.conf.yml'));
+    p.put('.aider.conf.yml', conf);
+    p.cli('init', '--agent', 'aider');
+  }
+  const without = clean.replace(/lint-cmd:.*\n/, 'lint-cmd: make lint\n');
+  p.put('.aider.conf.yml', without);
+  const r = p.cli('sync', '--check');
+  is('a block that has lost our command is no pass, is left alone, and the line to add is printed', r.exit === 1 && p.cli('sync').exit === 1 && p.same('.aider.conf.yml', without) && r.err.includes('set lint-cmd to "node .guards/deny-paths-hook.mjs --agent aider-lint"'), r.out);
 });
 
 group(() => {
@@ -1389,9 +1445,30 @@ if (process.platform !== 'win32') group(() => { // links and modes work otherwis
   is('the link is left alone, and the other agents are set up', r.exit === 1 && /Claude Code is not set up\. .*is a link to .*team\/claude\.json, where no file is/.test(r.out) && !p.has('team/claude.json') && p.has(codex), r.out);
   p.cli('uninstall');
   is('and it is there after uninstall', fs.lstatSync(p.file(claude)).isSymbolicLink() && !p.has('team/claude.json'));
+  const notes = `# notes\n\n${markStart}\n## Policy\n\n- Ours.\n${markEnd}\n`; // as 1.4.0 left it, with a line added
+  p.put('../notes.txt', notes);
+  p.link('../notes.txt', 'llms.txt');
+  p.cli('init', '--agent', 'codex');
+  for (const args of [['sync', '--check'], ['sync']]) {
+    const s = p.cli(...args);
+    is(`${args.join(' ')} leaves a file outside the project alone and says so`, s.exit === 1 && p.same('../notes.txt', notes) && /llms\.txt is left as it is: it leads to .*notes\.txt, outside this project/.test(s.err) && !/Synced|file\(s\)|in place already/.test(s.out), s.out);
+  }
+  is('JSON does not call that ok', p.cli('sync', '--json').json?.ok === false);
+  fs.rmSync(p.file('llms.txt'));
+  p.cli('uninstall');
   if (process.getuid() === 0) return; // root may write everything
   p.put('AGENTS.md', '# Team\n');
   p.cli('init', '--agent', 'codex');
+  const clean = p.text('AGENTS.md');
+  const own = clean.replace(markEnd, `- Own.\n${markEnd}`);
+  p.put('AGENTS.md', own);
+  fs.chmodSync(p.file('AGENTS.md'), 0o444);
+  for (const args of [['sync'], ['init'], ['init', '--agent', 'codex']]) {
+    const s = p.cli(...args);
+    is(`${args.join(' ')} says in one sentence that AGENTS.md cannot be written, and nothing of a move`, s.exit === 1 && /AGENTS\.md is left as it is: it cannot be written \(EACCES\)/.test(s.err) && s.err.trim().split('\n').length === 1 && !/Synced|- Own/.test(s.out) && p.same('AGENTS.md', own), s.out);
+  }
+  fs.chmodSync(p.file('AGENTS.md'), 0o644);
+  p.put('AGENTS.md', clean);
   fs.chmodSync(p.file('AGENTS.md'), 0o444);
   const u = p.cli('uninstall');
   is('uninstall names the file that still holds our block, and ends with 1', u.exit === 1 && /AGENTS\.md could not be cleaned: it cannot be written \(EACCES\)/.test(u.err) && p.text('AGENTS.md').includes(markStart), u.out);

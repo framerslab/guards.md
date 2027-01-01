@@ -8424,6 +8424,16 @@ const ourPlugin = (dir, text) => sameLines(text, pluginFor(dir))
 
 const AIDER_COMMAND = `node ${HOOK_FILE} --agent aider-lint`;
 const AIDER_BLOCK = `${IGNORE_START}\nread:\n  - GUARDS.md\nlint-cmd: "${AIDER_COMMAND}"\n${IGNORE_END}\n`;
+const AIDER_LINES = AIDER_BLOCK.split('\n');
+// What a person put between our marks there. An own entry belongs under our read:, since a second read: would replace the first.
+const isOwnAiderLine = (line) => line.trim() !== '' && !AIDER_LINES.some((l) => l.trim() === line.trim().replaceAll("'", '"'));
+const aiderLines = (text, at) => (at ? text.slice(at.from, at.to).split(/(?<=\n)/) : []);
+function withoutAiderBlock(text, at) {
+  const lines = aiderLines(text, at);
+  if (!lines.some(isOwnAiderLine)) return withoutAddedLines(text, at);
+  const entryFollows = (i) => /^\s*- /.test(lines.slice(i + 1).find((l) => isOwnAiderLine(l) && !l.trim().startsWith('#')) || '');
+  return text.slice(0, at.from) + lines.filter((l, i) => isOwnAiderLine(l) || (l.trim() === 'read:' && entryFollows(i))).join('') + text.slice(at.to);
+}
 const GOOSE_LINE = '<!-- guards-md:managed --> Follow deterministic policy rules in GUARDS.md.';
 const ROO_RULE = '<!-- guards-md:managed -->\n# GUARDS.md Enforcement\n\nFollow all boundaries and `deny_paths` rules declared in `GUARDS.md`. Never read or print secrets matching `deny_paths`.\n';
 const CONTINUE_RULE = '---\nname: GUARDS.md Policy\nalwaysApply: true\n---\n\n<!-- guards-md:managed -->\nFollow all boundaries and `deny_paths` rules declared in `GUARDS.md`.\n';
@@ -8597,14 +8607,20 @@ const PLANS = {
     const file = path.join(ctx.dir, AGENT_FILES.aider[0]);
     const text = readOwnText(file) || '';
     const at = findBlock(text, IGNORE_START, IGNORE_END);
+    const block = aiderLines(text, at);
+    if (block.some(isOwnAiderLine)) {
+      const works = block.some((l) => l.includes('GUARDS.md')) && block.some((l) => l.includes(AIDER_COMMAND));
+      if (!works) process.exitCode = 1; // it was set up there, and is not any more
+      return { writes: [], byHand: works ? [] : [`${ctx.here(file)} has lines of your own between the marks of guards-md, so it is left as it is. To have the check there: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
+    }
     const theirs = withoutAddedLines(text, at);
     if (theirs.includes('deny-paths-hook.mjs')) return { writes: at ? [[file, theirs]] : [] };
     // A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
     if (/^["']?(?:read|lint-cmd)["']?\s*:/m.test(theirs)) {
       return { writes: at ? [[file, theirs]] : [], byHand: [`${ctx.here(file)} already sets read or lint-cmd, so it is left as it is. To add the check by hand: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
     }
-    const block = withLineEndsOf(text, AIDER_BLOCK);
-    const next = at && at.to < text.length ? text.slice(0, at.from) + block + text.slice(at.to) : appendLines(theirs, block);
+    const ours = withLineEndsOf(text, AIDER_BLOCK);
+    const next = at && at.to < text.length ? text.slice(0, at.from) + ours + text.slice(at.to) : appendLines(theirs, ours);
     return { writes: [[file, next]] };
   },
   goose(ctx) {
@@ -8786,6 +8802,19 @@ const KNOWN_INIT_FLAGS = new Set([
 
 const outsideGit = 'This folder is outside a Git repository, so nothing can be committed yet.';
 
+// The entries of a policy that the one in its place does not have. A plain name that another entry closes is not missed.
+function droppedEntries(old, fresh) {
+  const list = (text) => parseGuardsFile(text).piiRedaction.denyPaths;
+  let was = [];
+  try {
+    was = list(old);
+  } catch {
+    // nothing in it was in force
+  }
+  const now = list(fresh);
+  return was.filter((p) => !now.includes(p)).map((p) => p.replace(/^\*\*\//, '')).filter((p) => /[*?[]/.test(p) || !matchDenyPath(p, now));
+}
+
 function cmdInit(args) {
   let dir = process.cwd();
   let linkAgentsMd = false;
@@ -8870,7 +8899,8 @@ function cmdInit(args) {
   const guardsPath = path.join(dir, 'GUARDS.md');
   const alreadyThere = fs.lstatSync(guardsPath, { throwIfNoEntry: false });
   let replaced = null; // the bytes of the GUARDS.md that --force replaces
-  if (force && alreadyThere) {
+  // Beside --link-llms-txt, --force is the answer to the refusal of a generated llms.txt, and not a word about the policy.
+  if (force && !linkLlmsTxt && alreadyThere) {
     ownDetectorsOrExit(dir);
     try {
       refuseElsewhere(dir, guardsPath);
@@ -8894,6 +8924,7 @@ function cmdInit(args) {
       if (found !== null) {
         agentsText = readOwnText(agentsPath);
         nextAgentsText = insertOrUpdateEarlyFence(agentsText, AGENTS_MD_LINK_BLOCK);
+        if (nextAgentsText !== agentsText) refuseUnwritable(agentsPath);
         const { moved } = moveOwnLinesOut(agentsText);
         if (moved.length > 0) notes.push(tellMoved('AGENTS.md', moved, dryRun));
       } else if (linkAgentsMd) nextAgentsText = `# AGENTS.md\n\n${AGENTS_MD_LINK_BLOCK}`;
@@ -8902,14 +8933,16 @@ function cmdInit(args) {
         console.error(err instanceof Error ? err.message : String(err));
         process.exit(1);
       }
-      notes.push(`${err.message}. To tell the agents, add a line to it by hand that points to GUARDS.md.`);
+      if (nextAgentsText !== null) process.exitCode = 1; // it could be read, and may not be written
+      nextAgentsText = null;
+      notes.push(`${err.message}.${agentsText?.includes(FENCE_START) ? '' : ' To tell the agents, add a line to it by hand that points to GUARDS.md.'}`);
     }
   }
 
   const signals = discoverRepoSignals(dir);
 
   if (linkLlmsTxt && signals.llmsTxt.generated && !force) {
-    const msg = `Refusing to edit build-generated llms.txt (${signals.llmsTxt.generatedReasons.join('; ')}). Add the Policy entry in your llms.txt generator route/config, or pass --force to override:\n\n${buildLlmsTxtLinkBlock(policyUrl)}`;
+    const msg = `Refusing to edit build-generated llms.txt (${signals.llmsTxt.generatedReasons.join('; ')}). Add the Policy entry in your llms.txt generator route/config, or pass --force to write llms.txt all the same (GUARDS.md stays as it is):\n\n${buildLlmsTxtLinkBlock(policyUrl)}`;
     console.error(msg);
     process.exit(1);
   }
@@ -8940,6 +8973,8 @@ function cmdInit(args) {
       plannedWrites.push(copy);
       if (!dryRun) fs.copyFileSync(guardsPath, copy, fs.constants.COPYFILE_EXCL);
       write(guardsPath, fresh);
+      const dropped = droppedEntries(replaced.toString('utf8'), fresh);
+      if (dropped.length > 0) notes.push(`GUARDS.md: these entries of the old deny_paths ${dryRun ? 'would not be' : 'are not'} in the new one, and what they closed ${dryRun ? 'would be' : 'is'} open: ${dropped.join(', ')}.${dryRun ? '' : ' Put back the ones you want to keep, then run npx guards-md sync.'}`);
     }
   }
 
@@ -9011,7 +9046,7 @@ function cmdInit(args) {
 
   if (copy) console.log(`${installHooks ? '\n' : ''}GUARDS.md is new. The old one is kept beside it, as ${path.basename(copy)}.`);
   else if (replaced !== null) console.log(`${installHooks ? '\n' : ''}GUARDS.md was there already and says what a new one would say.`);
-  else if (alreadyThere) console.log(`${installHooks ? '\n' : ''}GUARDS.md was there already and is kept as it is (--force writes it new, and keeps the old one beside it).`);
+  else if (alreadyThere) console.log(`${installHooks ? '\n' : ''}GUARDS.md was there already and is kept as it is (${force ? 'with --link-llms-txt, --force is for llms.txt alone' : '--force writes it new, and keeps the old one beside it'}).`);
   const listed = policyText === null ? readEffectiveRootDenyPaths(dir) : parseGuardsFile(policyText).piiRedaction.denyPaths;
   const more = signals.suggestedDenyPaths.filter((x) => !listed.includes(x.pattern));
   if (more.length > 0) {
@@ -9319,12 +9354,14 @@ function cmdSync(args) {
       if (file.endsWith('AGENTS.md')) inspectAgentsMdTargetOrExit(dir, file);
       const next = change(cur);
       if (sameLines(cur, next)) return;
+      refuseElsewhere(dir, file);
+      if (!checkOnly) refuseUnwritable(file);
+      if (!effectiveDry) fs.writeFileSync(file, next, 'utf8');
+      updatedFiles.push(file);
       const { moved } = moveOwnLinesOut(cur);
       if (moved.length > 0) warnings.push(tellMoved(path.basename(file), moved, effectiveDry));
-      updatedFiles.push(file);
-      if (!effectiveDry) fs.writeFileSync(file, next, 'utf8');
     } catch (err) {
-      console.error(err instanceof Error ? err.message : String(err));
+      warnings.push(err instanceof LeaveAlone ? `${path.basename(file)} is left as it is: ${err.reason}` : err instanceof Error ? err.message : String(err));
       process.exitCode = 1;
     }
   };
@@ -9337,7 +9374,7 @@ function cmdSync(args) {
   const lockFollows = lock.left.length === 0;
   if (jsonOut) {
     console.log(JSON.stringify({
-      ok: (checkOnly ? inSync : true) && result.skipped.length === 0 && lockFollows,
+      ok: (checkOnly ? inSync : true) && result.skipped.length === 0 && lockFollows && !process.exitCode,
       inSync: inSync && lockFollows,
       dryRun: effectiveDry,
       warnings,
@@ -9352,12 +9389,14 @@ function cmdSync(args) {
       console.log(`GUARDS.md sync check PASS: all installed hooks and fences match ${guardsPath}`);
     } else if (inSync && !process.exitCode) {
       console.error('GUARDS.md sync check FAIL: the lock does not follow GUARDS.md.');
+    } else if (inSync) {
+      console.error('GUARDS.md sync check FAIL: what stands above is left to do by hand.');
     } else {
       console.error(`GUARDS.md sync check FAIL: ${updatedFiles.length} file(s) out of sync:`);
       for (const f of updatedFiles) console.error(`  - ${f}`);
     }
   } else {
-    console.log(inSync ? 'Everything was in place already, so nothing was written.' : `${dryRun ? '[dry-run] ' : ''}Synced ${updatedFiles.length} file${updatedFiles.length > 1 ? 's' : ''} with GUARDS.md in ${dir}:`);
+    console.log(inSync ? (process.exitCode ? 'Nothing was written.' : 'Everything was in place already, so nothing was written.') : `${dryRun ? '[dry-run] ' : ''}Synced ${updatedFiles.length} file${updatedFiles.length > 1 ? 's' : ''} with GUARDS.md in ${dir}:`);
     for (const f of updatedFiles) console.log(`  - ${hereIn(dir)(f)}`);
     if (updatedFiles.includes(path.join(dir, AGENT_FILES.codex[0]))) console.log(`Codex: the hook has changed, so it has to be approved again. ${CODEX_APPROVAL}`);
     if (result.done.includes('claude') || lock.agents.length) console.log(SYNC_FOLDERS);
@@ -9455,6 +9494,7 @@ function cmdUninstall(args) {
       if (starts) inUse.push(file);
     }
   };
+  const keepsOwn = (name, lines) => `${name} keeps ${lines.length === 1 ? 'a line' : `${lines.length} lines`} of your own that stood inside our block: ${lines[0].trim()}${lines.length > 1 ? ' ...' : ''}`;
   const theirs = (file, line) => {
     left.push(`${here(file)} starts the check by a line of your own, which is left there:\n    ${line}`);
     inUse.push(file);
@@ -9527,7 +9567,9 @@ function cmdUninstall(args) {
   attempt(AGENT_FILES.aider[0], (file) => {
     const text = readOwnText(file);
     const at = findBlock(text, IGNORE_START, IGNORE_END);
-    const next = withoutAddedLines(text, at).split(/(?<=\n)/).filter((l) => l.trim() !== `lint-cmd: "${AIDER_COMMAND}"`).join('');
+    const kept = aiderLines(text, at).filter(isOwnAiderLine);
+    if (kept.length > 0) left.push(keepsOwn(here(file), kept));
+    const next = withoutAiderBlock(text, at).split(/(?<=\n)/).filter((l) => l.trim() !== `lint-cmd: "${AIDER_COMMAND}"`).join('');
     if (next !== text) putBack(file, next);
     const own = next.split('\n').find((l) => l.includes('deny-paths-hook.mjs'));
     if (own) theirs(file, own.trim());
@@ -9549,7 +9591,7 @@ function cmdUninstall(args) {
     const next = removeHtmlFence(text);
     if (next === null) return;
     const { moved } = moveOwnLinesOut(text);
-    if (moved.length > 0) left.push(`${doc} keeps ${moved.length === 1 ? 'a line' : `${moved.length} lines`} of your own that stood inside our block: ${moved[0].trim()}${moved.length > 1 ? ' ...' : ''}`);
+    if (moved.length > 0) left.push(keepsOwn(doc, moved));
     const rest = next.replace(/^\uFEFF/, '').trim();
     put(file, (created.has(doc) || note.old) && (rest === '' || rest === header) ? null : next);
   });
@@ -11715,7 +11757,7 @@ function cmdConvertGuardrails(args) {
   let dryRun = false;
   let report = false;
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '--out' && args[i + 1]) { outPath = path.resolve(args[i + 1]); i += 1; }
+    if (args[i] === '--out' && args[i + 1] && !args[i + 1].startsWith('-')) { outPath = path.resolve(args[i + 1]); i += 1; }
     else if (args[i] === '--force') force = true;
     else if (args[i] === '--dry-run') dryRun = true;
     else if (args[i] === '--report') report = true;
@@ -11745,7 +11787,8 @@ function cmdConvertGuardrails(args) {
   let parsed;
   try {
     text = policyTextAt(fs, srcPath).replace(/^\uFEFF/, '');
-    // Without its end the header would be taken for text, and the list in it would be lost.
+    // A header that starts loosely or has no end would be taken for text, and the list in it would be lost.
+    if (!/^---\r?\n/.test(text) && /^\s*---(?:ya?ml)?[ \t]*(?:#.*)?\r?\n/i.test(text)) fail(`${srcPath} has to start with --- in line 1, with nothing before or behind it`);
     if (/^---\r?\n/.test(text) && !/\n---[ \t]*(?:\r?\n|$)/.test(text)) fail(`${srcPath} starts a header with --- in line 1, and no second --- ends it`);
     const rendered = convertGuardrailsMd(text);
     converted = below ? rendered.replace(/^mode: (?:enforce|dry-run)\n/m, '') : rendered;

@@ -1,0 +1,77 @@
+name: Catalog submission
+description: Propose an open-source GUARDS.md implementation, agent integration, optional plugin, or complementary tool for www.guards.md/catalog/
+title: "[Catalog]: "
+labels: ["catalog"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit an open-source `GUARDS.md` implementation, coding-agent integration, optional guardrail plugin, or complementary security tool to [`https://www.guards.md/catalog/`](https://www.guards.md/catalog/). You can also open a direct Pull Request following [`docs/catalog.md`](https://github.com/framerslab/guards.md/blob/master/docs/catalog.md).
+  - type: dropdown
+    id: category
+    attributes:
+      label: Entry kind
+      options:
+        - Conforming GUARDS.md library or runtime (passes 228 conformance fixtures)
+        - Coding-agent or IDE hook integration
+        - Optional open-source guardrail plugin
+        - Complementary open-source security tool (NER, Git history, sandbox, CI evals)
+    validations:
+      required: true
+  - type: input
+    id: package_name
+    attributes:
+      label: Package or tool name
+      placeholder: "e.g. guards-swift or Gitleaks"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Current release version
+      placeholder: "e.g. 1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: license
+    attributes:
+      label: Open-source license
+      description: Every catalog entry must use an OSI-approved open-source license with no waitlist or gated signup.
+      options:
+        - Apache-2.0
+        - MIT
+        - BSD-2-Clause
+        - BSD-3-Clause
+        - ISC
+        - LGPL-2.0-or-later (complementary out-of-process tools only)
+    validations:
+      required: true
+  - type: input
+    id: repository
+    attributes:
+      label: Public source repository URL
+      placeholder: "https://github.com/org/repo"
+    validations:
+      required: true
+  - type: input
+    id: download_url
+    attributes:
+      label: Direct public artifact or tarball download URL
+      placeholder: "https://registry.npmjs.org/... or GitHub release archive URL"
+    validations:
+      required: true
+  - type: input
+    id: install_command
+    attributes:
+      label: Copyable install or pairing command
+      placeholder: "e.g. cargo add guards-foo"
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Conformance or pairing verification command and output
+      description: For native GUARDS.md implementations, paste the command and output running conformance/guards-md-v1/fixtures.json. For complementary tools, describe which documented limit or adjacent layer it covers.
+      render: shell
+    validations:
+      required: true

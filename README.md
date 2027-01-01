@@ -147,7 +147,7 @@ GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, d
 
 - **`deny`** refuses the call. **`ask`** holds it until you have said yes to this one call. Where the agent has no way to ask, or nobody is there to answer, `ask` refuses.
 - **Nine names** are known: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email` and `send_message`. For anything else you write a rule of your own, with the commands or the tools it covers.
-- **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents` or `git reset --hard`.
+- **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents` or `git reset --hard`. Folders that `.gitignore` names count as build output and can go. If one holds your data, put it under `deny_paths`: then it can't be deleted either.
 - **What goes through:** reading, dry runs and plans (`npm publish --dry-run`, `terraform plan`), a command that no name covers, and a program that does something else than its name says.
 - **Who applies the rules:** in version 1.6.0 the check that `npx guards-md init --hooks` sets up. The libraries for the other languages follow.
 - **With an older check in the project,** run `npx guards-md@latest sync` before you write the first rule. An older check doesn't know `"1.1"` and refuses every call.
@@ -358,7 +358,7 @@ repos:
 
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)
-- **[268 shared test cases](./conformance/guards-md-v1/fixtures.json)** cover different parts of the format. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text also run the cases for running answers. Two cases test the converter alone.
+- **[228 shared test cases](./conformance/guards-md-v1/fixtures.json)** cover different parts of the format. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text also run the cases for running answers. Two cases test the converter alone.
 
 Programs that close files test the actual calls they cover separately. [Section 6 of the specification](./SPEC.md#6-saying-that-a-program-follows-this) explains what each program can claim.
 

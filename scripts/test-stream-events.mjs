@@ -401,6 +401,8 @@ const LAST = FIRST.replace('BEGIN', 'END');
 const keyText = (lines) => Array.from({ length: lines }, (_, i) => 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQD1+/9x'.slice(i % 9).padEnd(64, 'aB3d')).join('\n');
 const sameInPieces = (text, expected) => {
   assert.equal(redactOnePass(text), expected);
+  assert.equal(redactOnSite(text), expected);
+  assert.equal(runAgentosGuardStream(text, '16-byte').guardedOutput, expected);
   for (const size of [1, 16, 64, 0]) assert.equal([...guardStreamSync(inPieces(text, size))].join(''), expected, `in pieces of ${size || 'many sizes'}`);
 };
 test('A text that only speaks of the first line of a private key keeps what follows', () => {

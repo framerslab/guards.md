@@ -8527,18 +8527,15 @@ const AGENT_FILES = {
 // refuses every call when the line fails. Tried in both agents on Linux, macOS and Windows. The hook's defaults are Claude Code's.
 // A branch that is older than the check has no such file, and without the second half of the line every call was refused there with Node's own
 // error, git switch too. It starts the copy the check keeps in the git folder (keepCheck). Only then git is asked, for where that folder is.
-const startIn = (folder) => `const d=${folder},i=p=>import(url.pathToFileURL(path.resolve(d,p)));guardsCopy=1;`
+const CLAUDE_START = "const d=process.env.CLAUDE_PROJECT_DIR||'.',i=p=>import(url.pathToFileURL(path.resolve(d,p)));guardsCopy=1;"
   + `i('${HOOK_FILE}').catch(()=>i((''+child_process.execSync('git rev-parse --git-common-dir',{cwd:d,stdio:'pipe'})).trim()+'/guards/deny-paths-hook.mjs'))`
   + ".catch(()=>{console.error('GUARDS.md: no .guards in this branch. In a terminal, git switch to one that has it, or npx guards-md init --hooks');process.exitCode=2})";
-const CLAUDE_START = startIn("process.env.CLAUDE_PROJECT_DIR||'.'");
 const CLAUDE_COMMAND = `node -e "${CLAUDE_START}"`;
-// Codex starts hooks from where it was started itself, so the folder is found from the top of the repository, and the copy in the git folder is told
-// which one it is. The text is the same for every shell: JavaScript reads \u{24} as a $, and sh, PowerShell and cmd.exe do not.
-const codexStart = (below) => startIn("process.env.CLAUDE_PROJECT_DIR=(''+child_process.execSync('git rev-parse --show-toplevel||echo .',{stdio:'pipe'})).trim()"
-  + (below ? `+'/${below.replace(/[^\w/. -]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`)}'` : ''));
-const codexCommand = (below) => `node -e "${codexStart(below)}" ${HOOK_FILE} --agent codex --event pre`;
-// What 1.1.0 to 1.5.1 wrote.
-const oldCodexCommand = (below) => `node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below ? `${below.replace(/[\\"$`]/g, '\\$&')}/` : ''}${HOOK_FILE}" --agent codex --event pre`;
+// Codex starts hooks from where it was started itself, so the file is found from the top of the repository. A person reads this line in Codex and
+// approves it, so it stays short and does without the copy in the git folder. On a branch without .guards Codex refuses every call.
+const codexCommand = (below) => `node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below ? `${below.replace(/[\\"$`]/g, '\\$&')}/` : ''}${HOOK_FILE}" --agent codex --event pre`;
+// The same for PowerShell, where a backtick keeps a character from its special meaning.
+const codexWindowsCommand = (below, inGit) => (inGit ? `node "$(git rev-parse --show-toplevel)/${below ? `${below.replace(/[`"$]/g, '`$&')}/` : ''}${HOOK_FILE}" --agent codex --event pre` : `node ${HOOK_FILE} --agent codex --event pre`);
 const plainCommand = (agent, event = 'pre') => `node ${HOOK_FILE} --agent ${agent} --event ${event}`;
 // A session keeps its line when the branch changes, so this one goes on from the copy in the git folder as Claude Code's does. The file's name
 // in it is only the word Node puts in front of the arguments. Cursor, Copilot and Antigravity ask a person about a folder and not about the text
@@ -8563,7 +8560,7 @@ const ANTIGRAVITY_COMMAND = `${OLD_ANTIGRAVITY_COMMAND.replace('||', () => `|| n
 const OLD_CLAUDE_COMMANDS = [`node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/${HOOK_FILE}'))"`, `node "\${CLAUDE_PROJECT_DIR:-.}/${HOOK_FILE}" --agent claude --event pre`];
 const ownCommands = (agent, below) => ({
   claude: [CLAUDE_COMMAND, ...OLD_CLAUDE_COMMANDS, `node ${HOOK_FILE}`],
-  codex: [codexCommand(below), codexCommand(''), oldCodexCommand(below), oldCodexCommand(''), `node ${HOOK_FILE}`],
+  codex: [codexCommand(below), codexCommand(''), `node ${HOOK_FILE}`],
   gemini: [strictCommand('gemini'), strictCommand('gemini', 'post'), plainCommand('gemini'), plainCommand('gemini', 'post')],
   windsurf: [strictCommand('windsurf'), plainCommand('windsurf'), `node ${HOOK_FILE}`],
   antigravity: [ANTIGRAVITY_COMMAND, OLD_ANTIGRAVITY_COMMAND],
@@ -8583,7 +8580,7 @@ function whoseHook(hook, agent, dir, below) {
   if (hook.args === undefined && ownCommands(agent, below).includes(command)) return 'ours';
   const plainly = (text) => text.replace(/\$\([^()]*\)/g, '$TOP').replace(/["'`]/g, '').replaceAll('\\', '/');
   const line = plainly([command, ...(Array.isArray(hook.args) ? hook.args : [])].join(' '));
-  if ([CLAUDE_START, codexStart(below)].some((start) => line.includes(plainly(start)))) return 'theirs'; // our line with another Node, or with something in front
+  if (line.includes(plainly(CLAUDE_START))) return 'theirs'; // our line with another Node, or with something in front
   const at = line.indexOf('.guards/deny-paths-hook.mjs');
   if (at === -1) return '';
   const before = line.slice(0, at);
@@ -9926,12 +9923,10 @@ const PLANS = {
       const hooks = at(settings, 'hooks', 'object');
       const groups = at(hooks, 'PreToolUse', 'list');
       const command = codexCommand(ctx.below);
-      // A person's approval in Codex holds for exactly this entry, so one that works stays as it is, whatever version wrote it. Only init changes one
-      // from 1.3.2 or earlier, which has no onFailure and lets the calls through when it fails.
-      const stays = (h) => [command, oldCodexCommand(ctx.below)].includes(h?.command) && (ctx.refresh || h.onFailure !== undefined);
-      if (groups.some((g) => Array.isArray(g?.hooks) && g.hooks.some(stays))) return settings;
+      // A person's approval in Codex holds for exactly this entry. While what 1.3.2 wrote still works, sync leaves it alone.
+      if (ctx.refresh && groups.some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => h?.command === command))) return settings;
       // onFailure: a hook that cannot start refuses the call too (Codex 0.173; older ones skip the key).
-      const hook = { type: 'command', command, commandWindows: command, onFailure: 'block' };
+      const hook = { type: 'command', command, commandWindows: codexWindowsCommand(ctx.below, ctx.inGit), onFailure: 'block' };
       return { ...settings, hooks: { ...hooks, PreToolUse: withOurHook(groups, whose, { matcher: CODEX_MATCHER, hook }) } };
     });
   },

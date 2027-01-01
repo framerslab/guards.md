@@ -64,7 +64,7 @@ Commit them, so that everybody who works in the repository gets the same check. 
 
 Linters and formatters read these files as well. A mark in the check keeps ESLint off it. If you have a `.prettierignore`, `.guards/` and the plugin for OpenCode go into it, and `uninstall` takes them out again. For Biome, add `"!.guards"` and `"!.opencode/plugins"` to `files.includes` in `biome.json` yourself.
 
-A branch that is older than the check does not have these files. In a running session of Claude Code, Gemini CLI, GitHub Copilot's command line or Codex (with a hook from 1.5.2 or later) the check stays on there all the same: it keeps a copy of itself and of your policies in the git folder (`.git/guards/`).
+A branch that is older than the check does not have these files. In a running session of Claude Code, Gemini CLI or GitHub Copilot's command line the check stays on there all the same: it keeps a copy of itself and of your policies in the git folder (`.git/guards/`). Codex refuses each call there with the words `PreToolUse hook failed`, and you switch back in a terminal.
 
 - **Try it:** `npx guards-md doctor`
 - **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`. It reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it

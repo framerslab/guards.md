@@ -3089,38 +3089,10 @@ function createGuardPipeline(options = {}) {
         }
       }
 
-      if (actionGate && actionGate.matched && actionGate.decision === 'ask') {
-        if (dryRun) {
-          return {
-            ok: true,
-            allowed: true,
-            decision: 'flag',
-            boundary: 'tool_call',
-            reasonCode: actionGate.reasonCode,
-            categories: unionStrings(baseRes.categories, [actionGate.action]),
-            args: baseRes.args,
-            actionDecision: 'ask',
-            error: actionGate.reason,
-          };
-        }
-        return {
-          ok: false,
-          allowed: false,
-          decision: 'block',
-          boundary: 'tool_call',
-          reasonCode: 'GUARDS_ACTION_APPROVAL_REQUIRED',
-          categories: unionStrings(baseRes.categories, [actionGate.action]),
-          args: baseRes.args,
-          actionDecision: 'ask',
-          error: actionGate.reason,
-        };
-      }
-
-      if (!hasCustomGuardsFor('tool_call')) {
-        return baseRes;
-      }
-      const cg = applyCustomGuardsOnStructured('tool_call', baseRes, baseRes.args);
-      if (cg.decision === 'block') {
+      // The app's own guards come before the question: what they refuse nobody has to be asked about, and what they change is what runs
+      // after a yes.
+      const cg = hasCustomGuardsFor('tool_call') ? applyCustomGuardsOnStructured('tool_call', baseRes, baseRes.args) : null;
+      if (cg && cg.decision === 'block') {
         return {
           ok: false,
           allowed: false,
@@ -3131,6 +3103,23 @@ function createGuardPipeline(options = {}) {
           args,
         };
       }
+      const nextArgs = cg && cg.decision === 'redact' ? cg.value : baseRes.args;
+
+      if (actionGate && actionGate.matched && actionGate.decision === 'ask') {
+        return {
+          ok: dryRun,
+          allowed: dryRun,
+          decision: dryRun ? 'flag' : 'block',
+          boundary: 'tool_call',
+          reasonCode: dryRun ? actionGate.reasonCode : 'GUARDS_ACTION_APPROVAL_REQUIRED',
+          categories: unionStrings((cg || baseRes).categories, [actionGate.action]),
+          args: nextArgs,
+          actionDecision: 'ask',
+          error: actionGate.reason,
+        };
+      }
+
+      if (!cg) return baseRes;
       return {
         ok: cg.ok,
         allowed: cg.allowed,
@@ -3138,7 +3127,7 @@ function createGuardPipeline(options = {}) {
         boundary: 'tool_call',
         reasonCode: cg.reasonCode,
         categories: cg.categories,
-        args: cg.decision === 'redact' ? cg.value : baseRes.args,
+        args: nextArgs,
       };
     },
 
@@ -4457,6 +4446,483 @@ function compilePolicyFromPrompt(rawPrompt, options = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Reading shell commands: one reader for the check, the library and mcp-wrap
+// ---------------------------------------------------------------------------
+
+// What stands behind the last slash, as path.posix.basename says it.
+function lastPart(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '/') end -= 1;
+  return text.slice(text.lastIndexOf('/', end - 1) + 1, end);
+}
+
+const SHELL_RE = /^(?:(?:ba|z|da|k|a|fi|c|tc|mk|y)?sh|pwsh|powershell|cmd|su|script)$/i; // su and script take a command after -c as well
+const GREP_RE = /^(?:[efz]?grep|rgrep|ugrep|ug)$/;
+const RG_RE = /^(?:rg|ag|ack)$/;
+const WINDOWS_SEARCH_RE = /^(?:findstr|select-string|sls)$/i;
+const INTERPRETER_RE = /^(?:i?python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|tsx|ts-node|perl|raku|ruby|irb|rails|php|lua|julia|Rscript|R|osascript|elixir|iex|swift|tclsh|groovy|emacs|sqlite3|duckdb|[mn]?awk)$/;
+const ALWAYS_INLINE_RE = /^(?:[mn]?awk|sqlite3|duckdb)$/; // their first words are a program without any flag
+const READER_RE = /^(?:cat|bat|batcat|tac|nl|head|tail|less|more|zless|zmore|[gbx]?zcat|sed|cut|sort|uniq|strings|xxd|od|hexdump|base64|column|pr|expand|unexpand|fmt|fold|paste|comm|cmp|cp|tar|zip|gzip|source|\.|jq|yq|diff|rev|iconv|curl|scp|gpg|openssl|type|get-content|gc)$/i;
+const CHANGER_RE = /^(?:rm|rmdir|rimraf|trash|trash-put|unlink|shred|srm|mv|cp|ln|install|rsync|ditto|chmod|chown|chgrp|chflags|chattr|setfacl|truncate|dd|tee|sponge|patch|ed|ex|vim?|nvim|nano|emacs|sd|rpl|dos2unix|unix2dos|touch|del|erase|rd|ri|move|mi|ren|rni|rename|copy|cpi|xcopy|robocopy|ni|sc|ac|clc|(?:set|add|clear)-content|out-file|(?:remove|move|rename|copy|new)-item)$/i;
+const FORMATTER_RE = /^(?:yq|prettier|eslint|biome|dprint|black|ruff|mdformat|markdownlint|gofmt|rustfmt|sort)$/;
+
+// They say that a file is there, how large it is or what it hashes to, never what is in it.
+const NAMES_ONLY_RE = /^(?:ls|exa|eza|lsd|dir|gci|get-childitem|tree|stat|file|du|test|\[|\[\[|basename|dirname|realpath|readlink|which|whereis|wc|md5|md5sum|sha[0-9]*sum|shasum|cksum|mkdir|fd|fdfind|locate|test-path)$/i;
+const WRAPPER_RE = /^(?:sudo|doas|env|command|builtin|exec|time|timeout|nice|ionice|nohup|setsid|stdbuf|unbuffer|caffeinate|chronic|watch|parallel|busybox|xargs|npx|bunx|pnpx|uvx?|pipx|poetry|pipenv|npm|pnpm|yarn|bundle|mise|doppler|op|flock|setpriv|taskset|chrt|setarch|runuser|gosu|su-exec|firejail|faketime|foreach-object|%)$/i;
+const RESERVED_RE = /^(?:[{}!]|if|then|else|elif|fi|while|until|do|done|esac|coproc|function|time)$/;
+const ASSIGNS_RE = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=([\s\S]*)$/;
+const UNKNOWN = '__UNKNOWN__'; // what a variable nobody set stands for
+const GNU_RE = /^g((?:cat|cp|mv|rm|ln|dd|tee|sed|awk|cut|od|nl|tac|head|tail|sort|uniq|touch|chmod|chown|chgrp|install|truncate|shred|unlink|find|[ef]?grep|ls|stat|wc|du|xargs|base64|paste|tar|env|timeout|nice|realpath|readlink|mkdir))$/;
+const programName = (text) => lastPart(String(text || '').replace(/\\/g, '/')).replace(/\.exe$/i, '').replace(GNU_RE, '$1');
+const opensFiles = (head) => READER_RE.test(head) || GREP_RE.test(head) || RG_RE.test(head) || WINDOWS_SEARCH_RE.test(head) || INTERPRETER_RE.test(head);
+const isKnown = (head) => opensFiles(head) || SHELL_RE.test(head) || CHANGER_RE.test(head) || FORMATTER_RE.test(head) || NAMES_ONLY_RE.test(head) || /^(?:find|git|eval|echo|printf|trap|for|read)$/.test(head);
+const escapeGlob = (text) => text.replace(/[\\*?[\]{},]/g, '\\$&');
+
+// $x, ${x} and ${x:-y} at `i`: the name, what is done to it, and how long it is written.
+function readVariable(src, i) {
+  const plain = /^\$(?:([A-Za-z_]\w*)|([0-9@*#?!$-]))/.exec(src.slice(i, i + 200));
+  if (plain) return { ref: { name: plain[1] || plain[2], op: '', arg: '' }, length: plain[0].length };
+  if (src[i + 1] !== '{') return null;
+  let open = 0;
+  let j = i + 1;
+  for (; j < src.length; j += 1) {
+    if (src[j] === '\\') j += 1;
+    else if (src[j] === '{') open += 1;
+    else if (src[j] === '}' && (open -= 1) === 0) break;
+  }
+  const m = /^([!#~=^]?)([A-Za-z_]\w*|[0-9@*])(\[[^\]]*\])?(?:(:?[-=+?]|%%?|##?|\/\/?|\^\^?|,,?|:)([\s\S]*))?$/.exec(src.slice(i + 2, j));
+  return { ref: m ? { name: m[2], sigil: m[1], op: m[4] || '', arg: m[5] || '', all: /^\[[@*]\]$/.test(m[3] || '') } : { name: '', op: '', arg: src.slice(i + 2, j) }, length: Math.min(j, src.length) - i + 1 };
+}
+
+// The inside of $'…' with its escapes turned into the characters they stand for.
+const readEscapes = (text) => text.replace(/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,6}|[0-7]{1,3}|[\s\S])/g, (_m, code) => {
+  if (/^[xuU]./.test(code)) return String.fromCodePoint(Math.min(parseInt(code.slice(1), 16) || 0, 0x10ffff));
+  if (/^[0-7]/.test(code)) return String.fromCharCode(parseInt(code, 8) & 255);
+  return { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' }[code] || code;
+});
+
+// What printf makes of its format and the words behind it.
+function printfText(texts) {
+  const [format = '', ...given] = texts[0] === '--' ? texts.slice(1) : texts;
+  const shape = readEscapes(format);
+  let out = '';
+  do {
+    const before = given.length;
+    out += shape.replace(/%([-+ 0#]*)(\d+|\*)?(?:\.(\d+|\*)?)?([a-zA-Z])|%%/g, (m, flags, width, precision, kind) => {
+      if (m === '%%') return '%';
+      const word = given.shift() || '';
+      if (width === '*' || precision === '*' || !/[sbqcdiuxXofF]/.test(kind)) return UNKNOWN;
+      const number = Number(word) || 0;
+      let said = kind === 'b' ? readEscapes(word) : kind === 'c' ? word.slice(0, 1) : /[sq]/.test(kind) ? word : /[fF]/.test(kind) ? number.toFixed(Math.min(20, Number(precision === undefined ? 6 : precision))) : Math.trunc(number).toString(/x/i.test(kind) ? 16 : kind === 'o' ? 8 : 10);
+      if (/[sb]/.test(kind) && m.includes('.')) said = said.slice(0, Number(precision || 0));
+      const wide = Math.min(4096, Number(width || 0));
+      return flags.includes('-') ? said.padEnd(wide) : said.padStart(wide, flags.includes('0') && !/[sbcq]/.test(kind) ? '0' : ' ');
+    });
+    if (given.length === before || out.length > 1000000) break;
+  } while (given.length > 0);
+  return out;
+}
+
+// What $( ) gives when it only asks where it is: the project's folder, this one, or one of git's own.
+const whereAsked = (code) => {
+  if (/^\s*git\s+rev-parse\s+--show-toplevel\b/.test(code)) return 'root';
+  const git = /^\s*git\s+rev-parse\s+--git-(?:(?:common-)?dir\b|path\s+["']?([\w/.-]+))/.exec(code);
+  if (git) return `.git${git[1] ? `/${git[1]}` : ''}`;
+  if (/^\s*mktemp\b/.test(code)) return 'NEW'; // a folder or file that is not there yet, outside the project
+  return /^\s*(?:pwd\b|dirname\s+(?:--\s+)?["']?\$|realpath\s+\.\s*$|readlink\s+-f\s+\.\s*$)/.test(code) ? 'cwd' : '';
+};
+
+/**
+ * The simple commands of a shell text, pushed to `out`: their words with quotes and escapes taken off, the files they are
+ * redirected from and to, and what they are handed on standard input. Each knows its pipeline, the loops it stands in and,
+ * inside $( ), the command it is written into. With `inside`, reading stops at the ) that ends it. Answers where it stopped.
+ * What is too much to read is thrown as { tooMuch }.
+ */
+function readShell(src, out, run, at = 0, inside = false, scope = '', depth = 0, owner = null, sub = 0) {
+  if (depth > 12) throw { tooMuch: 'shell command nested too deeply to read' };
+  const bodies = []; // here-documents whose text starts on the next line
+  const outer = [];
+  const loops = [];
+  let here = scope;
+  let scopes = 0;
+  let cases = 0;
+  let ifs = 0;
+  let maybe = false; // it stands behind && or ||
+  let pipe = (run.ids += 1);
+  let lastPipe = pipe;
+  let cmd;
+  let word;
+  let goes; // where the next word goes when it follows a redirect
+  let kind = {}; // of that redirect: >> and the number before it
+  let joined = ''; // what stands between a command and the one before it
+  const begin = () => {
+    cmd = { words: [], from: [], to: [], stdin: [], scope: here, owner, sub, pipe, loops: loops.slice(), n: (run.ids += 1) };
+    word = null;
+    goes = '';
+  };
+  // `glob` is the word as a pattern in which what was quoted stands for itself, `raw` keeps its backslashes.
+  const add = (text, quoted, raw = text) => {
+    if (!word) word = { text: '', glob: '', raw: '', quoted: false, refs: [], dots: false };
+    word.text += text;
+    word.glob += quoted ? escapeGlob(text) : text;
+    word.raw += raw;
+    word.quoted = word.quoted || quoted;
+  };
+  // A variable, or what a substitution gives, is filled in later: a mark holds its place.
+  const refer = (ref, quoted, raw) => {
+    add('', quoted);
+    const mark = `\uE001${word.refs.length}\uE002`;
+    word.refs.push({ ...ref, quoted });
+    word.text += mark;
+    word.glob += mark;
+    word.raw += raw;
+  };
+  const endWord = () => {
+    if (!word) return;
+    if (goes === 'from' || goes === 'to') cmd[goes].push(goes === 'to' ? { ...word, ...kind } : word);
+    else if (goes === 'text') cmd.stdin.push(word);
+    else if (goes === 'mark' || goes === 'tabbed mark') bodies.push({ cmd, mark: word.text, plain: word.quoted, tabs: goes === 'tabbed mark' });
+    else cmd.words.push(word);
+    word = null;
+    goes = '';
+  };
+  const endCommand = (mark = '') => {
+    endWord();
+    const some = cmd.words.length + cmd.from.length + cmd.to.length > 0;
+    let lead = 0;
+    while (lead < cmd.words.length && RESERVED_RE.test(cmd.words[lead].text)) lead += 1;
+    const front = cmd.words.slice(0, lead).map((w) => w.text);
+    const first = cmd.words[lead] ? cmd.words[lead].text : '';
+    if (first === 'case') cases += 1;
+    if (front.includes('esac')) cases -= 1;
+    ifs += front.filter((w) => w === 'if').length - front.filter((w) => w === 'fi').length;
+    for (const kindOf of [...front.filter((w) => /^(?:if|while|until|\{)$/.test(w)), ...(/^(?:for|select)$/.test(first) ? ['for'] : [])]) {
+      loops.push((run.ids += 1));
+      run.kinds.set(run.ids, kindOf);
+    }
+    cmd.loops = loops.slice();
+    cmd.sure = !maybe && ifs === 0 && cases === 0 && loops.length === 0;
+    for (const w of front) if (/^(?:fi|done|\})$/.test(w) && loops.length > 0) cmd.ends = loops.pop();
+    cmd.then = mark;
+    cmd.joined = joined;
+    cmd.inCase = cases > 0;
+    if (some) joined = mark;
+    if (some) maybe = mark === '&&' || mark === '||';
+    if (some) {
+      out.push(cmd);
+      lastPipe = cmd.pipe;
+    }
+    const waits = !some && mark === '\n' && cmd.piped; // the line ended on a |
+    const piped = mark === '|' || waits;
+    pipe = mark === '|' ? (some ? cmd.pipe : lastPipe) : waits ? cmd.pipe : (run.ids += 1);
+    const shut = some ? '' : cmd.group;
+    begin();
+    cmd.piped = piped;
+    if (piped && shut) cmd.fed = shut; // ( … ) | this
+  };
+  const newScope = () => `${here}.${scopes += 1}`;
+  // $( ), <( ), >( ), $(( )) or ` ` at `i`: the commands in it are read too. Answers where it ends and what it asked.
+  const substitution = (text, i) => {
+    if (text[i] === '`') {
+      let end = i + 1;
+      while (end < text.length && text[end] !== '`') end += text[end] === '\\' ? 2 : 1;
+      const code = text.slice(i + 1, end).replace(/\\([`\\$])/g, '$1');
+      const old = (run.ids += 1);
+      readShell(code, out, run, 0, false, newScope(), depth + 1, cmd, old);
+      return { end, ref: { name: '', where: whereAsked(code), op: '', arg: '', sub: old } };
+    }
+    const numbers = text.startsWith('$((', i) ? arithmetic(text, i + 1) : -1;
+    if (numbers !== -1) return { end: numbers, ref: { name: '', where: '', op: '', arg: '', sub: 0 } };
+    const id = (run.ids += 1);
+    const end = readShell(text, out, run, i + 2, true, newScope(), depth + 1, cmd, id);
+    return { end, ref: { name: '', where: text[i] === '$' ? whereAsked(text.slice(i + 2, end)) : '', op: '', arg: '', sub: id } };
+  };
+  // (( … )): numbers, where << is no here-document. Only what is substituted into it is read. Answers its last ), or -1
+  // when the two ( do not end together: then they are commands.
+  const arithmetic = (text, i) => {
+    run.sums = (run.sums || 0) + 1;
+    if (run.sums > 200) return -1; // thousands of ( in a row
+    let open = 0;
+    let end = -1;
+    for (let j = i; j < text.length && end === -1; j += 1) {
+      if (text[j] === '(') open += 1;
+      else if (text[j] === ')') {
+        open -= 1;
+        if (open === 1 && text[j + 1] === ')') end = j + 1;
+        else if (open <= 1) return -1;
+      }
+    }
+    for (let j = i; j < end; j += 1) if (text[j] === '`' || (text[j] === '$' && text[j + 1] === '(')) j = substitution(text, j).end;
+    return end;
+  };
+  // Inside double quotes, and in a here-document whose end mark is bare, only \ $ and ` ` act. Without `keep` nothing is kept.
+  const soft = (text, from, stop, keep) => {
+    let i = from;
+    for (; i < text.length && text[i] !== stop; i += 1) {
+      if (text[i] === '\\') {
+        i += 1;
+        const next = text[i] || '';
+        if (keep && next !== '\n') add(/["\\$`]/.test(next) ? next : `\\${next}`, true);
+      } else if (text[i] === '`' || (text[i] === '$' && text[i + 1] === '(')) {
+        const made = substitution(text, i);
+        if (keep) refer(made.ref, true, '');
+        i = made.end;
+      } else if (text[i] === '$') {
+        const got = variable(text, i, keep, true);
+        i = got === -1 ? i : got;
+        if (got === -1 && keep) add('$', true);
+      } else if (keep) {
+        add(text[i], true);
+      }
+    }
+    return i;
+  };
+  const variable = (text, i, keep, quoted) => {
+    const got = readVariable(text, i);
+    if (!got) return -1;
+    if (/\$\(|`/.test(got.ref.arg)) soft(got.ref.arg, 0, '', false);
+    if (keep) refer(got.ref, quoted, text.slice(i, i + got.length));
+    return i + got.length - 1;
+  };
+
+  begin();
+  let i = at;
+  for (; i < src.length; i += 1) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (ch === '\\') {
+      i += 1;
+      if (next !== '\n') add(next || '', true, `\\${next || ''}`);
+    } else if ((ch === "'" || ch === '"') && src.indexOf(ch, i + 1) === -1) {
+      add(ch, true); // no end to it: not a quote (cmd.exe reads it's as it stands)
+    } else if (ch === "'") {
+      const end = src.indexOf("'", i + 1);
+      add(src.slice(i + 1, end), true);
+      i = end;
+    } else if (ch === '"') {
+      add('', true);
+      i = soft(src, i + 1, '"', true);
+    } else if (ch === '$' && next === "'") {
+      let end = i + 2;
+      while (end < src.length && src[end] !== "'") end += src[end] === '\\' ? 2 : 1;
+      add(readEscapes(src.slice(i + 2, end)), true);
+      i = end;
+    } else if (ch === '$' && next === '"') {
+      continue; // $"…" is a quote too
+    } else if (ch === '`' || (ch === '$' && next === '(')) {
+      const made = substitution(src, i);
+      refer(made.ref, false, '');
+      i = made.end;
+    } else if (ch === '$' && /^\$(?:IFS(?!\w)|\{IFS(?!\w)[^}]*\})/.test(src.slice(i, i + 40))) {
+      endWord();
+      i += /^\$(?:IFS|\{IFS(?!\w)[^}]*\})/.exec(src.slice(i, i + 40))[0].length - 1;
+    } else if (ch === '$') {
+      const end = variable(src, i, true, false);
+      if (end === -1) add('$', false);
+      else i = end;
+    } else if (ch === ' ' || ch === '\t' || ch === '\r') {
+      endWord();
+    } else if (ch === '#' && !word) {
+      const eol = src.indexOf('\n', i);
+      i = (eol === -1 ? src.length : eol) - 1;
+    } else if (ch === '\n') {
+      endCommand('\n');
+      for (const body of bodies.splice(0)) {
+        const start = i + 1;
+        let line = start;
+        let eol = i;
+        while (line < src.length) {
+          eol = src.indexOf('\n', line);
+          if (eol === -1) eol = src.length;
+          const text = src.slice(line, eol);
+          if ((body.tabs ? text.replace(/^\t+/, '') : text) === body.mark) break;
+          line = eol + 1;
+        }
+        const text = src.slice(start, Math.min(line, src.length));
+        const kept = body.tabs ? text.replace(/^\t+/gm, '') : text;
+        body.cmd.stdin.push({ text: kept, glob: escapeGlob(kept), raw: kept, quoted: true, refs: [], body: true, plain: body.plain });
+        if (!body.plain) soft(text, 0, '', false);
+        i = Math.max(i, Math.min(eol, src.length));
+      }
+    } else if (ch === '&' && next === '>') {
+      endWord(); // &> file
+    } else if (ch === '<' || ch === '>') {
+      const numbered = word && !word.quoted && /^\d+$/.test(word.text) ? Number(word.text) : undefined;
+      if (numbered !== undefined) word = null; // the 2 of 2>
+      else endWord();
+      kind = { more: ch === '>' && next === '>', fd: numbered === 1 ? undefined : numbered };
+      if (next === '(') {
+        const made = substitution(src, i);
+        refer(made.ref, true, '');
+        i = made.end;
+      } else if (src.startsWith('<<<', i)) {
+        i += 2;
+        goes = 'text';
+      } else if (src.startsWith('<<-', i)) {
+        i += 2;
+        goes = 'tabbed mark';
+      } else if (src.startsWith('<<', i)) {
+        i += 1;
+        goes = 'mark';
+      } else {
+        goes = ch === '<' && next !== '>' ? 'from' : 'to';
+        while (src[i + 1] === '>' || src[i + 1] === '|') i += 1; // >> >| <>
+        const same = /^&(?:\d+|-)/.exec(src.slice(i + 1, i + 12)); // 2>&1
+        if (same) {
+          i += same[0].length;
+          goes = '';
+        } else if (src[i + 1] === '&') {
+          i += 1;
+        }
+      }
+    } else if (ch === '(' && next === '(' && !word && cmd.words.every((w) => w.text === 'for' || RESERVED_RE.test(w.text)) && arithmetic(src, i) !== -1) {
+      i = arithmetic(src, i);
+    } else if (ch === '(' && word && !word.quoted && /[*?\]./@+!]$/.test(word.glob) && /^\([^\s()]{1,80}\)/.test(src.slice(i, i + 90))) {
+      // zsh: *(D) says which files a pattern takes, .(env|key) is a choice. bash: @(a|b), !(a) and the like.
+      const said = /^\(([^\s()]+)\)/.exec(src.slice(i, i + 90))[1];
+      const kind = word.glob.slice(-1);
+      if (/[@+!]/.test(kind)) for (const key of ['text', 'glob']) word[key] = word[key].slice(0, -1);
+      if (kind === '!') add('*', false);
+      else if (/[./@+]/.test(kind) || said.includes('|')) add(`{${said.split('|').join(',')},${said.split('|')[0]}}`, false);
+      word.dots = word.dots || said.includes('D') || kind === '!' || /(?:^|\|)\./.test(said);
+      i += said.length + 1;
+    } else if (ch === '(' && !word && cmd.words.length === 2 && /^(?:for|foreach|select)$/.test(cmd.words[0].text)) {
+      add('in', false); // zsh: for f (a b) cat $f
+      endWord();
+      cmd.listed = true;
+    } else if (ch === ')' && cmd.listed) {
+      endCommand();
+    } else if (ch === '(') {
+      const list = word && ASSIGNS_RE.exec(word.text); // files=(a b)
+      endCommand();
+      outer.push(here);
+      here = newScope();
+      begin();
+      if (list) cmd.list = list[1];
+    } else if (ch === ')') {
+      endCommand();
+      if (inside && outer.length === 0 && cases === 0) return i; // with a case open, it ends a pattern
+      const closed = outer.length > 0 ? here : '';
+      if (outer.length > 0) here = outer.pop();
+      begin();
+      cmd.group = closed; // ( … ) > file
+    } else if ((ch === '|' || ch === '&') && next === ch) {
+      i += 1;
+      endCommand(ch + ch);
+    } else if (ch === ';' || ch === '&' || ch === '|') {
+      endCommand(ch);
+      if (ch === '|' && next === '&') i += 1; // |& hands on both outputs
+    } else {
+      add(ch, false);
+    }
+  }
+  endCommand();
+  return i;
+}
+
+// The command itself: `then`, VAR=value and the like off its front, and past sudo, timeout 5, nice -n 10 or xargs -0.
+const commandOf = (words) => {
+  let at = 0;
+  let xargs = false;
+  let dir = '';
+  for (;;) {
+    while (at < words.length && (RESERVED_RE.test(words[at].text) || ASSIGNS_RE.test(words[at].text))) {
+      const named = words[at].text === 'function' && words[at + 1];
+      at += named ? 2 : 1;
+      if (words[at] && words[at].text === '-p' && words[at - 1].text === 'time') at += 1;
+    }
+    const wrapper = programName(words[at] && words[at].text);
+    const boxed = /^(?:docker|docker-compose|podman|podman-compose|nerdctl|kubectl|oc)$/.test(wrapper);
+    const box = boxed ? words.findIndex((w, i) => i > at && /^(?:exec|run)$/.test(w.text)) : at;
+    if (box === -1 || !(box > at || WRAPPER_RE.test(wrapper) || wrapper === 'script')) break;
+    const list = /^(?:xargs|parallel|foreach-object|%)$/i.test(wrapper);
+    let next;
+    if (boxed || /^(?:sudo|doas)$/.test(wrapper)) {
+      // Past its own flags and their values, and for a container past its name: sudo -u test cat, docker compose run --rm test cat.
+      const valued = boxed
+        ? /^(?:-[ceuwvplmfn]|--(?:env|env-file|user|workdir|volume|publish|name|entrypoint|network|label|memory|cpus|container|namespace|mount|platform|pull|hostname|add-host|cap-add|cap-drop|device|dns|expose|ip|link|restart|runtime|shm-size|tmpfs|ulimit|volumes-from|image))$/
+        : /^(?:-[ughpCDRTUrt]|--(?:user|group|host|prompt|chdir|chroot|role|type|other-user|close-from))$/;
+      const dashes = words.findIndex((w, i) => i > box && w.text === '--');
+      next = dashes === -1 ? box + 1 : dashes + 1;
+      while (dashes === -1 && words[next] && words[next].text.startsWith('-')) next += valued.test(words[next].text) ? 2 : 1;
+      if (dashes === -1 && boxed) next += 1; // the service, the container or the image
+      if (next >= words.length) next = -1;
+    } else {
+      next = words.findIndex((w, i) => i > box && isKnown(programName(w.text)) && !(w.text === 'install' && /^(?:npm|pnpm|yarn|uvx?|pipx|poetry|pipenv|bundle|mise)$/.test(wrapper)));
+    }
+    if (next === -1 && list) {
+      next = at + 1;
+      while (words[next] && words[next].text.startsWith('-')) next += /^(?:-[nIPdLsaE]|--(?:max-args|max-procs|max-lines|delimiter|arg-file))$/.test(words[next].text) ? 2 : 1;
+    }
+    if (next === -1) break;
+    if (wrapper === 'env') words.slice(at, next).forEach((w, i, all) => { if (/^(?:-C|--chdir)$/.test(w.text) && all[i + 1]) dir = all[i + 1].text; else if (/^--chdir=./.test(w.text)) dir = w.text.slice(8); });
+    xargs = xargs || list;
+    at = next;
+  }
+  const own = words.slice(at);
+  return { head: programName(own[0] && own[0].text), own, xargs, dir, before: words.slice(0, at).filter((w) => !ASSIGNS_RE.test(w.text) && !RESERVED_RE.test(w.text)), words };
+};
+
+// The text a shell is told to run: what follows -c, or the rest of the line for cmd and PowerShell.
+const shellText = (own) => {
+  const head = programName(own[0] && own[0].text);
+  if (!SHELL_RE.test(head)) return null;
+  const whole = /^(?:cmd|pwsh|powershell)$/i.test(head);
+  const at = own.findIndex((w, i) => i > 0 && (whole ? /^(?:-c|-command|\/[ck])$/i : /^-(?!-)[A-Za-z]*c[A-Za-z]*$/).test(w.text));
+  let from = at + 1;
+  while (!whole && at !== -1 && own[from] && /^[-+](?!-)[A-Za-z]+$/.test(own[from].text)) from += /[oO]$/.test(own[from].text) ? 2 : 1; // bash -c -e 'cat .env'
+  if (at === -1 || !own[from]) return null;
+  return { text: whole ? own.slice(from).map((w) => w.raw).join(' ') : own[from].text, others: own.filter((_w, i) => i > 0 && (whole ? i < at : head === 'script' ? i !== from : i < from)), given: whole ? [] : own.slice(from + 1) };
+};
+
+// A shell or an interpreter that is given no script runs what it is handed.
+const runsInput = ({ head, own }) => (INTERPRETER_RE.test(head || '') ? !own.some((w, i) => i > 0 && /^-m/.test(w.text)) && own.slice(1).every((w) => w.text.startsWith('-'))
+  : own.slice(1).every((w, i, all) => /^[-+]/.test(w.text) || (i > 0 && SHELL_RE.test(head || '') && /^(?:[-+](?!-)[A-Za-z]*[oO]|--(?:rcfile|init-file))$/.test(all[i - 1].text)))) || (SHELL_RE.test(head || '') && own.some((w, i) => i > 0 && /^-(?!-)[A-Za-z]*s[A-Za-z]*$/.test(w.text))) || own.some((w) => /^(?:-|\/dev\/(?:stdin|fd\/0))$/.test(w.text));
+
+// The programs an interpreter is given on the line, and the words that follow its own: its script and what the script is given.
+const inlineOf = ({ head, own }) => {
+  if (ALWAYS_INLINE_RE.test(head)) return { texts: own.slice(1).map((w) => w.text), rest: [], prints: false, taken: new Set() };
+  const texts = [];
+  const taken = new Set(); // the words that are programs, no files
+  let prints = false;
+  let i = 1;
+  for (; i < own.length; i += 1) {
+    const { text } = own[i];
+    const glued = i > 0 && /^-(?!-)[A-Za-z0-9]*?[ce]([\s\S]*[^A-Za-z0-9.:=,_-][\s\S]*)$/.exec(text); // python3 -c"…"
+    if (glued) {
+      texts.push(glued[1]);
+      taken.add(own[i]);
+    } else if (/^(?:-(?!-)[A-Za-z0-9]*[cepr]|--eval|--execute|--print|eval|runner)$/i.test(text) && own[i + 1] && !(head === 'deno' && text === 'eval')) {
+      prints = prints || /^(?:-(?!-)[A-Za-z0-9]*p|--print)$/.test(text);
+      texts.push(own[i + 1].text);
+      taken.add(own[i + 1]);
+      i += 1;
+    } else if (/^--(?:eval|execute|print)=/.test(text)) {
+      taken.add(own[i]);
+      texts.push(text.slice(text.indexOf('=') + 1));
+    } else if (text === '-m') {
+      if (own[i + 1] && own[i + 1].text === 'timeit') for (const w of own.slice(i + 2)) if (!w.text.startsWith('-')) texts.push(w.text); // it runs what it is given
+      i += 2; // python -m module: the rest is the module's
+      break;
+    } else if (/^(?:-[IWX]|--require|--import|--loader|--experimental-loader|--cwd|--config)$/.test(text)) {
+      i += 1;
+    } else if (/^(?:run|x)$/.test(text) && /^(?:bun|deno)$/.test(head)) {
+      continue;
+    } else if (text === 'eval' && head === 'deno') { // its options stand between eval and the program
+      const at = own.findIndex((w, k) => k > i && !w.text.startsWith('-') && !/^--(?:env-file|config|ext)$/.test(own[k - 1].text));
+      if (at === -1) break;
+      texts.push(own[at].text);
+      taken.add(own[at]);
+      i = at;
+    } else if (!text.startsWith('-') || text === '-') {
+      break;
+    }
+  }
+  for (const w of own.slice(i)) if (/^--(?:eval|execute)=/.test(w.text)) texts.push(w.text.slice(w.text.indexOf('=') + 1)); // php artisan tinker --execute=…
+  return { texts, rest: own.slice(i), prints, taken };
+};
+
+// ---------------------------------------------------------------------------
 // Side-Effect Human-Approval Action Gates & Tighten-Only Session Compiler
 // ---------------------------------------------------------------------------
 
@@ -4476,573 +4942,1113 @@ function safeParseJsonObject(raw) {
   }
 }
 
-function wildcardPatternToRegex(pattern) {
-  const escaped = String(pattern || '')
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '[\\s\\S]*')
-    .replace(/\?/g, '[\\s\\S]');
-  return new RegExp(`^${escaped}$`, 'i');
-}
+// ---- What a command line starts ----------------------------------------------------------------------------------------------
+// readShell gives the simple commands of a text. Here each of them is followed to what it starts: past sudo, env and timeout, through
+// npx, pnpm exec and python -m, into sh -c, eval, xargs, find -exec and a container, and into text that is handed to a shell. Scripts,
+// make targets and npm scripts are not opened.
 
-function splitCommandSegmentsForActions(cmdStr) {
-  if (typeof cmdStr !== 'string' || !cmdStr.trim()) return [];
-  const segments = [];
-  let cur = '';
-  let inSingle = false;
-  let inDouble = false;
-  for (let i = 0; i < cmdStr.length; i += 1) {
-    const ch = cmdStr[i];
-    if (ch === '\\' && !inSingle && i + 1 < cmdStr.length) {
-      cur += ch + cmdStr[i + 1];
-      i += 1;
-      continue;
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      cur += ch;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      cur += ch;
-      continue;
-    }
-    if (!inSingle && !inDouble) {
-      if (ch === '#' && (i === 0 || /\s/.test(cmdStr[i - 1]))) {
-        const nl = cmdStr.indexOf('\n', i);
-        if (cur.trim()) segments.push(cur.trim());
-        cur = '';
-        if (nl === -1) break;
-        i = nl;
-        continue;
-      }
-      if (ch === ';' || ch === '\n') {
-        if (cur.trim()) segments.push(cur.trim());
-        cur = '';
-        continue;
-      }
-      if ((ch === '&' && cmdStr[i + 1] === '&') || (ch === '|' && cmdStr[i + 1] === '|')) {
-        if (cur.trim()) segments.push(cur.trim());
-        cur = '';
-        i += 1;
-        continue;
-      }
-      if (ch === '|') {
-        if (cur.trim()) segments.push(cur.trim());
-        cur = '';
-        continue;
-      }
-      if (ch === '&' && cmdStr[i - 1] !== '>' && cmdStr[i - 1] !== '<' && cmdStr[i + 1] !== '>') {
-        if (cur.trim()) segments.push(cur.trim());
-        cur = '';
-        continue;
-      }
-    }
-    cur += ch;
-  }
-  if (cur.trim()) segments.push(cur.trim());
+const wordSets = new Map();
+// 'a b c' as a set of words. The tables below are written that way.
+const wordSet = (text = '') => {
+  if (!wordSets.has(text)) wordSets.set(text, new Set(text.split(' ').filter(Boolean)));
+  return wordSets.get(text);
+};
+const lazily = (make) => {
+  let made;
+  let done = false;
+  return () => {
+    if (!done) made = make();
+    done = true;
+    return made;
+  };
+};
 
-  const expanded = [...segments];
-  for (const seg of segments) {
-    const toks = tokenizeActionSegment(seg);
-    const cIdx = toks.findIndex((t, idx) => idx >= 1 && !t.quoted && /^-[A-Za-z]*c$/.test(t.text));
-    if (cIdx !== -1 && toks[cIdx + 1] && /^(?:(?:ba|z|da|k)?sh|eval)$/i.test(actionBaseName(toks[0].text))) {
-      for (const inner of splitCommandSegmentsForActions(toks[cIdx + 1].text)) {
-        expanded.push(inner);
-      }
-    } else if (toks[0] && actionBaseName(toks[0].text) === 'eval' && toks.length > 1) {
-      const innerStr = toks.slice(1).map((t) => t.text).join(' ');
-      for (const inner of splitCommandSegmentsForActions(innerStr)) {
-        expanded.push(inner);
-      }
-    }
-  }
-  return expanded;
-}
-
-function tokenizeActionSegment(seg) {
-  const tokens = [];
-  let cur = '';
-  let quoted = false;
-  let inSingle = false;
-  let inDouble = false;
-  for (let i = 0; i < seg.length; i += 1) {
-    const ch = seg[i];
-    if (ch === '\\' && !inSingle && i + 1 < seg.length) {
-      cur += seg[i + 1];
-      i += 1;
-      continue;
-    }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      quoted = true;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      quoted = true;
-      continue;
-    }
-    if (!inSingle && !inDouble) {
-      if (ch === '#' && (i === 0 || /\s/.test(seg[i - 1]))) {
-        break;
-      }
-      if (/\s/.test(ch)) {
-        if (cur.length > 0 || quoted) {
-          tokens.push({ text: cur, quoted });
-          cur = '';
-          quoted = false;
-        }
-        continue;
-      }
-    }
-    cur += ch;
-  }
-  if (cur.length > 0 || quoted) {
-    tokens.push({ text: cur, quoted });
-  }
-  return tokens;
-}
-
-function actionBaseName(word) {
-  const s = String(word || '').replace(/\\/g, '/');
-  const base = s.slice(s.lastIndexOf('/') + 1).toLowerCase();
-  const at = base.indexOf('@');
-  return at > 0 ? base.slice(0, at) : base;
-}
-
-const DRY_RUN_HONORED_PROGRAMS = new Set([
-  'npm', 'pnpm', 'yarn', 'bun', 'cargo', 'twine', 'poetry', 'uv',
-  'helm', 'kubectl', 'wrangler', 'vercel', 'netlify', 'fly', 'flyctl',
-  'pulumi', 'serverless', 'sls', 'cdk', 'sam', 'gcloud', 'aws', 'stripe',
-]);
-
-const VALUE_TAKING_GLOBAL_FLAGS = new Set([
-  '-c', '-C', '-n', '-l', '-f', '-p', '-s', '-u', '-w',
-  '--cwd', '--prefix', '--dir', '--filter', '--workspace',
-  '--namespace', '--context', '--kubeconfig', '--cluster', '--user',
-  '--profile', '--region', '--endpoint-url', '--project', '--account',
-  '--org', '--team', '--scope', '--config', '--env',
-]);
-
-function extractActionProgramAndWords(seg) {
-  const tokens = tokenizeActionSegment(seg);
-  let i = 0;
-  while (i < tokens.length) {
-    const t = tokens[i].text;
-    if (!tokens[i].quoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) {
-      i += 1;
-      continue;
-    }
-    const b = actionBaseName(t);
-    if (b === 'sudo' || b === 'env' || b === 'command' || b === 'nohup' || b === 'time') {
-      i += 1;
-      while (i < tokens.length && tokens[i].text.startsWith('-')) {
-        i += (tokens[i].text === '-u' || tokens[i].text === '-C') ? 2 : 1;
-      }
-      continue;
-    }
-    if (b === 'npx' || b === 'pnpx' || b === 'bunx' || b === 'uvx') {
-      i += 1;
-      while (i < tokens.length && tokens[i].text.startsWith('-')) {
-        i += (tokens[i].text === '-p' || tokens[i].text === '--package') ? 2 : 1;
-      }
-      continue;
-    }
-    if (b === 'pipx' && tokens[i + 1] && tokens[i + 1].text === 'run') {
-      i += 2;
-      while (i < tokens.length && tokens[i].text.startsWith('-')) i += 1;
-      continue;
-    }
-    break;
-  }
-  if (i >= tokens.length) return { prog: '', tokens: [], positionals: [], flags: [] };
-  const prog = actionBaseName(tokens[i].text);
-  const rest = tokens.slice(i + 1);
-  const positionals = [];
-  const flags = [];
-  for (let j = 0; j < rest.length; j += 1) {
-    const tok = rest[j];
-    if (!tok.quoted && tok.text.startsWith('-')) {
-      flags.push(tok.text);
-      if (!tok.text.includes('=') && VALUE_TAKING_GLOBAL_FLAGS.has(tok.text) && j + 1 < rest.length) {
-        j += 1;
-      }
+// Whether a whole text fits a pattern, in which * stands for any text and ? for one character. Upper and lower case are one. Only the
+// last * is ever gone back to, so the work is at most pattern times text.
+function fitsPattern(pattern, text) {
+  const want = pattern.toLowerCase();
+  const have = text.toLowerCase();
+  let w = 0;
+  let h = 0;
+  let star = -1;
+  let from = 0;
+  while (h < have.length) {
+    if (want[w] === '*') {
+      star = w;
+      w += 1;
+      from = h;
+    } else if (w < want.length && (want[w] === '?' || want[w] === have[h])) {
+      w += 1;
+      h += 1;
+    } else if (star !== -1) {
+      w = star + 1;
+      from += 1;
+      h = from;
     } else {
-      positionals.push(tok.text);
+      return false;
     }
   }
-  return { prog, tokens: tokens.slice(i), positionals, flags };
+  while (want[w] === '*') w += 1;
+  return w === want.length;
 }
 
-function parsedSegmentHasHonoredDryRun(parsed) {
-  if (!DRY_RUN_HONORED_PROGRAMS.has(parsed.prog)) return false;
-  for (const rawFlag of parsed.flags) {
-    const fl = rawFlag.toLowerCase();
-    if (fl === '--dry-run' || fl === '--dryrun' || fl === '--pack-only' || fl === '--what-if') {
-      return true;
+// How the command line of a program is read. `takes`: its flags with a value in the next word. `help`: the flags that only ask, where
+// they are not --help, -h and --version. `drops`: words that may stand before the command (gcloud beta run deploy). `single`: long flags
+// have one dash (terraform -auto-approve). `nopt`: a `false` behind a flag is its value (npm publish --dry-run false).
+const NPM_TAKES = '--registry --loglevel --prefix -C --workspace -w --userconfig --globalconfig --cache --tag --otp --access --scope --location -L --omit --include --only --install-strategy --package --call -c --message -m --depth --before --script-shell --shell --node-options --cert --key --ca --cafile --proxy --https-proxy --noproxy --fetch-timeout --fetch-retries --auth-type --pack-destination --provenance-file --editor --viewer --user-agent --preid --umask';
+const KUBE_TAKES = '-n --namespace --context --cluster --user --kubeconfig -s --server --token --as --as-group -f --filename -k --kustomize -l --selector -o --output --field-manager --grace-period --timeout --type -p --patch --replicas --image --request-timeout --cache-dir -c --container';
+const MYSQL_TAKES = '-e --execute -h --host -P --port -u --user -D --database -S --socket --default-character-set --protocol --defaults-file --defaults-extra-file --ssl-ca --ssl-mode';
+const ACTION_PROGRAMS = {
+  npm: { takes: NPM_TAKES, nopt: true, help: '--help -h -H -? --usage --version --versions -v' },
+  pnpm: { takes: '-C --dir -F --filter --filter-prod --loglevel --reporter --registry --tag --access --otp --publish-branch --workspace-concurrency --store-dir --virtual-store-dir --config-dir', nopt: true, help: '--help -h --version -v' },
+  yarn: { takes: '--cwd --registry --tag --access --otp --new-version --modules-folder --cache-folder --network-timeout --mutex' },
+  bun: { takes: '--cwd -F --filter --registry --tag --access --otp --auth-type -c --config -r --preload --require --import --install --port --conditions --shell --env-file --elide-lines --cache-dir --backend --gzip-level -e --eval --print' },
+  deno: { takes: '--token --set-version -c --config --import-map --cert' },
+  lerna: { takes: '--concurrency --loglevel --scope --ignore --registry --dist-tag --preid --message -m' },
+  'semantic-release': { takes: '-b --branches -r --repository-url -t --tag-format -p --plugins -e --extends' },
+  'release-it': { takes: '-c --config -i --increment --preReleaseId' },
+  cargo: { takes: '--manifest-path --registry --index --token -p --package --target --target-dir --config --color -j --jobs -F --features -Z -C', drops: '+*' },
+  twine: { takes: '-r --repository --repository-url -i --identity -u --username -p --password -c --comment --config-file --cert --client-cert' },
+  uv: { takes: '--index -u --username -p --password -t --token --publish-url --check-url --directory --project --config-file --cache-dir --color --python' },
+  poetry: { takes: '-C --directory -P --project -r --repository -u --username -p --password --cert --client-cert' },
+  gem: { takes: '-k --key --host --otp --config-file' },
+  dotnet: { takes: '-k --api-key -s --source' },
+  'mvn|mvnw': { single: true, takes: '-f --file -s --settings -gs -P --activate-profiles -pl --projects -rf -T --threads -l --log-file', help: '--help -h --version -v' },
+  'gradle|gradlew': { single: true, takes: '-p --project-dir -b -c -I --init-script -g -x --exclude-task --console' },
+  gh: { takes: '-R --repo --hostname -b --body -F --body-file -t --title -a --assignee -B --base -H --head -l --label -m --milestone -T --template -n --notes --notes-file --target --discussion-category --comment --visibility --description --homepage -X --method --input -q --jq' },
+  glab: { takes: '-R --repo -g --group -t --title -d --description -m --message -b --target-branch -s --source-branch -l --label -a --assignee' },
+  wrangler: { takes: '-c --config --cwd -e --env --env-file --profile --name --tag --message --command --file --persist-to --project-name --branch --commit-message --commit-hash --outdir --assets --var --define --alias --compatibility-date --binding --namespace-id', help: '--help -h --version -v' },
+  vercel: { takes: '--cwd -A --local-config -Q --global-config -S --scope -T --team -t --token --target -e --env -b --build-env -m --meta -n --name --regions --archive', help: '--help -h --version -v' },
+  'netlify|ntl': { takes: '-d --dir -m --message -s --site --alias --auth --filter -f --functions --timeout --context' },
+  'fly|flyctl': { takes: '-a --app -c --config -i --image -e --env -r --region -t --access-token -o --org --dockerfile --build-arg --build-secret --build-target --strategy --name' },
+  railway: { takes: '-s --service -e --environment -p --project' },
+  heroku: { takes: '-a --app -r --remote -c --command' },
+  git: { takes: '-C -c --git-dir --work-tree --namespace -o --push-option --repo --receive-pack --exec' },
+  'kubectl|oc': { takes: KUBE_TAKES },
+  helm: { takes: '-n --namespace --kube-context --kubeconfig --kube-apiserver --kube-as-user --kube-as-group --kube-ca-file --kube-token --registry-config --repository-cache --repository-config -f --values --set --set-string --set-file --set-json --version --timeout --description --repo --username --password --history-max -o --output' },
+  helmfile: { takes: '-f --file -e --environment -l --selector -n --namespace --kube-context' },
+  'terraform|tofu|terragrunt': { single: true, takes: '-chdir -var -var-file -target -replace -state -state-out -backup -parallelism -lock-timeout --working-dir --terragrunt-working-dir', help: '-help --help -h -version --version' },
+  pulumi: { takes: '-C --cwd -s --stack --color -m --message -c --config -p --parallel -t --target' },
+  'cdk|cdktf': { takes: '-a --app -c --context -p --plugin --profile -r --role-arn -o --output --toolkit-stack-name --parameters --outputs-file' },
+  sam: { takes: '-t --template --template-file --stack-name --profile --region --config-env --config-file --parameter-overrides --capabilities --s3-bucket' },
+  'serverless|sls': { takes: '-s --stage -r --region -c --config --aws-profile -p --package -f --function' },
+  gcloud: { takes: '--account --billing-project --configuration --flags-file --flatten --format --project --verbosity --impersonate-service-account --access-token-file --trace-token --region --zone --version -v -i --instance', drops: 'alpha beta preview' },
+  gsutil: { takes: '-h -i -o -u', help: '--help' },
+  aws: { takes: '--endpoint-url --output --query --profile --region --color --ca-bundle --cli-read-timeout --cli-connect-timeout --cli-binary-format --cli-error-format' },
+  firebase: { takes: '-P --project --account --token -m --message --only --except -c --config' },
+  az: { takes: '--subscription -g --resource-group -n --name -o --output --query' },
+  eb: { takes: '-r --region --profile' },
+  doctl: { takes: '-t --access-token -u --api-url -c --config --context -o --output' },
+  'docker|docker-compose|podman|podman-compose|nerdctl': { takes: '--config -c --context -H --host -l --log-level -f --file -p --project-name --profile --env-file --project-directory -t --tag --platform --builder --build-arg --target --filter' },
+  stripe: { takes: '--api-key --color --config --device-name --log-level -p --project-name -d --data -e --expand -i --idempotency -v --stripe-version --stripe-account -l --limit -a --starting-after -b --ending-before' },
+  twilio: { takes: '-p --profile -o --output -l --cli-log-level' },
+  'mail|mailx': { takes: '-s -c -b -a -A -r -S -u -f' },
+  'mutt|neomutt': { takes: '-s -c -b -a -i -e -F -f -H -m -Q -A' },
+  sendmail: { takes: '-b -f -F -C -o -O -r -X -B -N -R -V -h -p -d' },
+  msmtp: { takes: '-a --account -C --file -f --from --host --port --user --auth -X --logfile', help: '--help --version -P --pretend -S --serverinfo --configure' },
+  swaks: { help: '--help --version --support' },
+  psql: { takes: '-c --command -d --dbname -f --file -F --field-separator -h --host -L --log-file -o --output -p --port -P --pset -R --record-separator -T --table-attr -U --username -v --set --variable', help: '--help -? --version -V' },
+  'mysql|mariadb|mysqladmin|mariadb-admin': { takes: MYSQL_TAKES, help: '--help -? --version -V' },
+  sqlite3: { single: true, takes: '-cmd -separator -init -newline -nullvalue -mmap -vfs -maxsize -heap', help: '-help --help -version --version' },
+  duckdb: { single: true, takes: '-cmd -c -s -f -separator -init -newline -nullvalue', help: '-help --help -version --version' },
+  sqlcmd: { takes: '-S -U -P -d -Q -q --query --initial-query -i -o -v -h -s -w -a -l -t -H -K -y -Y -c -m -V', help: '-? --help --version' },
+  'clickhouse-client|clickhouse': { takes: '-q --query -h --host --port -u --user --password -d --database --format', help: '--help --version' },
+  cockroach: { takes: '-e --execute --url --host --user -u -d --database --certs-dir -p --port -f --file --format --set' },
+  bq: { takes: '--project_id --dataset_id --location --format --max_rows -n --destination_table --parameter' },
+  snowsql: { takes: '-q --query -a -u -d -s -r -w -h -p -f -o -c', help: '--help --version' },
+  'mongosh|mongo': { takes: '--eval --host --port -u --username -p --password --authenticationDatabase -f --file --db' },
+  'redis-cli|valkey-cli': { takes: '-h -p -t -s -a -u -r -i -n -d -D -X --user --pass --sni --cacert --cacertdir --cert --key --tls-ciphers --tls-ciphersuites', help: '--help --version -v' },
+  dropdb: { takes: '-h --host -p --port -U --username --maintenance-db', help: '--help -? --version -V' },
+  supabase: { takes: '--workdir --project-ref --db-url --network-id -o --output' },
+  prisma: { takes: '--schema --config --url --file' },
+  curl: { takes: '-A -b -c -C -d -D -e -E -F -H -K -m -o -P -Q -r -t -T -u -U -w -x -X -y -Y -z --data --data-ascii --data-binary --data-raw --data-urlencode --json --form --form-string --upload-file --request --url --header --user --output --user-agent --referer --cookie --cookie-jar --cert --key --cacert --capath --proxy --proxy-user --max-time --connect-timeout --retry --retry-delay --retry-max-time --resolve --write-out --config --range --limit-rate --mail-from --mail-rcpt --mail-auth --oauth2-bearer --aws-sigv4 --interface --dump-header --url-query --variable' },
+  wget: { takes: '-O -o -a -i -P -U -T -t -w -Q -e -B -D -A -R -X -I -l --post-data --post-file --method --body-data --body-file --header --output-document --user-agent --user --password --timeout --tries' },
+  'http|https|xh|xhs': { takes: '-a --auth -A --auth-type -o --output -p --print -s --style --session --session-read-only --proxy --verify --cert --cert-key --timeout --max-redirects --raw' },
+};
+const ACTION_HELP = '--help -h --version';
+// A table whose keys may name several programs: 'terraform|tofu'.
+const byProgram = (table) => lazily(() => new Map(Object.entries(table).flatMap(([names, value]) => names.split('|').map((name) => [name, value]))));
+const actionPrograms = byProgram(ACTION_PROGRAMS);
+const programSpec = (program) => actionPrograms().get(program) || {};
+
+// A variable or $( ) whose value is not known here stands in a word as a mark. A word that is nothing else may be no word at all: $FLAGS.
+const isOpenWord = (word) => !word.quoted && word.refs.length > 0 && /^(?:\uE001\d+\uE002)+$/.test(word.text);
+const shownWord = (word) => (word.refs.length === 0 ? word.text : word.text.replace(/\uE001(\d+)\uE002/g, (_m, n) => (word.refs[n]?.name ? `$${word.refs[n].name}` : '$(…)')));
+const lineOf = (words) => words.map(shownWord).join(' ').replace(/\s+/g, ' ').trim();
+const madeWord = (text) => ({ text, glob: text, raw: text, quoted: false, refs: [], dots: false });
+const actionProgram = (word) => programName(word.text).replace(/\.(?:cmd|bat|ps1)$/i, '').toLowerCase();
+const quotedForShell = (word) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`);
+
+/**
+ * The plain words behind a program and its flags: [name, value or null, how]. `how` is 'part' for one letter of -abc and 'value' for a
+ * word that the flag before it took as its value. Quotes make no difference, and behind -- everything is a plain word.
+ */
+function argumentsOf(words, spec = {}) {
+  const takes = wordSet(spec.takes);
+  const drops = spec.drops ? spec.drops.split(' ') : [];
+  const plain = [];
+  const flags = [];
+  for (let i = 1; i < words.length; i += 1) {
+    const { text } = words[i];
+    const next = () => {
+      const value = words[i + 1];
+      if (!value) return null;
+      i += 1;
+      if (value.text[0] === '-' && value.text.length > 1) flags.push([value.text.split('=', 1)[0], null, 'value']);
+      return value.text;
+    };
+    if (text === '--') {
+      for (const word of words.slice(i + 1)) plain.push(word.text);
+      break;
     }
-    if (fl.startsWith('--dry-run=')) {
-      const val = fl.slice('--dry-run='.length);
-      if (val === 'true' || val === '1' || val === 'yes' || val === 'client' || val === 'server') {
-        return true;
+    if (text[0] !== '-' || text.length === 1) {
+      if (!isOpenWord(words[i]) && !(plain.length === 0 && drops.some((one) => fitsPattern(one, text)))) plain.push(text);
+      continue;
+    }
+    const eq = text.indexOf('=');
+    const name = eq === -1 ? text : text.slice(0, eq);
+    const glued = eq === -1 ? null : text.slice(eq + 1);
+    if (takes.has(text)) {
+      flags.push([text, next()]);
+    } else if (text[1] === '-' || spec.single) {
+      const isSaid = glued === null && spec.nopt && words[i + 1] && /^(?:true|false)$/.test(words[i + 1].text);
+      flags.push([name, isSaid ? next() : glued]);
+    } else {
+      // -rf, -XPOST, -damount=5, -Atc "…": letter by letter, until one takes the rest or the next word.
+      const letters = [];
+      let j = 1;
+      let took = false;
+      for (; !took && j < text.length && /[A-Za-z0-9]/.test(text[j]); j += 1) {
+        took = takes.has(`-${text[j]}`);
+        letters.push([`-${text[j]}`, took ? (j + 1 < text.length ? text.slice(j + 1).replace(/^=/, '') : next()) : null, took ? undefined : 'part']);
+      }
+      if (took || j === text.length) for (const one of letters) flags.push(one);
+      flags.push([name, glued]);
+    }
+  }
+  return { plain, flags };
+}
+
+// What starts another command, and where that stands. `by`: its own words that come first. `takes`: its flags with a value, besides those
+// of the program above. `skip`: so many words stand before the command (timeout 60 …). `text`: a flag whose value is a line for a shell.
+// `line`: the first word is such a line when it has spaces in it. `module`: a flag whose value names the program (python -m twine).
+// `file`: any other first word is a file it reads. `own`: its own commands; any other first word is the name of a program (pnpm wrangler
+// deploy). `package`: that word may carry a version (npx npm@11). `dashes`: the command stands behind --. `asks`: with this flag it starts
+// nothing. `as`: what follows is a command of this program (yarn workspace a npm publish).
+const ACTION_STARTERS = {
+  sudo: { takes: '-u -g -h -p -C -D -R -T -U -r -t --user --group --host --prompt --chdir --chroot --role --type --other-user --close-from' },
+  doas: { takes: '-u -C' },
+  env: { takes: '-u -C -P --unset --chdir', text: '-S --split-string' },
+  command: { asks: '-v -V' },
+  exec: { takes: '-a' },
+  'builtin|nohup|setsid|chronic|unbuffer|busybox|arch|firejail': {},
+  time: { takes: '-f -o --format --output' },
+  'timeout|gtimeout': { takes: '-s -k --signal --kill-after', skip: 1 },
+  nice: { takes: '-n --adjustment' },
+  ionice: { takes: '-c -n --class --classdata' },
+  stdbuf: { takes: '-i -o -e --input --output --error' },
+  caffeinate: { takes: '-t -w' },
+  watch: { takes: '-n -q --interval --equexit', line: true },
+  parallel: { takes: '-j -n -N -a -I -S --jobs --arg-file --colsep --delay --retries --timeout --joblog --results --sshlogin --workdir --tmpdir', line: true },
+  xargs: { takes: '-n -I -P -d -L -s -a -E -J -R -S --max-args --max-procs --max-lines --max-chars --delimiter --arg-file --replace' },
+  script: { takes: '-t -T -I -O -B -E -m -o --log-in --log-out --log-io --log-timing --echo', skip: 1 },
+  flock: { takes: '-w -E --timeout --conflict-exit-code', skip: 1, text: '-c --command' },
+  'taskset|chrt|setarch|gosu|su-exec|faketime': { skip: 1 },
+  setpriv: { takes: '--reuid --regid --groups --inh-caps --ambient-caps --bounding-set --securebits --pdeathsig' },
+  runuser: { takes: '-u -g -G --user --group --supp-group', text: '-c --command' },
+  dotenv: { takes: '-e -f -p --file --path', dashes: true },
+  op: { by: 'run', takes: '--env-file --account --session --environment', dashes: true },
+  doppler: { by: 'run', takes: '-p -c -t --project --config --token --scope --fallback', text: '--command', dashes: true },
+  mise: { by: 'exec|x', text: '-c --command', dashes: true },
+  'poetry|pipenv': { by: 'run' },
+  bundle: { by: 'exec', takes: '--gemfile' },
+  pipx: { by: 'run', takes: '--spec --python --pip-args -i --index-url', package: true },
+  uv: [
+    { by: 'run', takes: '--extra --no-extra --group --no-group --only-group --env-file -w --with --with-editable --with-requirements --package --python-platform --index --default-index -i --index-url --extra-index-url -f --find-links -P --upgrade-package --exclude-newer -C --config-setting -p --python --cache-dir', module: '-m --module' },
+    { by: 'tool run', takes: '--from -w --with --with-editable --with-requirements -p --python --index', package: true },
+  ],
+  uvx: { takes: '--from -w --with --with-editable --with-requirements -p --python --index --default-index', package: true },
+  npx: { takes: `${NPM_TAKES} -p -n --node-arg`, text: '-c --call', package: true },
+  npm: { by: 'exec|x', text: '-c --call', package: true },
+  pnpx: { takes: '--package', package: true },
+  pnpm: [
+    { by: 'exec|dlx', takes: '--package', package: true },
+    { own: 'add audit bin c cache cat-file cat-index config create dedupe deploy dlx doctor env exec fetch find-hash help i ignored-builds import init install install-test it licenses link list ln ls outdated pack patch patch-commit patch-remove prune publish rb rebuild remove rm root run run-script self-update server setup start stop store t test unlink up update why approve-builds' },
+  ],
+  yarn: [
+    { by: 'dlx|exec|run', takes: '-p --package', package: true },
+    { by: 'workspace', skip: 1, as: 'yarn' },
+    { by: 'workspaces foreach', takes: '--from --include --exclude -j --jobs', as: 'yarn' },
+    { own: 'add autoclean bin cache check config constraints create dedupe dlx exec explain generate-lock-entry global help import info init install licenses link list login logout node npm outdated owner pack patch patch-commit plugin policies publish rebuild remove run search self-update set stage tag team test unlink unplug up upgrade upgrade-interactive version versions why workspace workspaces' },
+  ],
+  bun: [
+    { by: 'x|run', takes: '-p --package', package: true },
+    { by: 'exec', line: true },
+    { own: 'run test x repl exec install i add a remove rm update audit outdated link unlink publish patch patch-commit pm info why build init create c upgrade feedback completions' },
+  ],
+  bunx: { takes: '-p --package', package: true },
+  corepack: { own: 'enable disable install use up pack prepare hydrate cache', package: true },
+  python: { takes: '-W -X', module: '-m', file: true },
+};
+const actionStarters = byProgram(ACTION_STARTERS);
+// A package whose program has another name.
+const PACKAGE_PROGRAMS = { '@changesets/cli': 'changeset', 'aws-cdk': 'cdk', 'cdktf-cli': 'cdktf', 'firebase-tools': 'firebase', 'netlify-cli': 'netlify', '@railway/cli': 'railway', '@vscode/vsce': 'vsce', '@aws-amplify/cli': 'amplify' };
+const CONTAINER_RE = /^(?:docker|docker-compose|podman|podman-compose|nerdctl|kubectl|oc)$/;
+const PYTHON_RE = /^(?:python[0-9.]*|pypy[0-9.]*|py)$/;
+const SCRIPT_RUNTIME_RE = /^(?:node(?:js)?|bun|deno|tsx|ts-node)$/;
+const ACTION_DEPTH_MAX = 12; // sh -c in sh -c, as deep as the check reads
+const ACTION_STARTS_MAX = 24; // sudo env nice …
+
+// What one way of starting gives: the words of a command, a text for a shell, or null when the words are not written that way.
+function startedOneWay(words, way, program) {
+  const takes = wordSet(`${programSpec(program).takes || ''} ${way.takes || ''}`);
+  const texts = wordSet(way.text);
+  const modules = wordSet(way.module);
+  let i = 1;
+  let found; // what a flag names
+  const pastFlags = () => {
+    for (; found === undefined && words[i] && words[i].text[0] === '-' && words[i].text.length > 1; i += 1) {
+      const { text } = words[i];
+      if (text === '--') {
+        i += 1;
+        return;
+      }
+      const eq = text.indexOf('=');
+      const name = eq === -1 ? text : text.slice(0, eq);
+      const front = text[1] !== '-' && eq === -1 && text.length > 2 ? text.slice(0, 2) : ''; // the -m of -mtwine
+      if (wordSet(way.asks).has(name)) found = null;
+      else if (texts.has(name)) found = { text: eq === -1 ? words[i + 1]?.text || '' : text.slice(eq + 1) };
+      else if (modules.has(name)) found = { words: words.slice(i + 1) };
+      else if (modules.has(front)) found = { words: [madeWord(text.slice(2)), ...words.slice(i + 1)] };
+      else if (eq === -1 && !takes.has(front) && (takes.has(text) || (front && text.length < 12 && takes.has(`-${text[text.length - 1]}`)))) i += 1; // -u bob, -Eu bob
+    }
+  };
+  for (const own of way.by ? way.by.split(' ') : []) {
+    pastFlags();
+    if (found !== undefined) return found;
+    if (!words[i] || !own.split('|').includes(words[i].text)) return null;
+    i += 1;
+  }
+  const dashes = way.dashes ? words.findIndex((word, n) => n >= i && word.text === '--') : -1;
+  if (dashes === -1) pastFlags();
+  else i = dashes + 1;
+  if (way.skip && found === undefined) {
+    i += way.skip;
+    pastFlags();
+  }
+  if (found !== undefined) return found;
+  if (!words[i] || way.file || (way.own && wordSet(way.own).has(words[i].text))) return null;
+  if (way.line && /\s/.test(words[i].text)) return { text: words[i].text };
+  const rest = words.slice(i);
+  if (way.package) {
+    const { text } = rest[0];
+    const cut = text.slice(1).search(/[@=~<>]/); // npm@11, @changesets/cli@2, twine==6.1
+    const name = cut === -1 ? text : text.slice(0, cut + 1);
+    rest[0] = { ...rest[0], text: PACKAGE_PROGRAMS[name] || name };
+  }
+  return { words: way.as ? [madeWord(way.as), ...rest] : rest };
+}
+
+// The commands a one-line program hands to a shell or starts itself: execSync('npm publish'), subprocess.run(['npm', 'publish']).
+function commandsInCode(code) {
+  const quotedAt = (at) => {
+    const quote = code[at];
+    if (quote !== '"' && quote !== "'" && quote !== '`') return null;
+    let end = at + 1;
+    while (end < code.length && code[end] !== quote) end += code[end] === '\\' ? 2 : 1;
+    return { text: code.slice(at + 1, end).replace(/\\([\s\S])/g, '$1'), end: end + 1 };
+  };
+  const found = [];
+  for (const call of code.matchAll(/\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|system|popen|Popen|run|call|check_call|check_output|getoutput)\s{0,9}\(\s{0,9}/g)) {
+    let at = call.index + call[0].length;
+    const first = quotedAt(at);
+    if (first) at = first.end;
+    const list = /^\s*,?\s*\[/.exec(code.slice(at, at + 40));
+    if (!list) {
+      if (first) found.push(first.text);
+      continue;
+    }
+    const words = first ? [first.text] : [];
+    for (at += list[0].length; words.length < 64;) {
+      const gap = /^[\s,]*/.exec(code.slice(at, at + 40))[0].length;
+      const one = quotedAt(at + gap);
+      if (!one) break;
+      words.push(one.text);
+      at = one.end;
+    }
+    found.push(words.map(quotedForShell).join(' '));
+  }
+  return found;
+}
+
+// The tests of the shell reader look at a flag as a whole. No flag is longer than this.
+const shortFlags = (words) => (words.some((word) => word.text.length > 1000 && word.text[0] === '-') ? words.map((word) => (word.text[0] === '-' ? { ...word, text: word.text.slice(0, 1000) } : word)) : words);
+
+// What a command starts itself, each as the words of a command or as a text for a shell.
+function startedBy({ program, key, words, handed, code }) {
+  if (CONTAINER_RE.test(program)) {
+    const { own } = commandOf(words); // docker exec -it db …, kubectl exec pod -- …
+    return own.length < words.length ? [{ words: own }] : [];
+  }
+  if (program === 'eval') return [{ text: words.slice(1).map((word) => word.text).join(' ') }];
+  if (program === 'find') {
+    const found = [];
+    for (let i = 1; i < words.length; i += 1) {
+      if (!/^-(?:exec|execdir|ok|okdir)$/.test(words[i].text)) continue;
+      const from = i + 1;
+      while (i < words.length && words[i].text !== ';' && !(words[i].text === '+' && words[i - 1].text === '{}')) i += 1;
+      if (i > from) found.push({ words: words.slice(from, i) });
+    }
+    return found;
+  }
+  if (SHELL_RE.test(program)) {
+    const own = shortFlags(words);
+    const said = shellText(own);
+    if (said) return [{ text: said.text }];
+    if (!/^(?:su|script)$/.test(program)) {
+      const text = runsInput({ head: program, own }) ? handed() : null;
+      return text ? [{ text, isInput: true }] : [];
+    }
+  }
+  const started = code().flatMap(commandsInCode).map((text) => ({ text }));
+  if (started.length > 0) return started;
+  if (SCRIPT_RUNTIME_RE.test(program)) {
+    const at = words.findIndex((word, i) => i > 0 && word.text[0] !== '-');
+    if (at !== -1 && /(?:^|[\\/])node_modules[\\/]\.bin[\\/][^\\/]+$/.test(words[at].text.slice(-200))) return [{ words: words.slice(at) }];
+  }
+  for (const way of [].concat(actionStarters().get(key) || [])) {
+    const one = startedOneWay(words, way, program);
+    if (one) return [one];
+  }
+  return [];
+}
+
+// then, VAR=value and the like off the front.
+const withoutFront = (words) => {
+  let at = 0;
+  while (at < words.length && (RESERVED_RE.test(words[at].text) || ASSIGNS_RE.test(words[at].text))) {
+    const { text } = words[at];
+    at += text === 'function' ? 2 : 1;
+    if (text === 'time' && words[at] && words[at].text === '-p') at += 1;
+  }
+  return words.slice(at);
+};
+
+// $( ) leaves the empty lines at the end away.
+const withoutLastLines = (text) => {
+  let end = text === null ? 0 : text.length;
+  while (end > 0 && text[end - 1] === '\n') end -= 1;
+  return text === null ? null : text.slice(0, end);
+};
+// What a command prints, where that stands in the line: echo, printf, and cat of what it is handed. null for any other.
+function printedBy(words, handed) {
+  const program = words[0] ? actionProgram(words[0]) : '';
+  const texts = words.slice(1).map((word) => word.text);
+  if (program === 'printf') {
+    // The format is used again for the words that are left, so thousands of them can be taken in parts.
+    const at = texts[0] === '--' ? 1 : 0;
+    const takes = ((texts[at] || '').match(/%%|%[-+ 0#]*(?:\d+|\*)?(?:\.(?:\d+|\*)?)?[a-zA-Z]/g) || []).filter((one) => one !== '%%').length;
+    if (texts.length < 1000 || takes === 0) return printfText(texts);
+    let said = '';
+    for (let i = at + 1; i < texts.length; i += takes * 200) said += printfText([texts[at], ...texts.slice(i, i + takes * 200)]);
+    return said;
+  }
+  if (program === 'cat') return texts.every((word) => word[0] === '-') ? handed() : null;
+  if (program !== 'echo') return null;
+  let flags = 0;
+  while (/^-[neE]+$/.test(texts[flags] || '')) flags += 1;
+  const said = texts.slice(flags).join(' ');
+  return texts.slice(0, flags).some((flag) => flag.includes('e')) ? readEscapes(said) : said;
+}
+
+/**
+ * Every simple command of a command line and every command one of them starts, in order: its program, its words, its plain words and flags,
+ * and the text that is handed to it by echo, printf or a here-document. Throws { tooMuch } when commands are nested too deeply to read.
+ */
+function readActionCommands(text, out = [], depth = 0, vars = new Map(), budget = { left: 200000 }, given = () => null) {
+  if (depth > ACTION_DEPTH_MAX) throw { tooMuch: 'commands inside commands' };
+  const inside = new Map(); // what the only command of a $( ) prints
+  // $x is filled in when this line sets it to a plain text, and $( ) when a single echo, printf or here-document stands in it. What is not
+  // known stays a mark.
+  const filled = (word) => {
+    if (word.refs.length === 0 || (vars.size === 0 && inside.size === 0)) return [word];
+    let split = false;
+    const made = word.text.replace(/\uE001(\d+)\uE002/g, (mark, n) => {
+      const ref = word.refs[n] || {};
+      const value = ref.sub ? inside.get(ref.sub)?.() ?? undefined : ref.name && !ref.op && !ref.sigil ? vars.get(ref.name) : undefined;
+      if (value === undefined || value.length > budget.left) return mark;
+      budget.left -= value.length;
+      split = split || (!ref.quoted && /\s/.test(value));
+      return value;
+    });
+    if (made === word.text) return [word];
+    if (!split || ASSIGNS_RE.test(word.text)) return [{ ...word, text: made }];
+    return made.split(/\s+/).filter(Boolean).map((part) => ({ ...word, text: part }));
+  };
+  const follow = (written, to, handed, level) => {
+    const words = withoutFront(written);
+    if (words.length === 0) return;
+    if (level > ACTION_STARTS_MAX) throw { tooMuch: 'commands that start one another' };
+    const program = actionProgram(words[0]);
+    const it = {
+      program,
+      key: PYTHON_RE.test(program) ? 'python' : program, // how the tables name it
+      words,
+      written,
+      to,
+      handed,
+      line: lazily(() => lineOf(words)),
+      args: lazily(() => argumentsOf(words, programSpec(program))),
+      code: lazily(() => (SCRIPT_RUNTIME_RE.test(program) || it.key === 'python' ? inlineOf({ head: program, own: shortFlags(words) }).texts : [])),
+      request: lazily(() => requestOf(it)),
+    };
+    out.push(it);
+    const passes = /^(?:xargs|parallel)$/.test(program) ? () => null : handed; // these two read it themselves
+    for (const one of startedBy(it)) {
+      if (one.text === undefined) follow(one.words, [], passes, level + 1);
+      else readActionCommands(one.text, out, depth + 1, new Map(vars), budget, one.isInput ? undefined : passes);
+    }
+  };
+  const read = [];
+  readShell(text, read, { ids: 0, kinds: new Map() });
+  const before = new Map(); // what the last command of each pipeline prints
+  for (const c of read) {
+    const words = c.words.flatMap(filled);
+    const isSet = words.length > 0 && words.every((word) => ASSIGNS_RE.test(word.text));
+    for (const word of isSet ? words : /^(?:export|declare|typeset|readonly|local)$/.test(words[0]?.text) ? words.slice(1) : []) {
+      if (!ASSIGNS_RE.test(word.text)) continue; // export X
+      const set = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(word.text);
+      if (set && set[2].length <= 2000 && !set[2].includes('\uE001')) vars.set(set[1], set[2]);
+      else vars.delete(/^\w*/.exec(word.text)[0]);
+    }
+    const fed = c.piped ? before.get(c.pipe) : undefined;
+    const typed = c.stdin.length > 0 ? c.stdin.flatMap(filled).map((word) => word.text).join('\n') : null;
+    const handed = lazily(() => typed ?? (c.piped ? (fed ? fed() : null) : given()));
+    const prints = lazily(() => printedBy(withoutFront(words), handed));
+    before.set(c.pipe, prints);
+    if (c.sub) inside.set(c.sub, inside.has(c.sub) ? () => null : lazily(() => withoutLastLines(prints())));
+    follow(words, c.to, handed, 0);
+  }
+  return out;
+}
+
+// ---- Which commands count ----------------------------------------------------------------------------------------------------
+// One table for each action. A row holds the words that count, in their order, as the program documents them. a|b is one or the other, a *
+// in a word stands for any text, ** for any words in between, and !a|b says that the next word is none of these. A flag that has to stand
+// there is written as it is (--push, --visibility=public), one that must not as !--web, and ~--dry-run is a flag the vendor documents for a
+// try: with it, and not taken back behind it, the call goes through.
+const ACTION_COMMANDS = {
+  send_email: {
+    'mail|mailx': ['* !-f|-u|-H|-e', '-s'],
+    'mutt|neomutt': ['*@*', '-s'],
+    sendmail: ['* !-b=p|-b=v|-b=t|-b=i|-b=d', '-t !-b=p|-b=v|-b=t|-b=i|-b=d'],
+    msmtp: ['*', '-t', '--read-recipients'],
+    swaks: [''],
+    resend: ['email|emails send'],
+    aws: ['ses|sesv2 send-*'],
+    wrangler: ['email sending send|send-raw'],
+  },
+  send_message: {
+    twilio: ['api:core:messages:create|messages:create'],
+    slack: ['chat send'],
+  },
+  post_public: {
+    gh: ['pr|issue create !--web|-w ~--dry-run', 'pr|issue comment', 'pr review', 'pr|issue close -c|--comment', 'release create ~--draft|-d', 'release edit --draft=false', 'discussion create|comment', 'gist create', 'repo create --public', 'repo edit --visibility=public'],
+    glab: ['mr|issue create|note|comment', 'release create', 'snippet create', 'repo create --public'],
+  },
+  deploy: {
+    wrangler: ['deploy|delete ~--dry-run', 'publish ~--dry-run', 'pages deploy|publish', 'versions|triggers deploy ~--dry-run', 'rollback'],
+    vercel: ['deploy|promote|rollback|redeploy', '!activity|agent|alias|api|bisect|blob|build|buy|cache|certs|contract|crons|curl|dev|develop|dns|domains|edge-config|env|flags|git|guidance|help|httpstat|i|init|inspect|install|integration|integration-resource|link|list|login|logout|logs|ls|mcp|metrics|microfrontends|open|project|projects|pull|redirects|remove|rm|rolling-release|rr|routes|sandbox|secrets|skills|switch|target|targets|team|teams|telemetry|tokens|upgrade|usage|webhooks|whoami'],
+    'netlify|ntl': ['deploy'],
+    'fly|flyctl': ['deploy', 'launch ~--no-deploy'],
+    railway: ['up|deploy|redeploy'],
+    heroku: ['container:release', 'rollback|releases:rollback', 'pipelines:promote'],
+    git: ['push heroku|dokku|*git.heroku.com* ~--dry-run|-n'],
+    'kubectl|oc': ['apply|create|delete|replace|patch|scale|set !view-last-applied|edit-last-applied|set-last-applied ~--dry-run', 'rollout restart|undo'],
+    helm: ['upgrade|install|uninstall|delete|rollback ~--dry-run'],
+    helmfile: ['apply|sync|destroy|delete'],
+    'terraform|tofu|terragrunt': ['apply|destroy', 'run-all|run apply|destroy'],
+    pulumi: ['up|update|destroy'],
+    'cdk|cdktf': ['deploy|destroy'],
+    sam: ['deploy|sync|delete'],
+    'serverless|sls': ['deploy !list', 'remove'],
+    gcloud: ['run|app|functions deploy', 'run services replace|update|update-traffic', 'builds submit'],
+    aws: ['cloudformation deploy|create-stack|update-stack|delete-stack|execute-change-set', 'lambda update-function-code ~--dry-run', 'ecs update-service', 'deploy create-deployment'],
+    firebase: ['deploy ~--dry-run'],
+    amplify: ['publish|push'],
+    az: ['webapp up|deploy', 'containerapp up', 'deployment group create'],
+    eb: ['deploy'],
+    doctl: ['apps create-deployment'],
+    cap: ['** deploy'],
+    docker: ['stack deploy', 'service update|rollback'],
+  },
+  publish_package: {
+    npm: ['publish|publis|publi|publ|pub|pu ~--dry-run', 'stage approve'],
+    'pnpm|bun|deno|jsr': ['publish ~--dry-run'],
+    yarn: ['publish', 'npm publish'],
+    'lerna|changeset|flit|hatch|vsce|ovsx': ['publish'],
+    'semantic-release': ['~--dry-run|-d'],
+    np: ['~--preview'],
+    'release-it': ['~--dry-run|-d'],
+    twine: ['upload'],
+    'uv|poetry': ['publish ~--dry-run'],
+    cargo: ['publish ~--dry-run|-n'],
+    gem: ['push'],
+    rake: ['release'],
+    dotnet: ['nuget push'],
+    nuget: ['push'],
+    'mvn|mvnw': ['** deploy|deploy:*|release:perform'],
+    'gradle|gradlew': ['** publish|*:publish|publishplugins|publishtomavencentral|publishandreleasetomavencentral|publishallpublicationsto* ~--dry-run|-m'],
+    'docker|podman|nerdctl': ['push', 'image|manifest|compose push', 'buildx build|bake --push', 'build --push'],
+    'docker-compose|podman-compose': ['push'],
+    helm: ['push'],
+    gh: ['release create ~--draft|-d', 'release upload'],
+  },
+  spend_money: {
+    stripe: ['charges create|capture', 'payment_intents create|confirm|capture', 'transfers|payouts|refunds|topups|payment_links create', 'subscriptions create|update|resume', 'invoices create|pay|finalize_invoice|send_invoice', 'checkout sessions create'],
+    vercel: ['domains buy'],
+    gcloud: ['domains registrations register', 'compute instances create'],
+    aws: ['route53domains register-domain', 'ec2 run-instances ~--dry-run'],
+  },
+  delete_data: {
+    aws: ['s3 rb --force', 's3 rm ~--dryrun', 's3 sync --delete ~--dryrun', 's3api delete-bucket|delete-object|delete-objects', 'rds delete-db-instance|delete-db-cluster', 'dynamodb delete-table'],
+    gcloud: ['sql instances|databases delete', 'storage rm', 'storage buckets delete'],
+    gsutil: ['rm'],
+    supabase: ['db reset'],
+    prisma: ['migrate reset', 'db push --force-reset'],
+    'rails|rake': ['db:drop|db:drop:all|db:reset|db:migrate:reset|db:truncate_all|db:purge'],
+    python: ['*manage.py flush'],
+    'manage.py|django-admin': ['flush'],
+    'docker|podman|nerdctl': ['volume rm|prune', 'compose down -v|--volumes', 'system prune --volumes'],
+    'docker-compose|podman-compose': ['down -v|--volumes'],
+    wrangler: ['d1 delete', 'r2 bucket|object delete', 'kv namespace|key|bulk delete'],
+    gh: ['repo delete'],
+    heroku: ['pg:reset'],
+    dropdb: ['*'],
+    'mysqladmin|mariadb-admin': ['drop'],
+    'redis-cli|valkey-cli': ['flushall|flushdb'],
+  },
+};
+const readActionRow = (text) => {
+  const row = { words: [], next: null, needs: [], without: [], tries: [] };
+  for (const part of text.split(' ').filter(Boolean)) {
+    const names = part.replace(/^[!~]/, '').split('|');
+    if (part[0] === '~') row.tries.push(...names);
+    else if (part[0] === '!' && names[0][0] === '-') row.without.push(...names);
+    else if (part[0] === '!') row.next = names;
+    else if (part[0] === '-') row.needs.push(names);
+    else row.words.push(names);
+  }
+  return row;
+};
+const actionRows = Object.fromEntries(Object.entries(ACTION_COMMANDS).map(([action, table]) => {
+  const made = byProgram(table);
+  return [action, lazily(() => new Map(Array.from(made(), ([program, rows]) => [program, rows.map(readActionRow)])))];
+}));
+
+const isOneOf = (word, names) => word !== undefined && names.some((name) => (name.includes('*') ? fitsPattern(name, word) : name === word.toLowerCase()));
+const hasFlag = (flags, names) => names.some((name) => {
+  const [flag, value] = name.split('=');
+  return flags.some(([said, given]) => said === flag && (value === undefined ? !/^(?:false|0|no)$/i.test(given ?? '') : String(given).toLowerCase() === value));
+});
+// The last word on it counts: --dry-run --no-dry-run is a real run, and so are --dry-run=false and --dry-run=none.
+const isTry = (flags, tries) => {
+  let on = false;
+  for (const [flag, given, how] of flags) {
+    if (how === 'value') continue;
+    if (tries.includes(flag)) on = given === null || /^(?:|true|1|yes|client|server)$/i.test(given);
+    else if (flag.startsWith('--no-') && tries.includes(`--${flag.slice(5)}`)) on = false;
+  }
+  return on;
+};
+function rowFits(row, { plain, flags }) {
+  let at = 0;
+  let anywhere = false;
+  for (const names of row.words) {
+    if (names[0] === '**') {
+      anywhere = true;
+      continue;
+    }
+    if (anywhere) at = Math.max(at, plain.findIndex((word, i) => i >= at && isOneOf(word, names)));
+    if (!isOneOf(plain[at], names)) return false;
+    at += 1;
+    anywhere = false;
+  }
+  return !(row.next && isOneOf(plain[at], row.next))
+    && row.needs.every((names) => hasFlag(flags, names))
+    && !hasFlag(flags, row.without)
+    && !isTry(flags, row.tries);
+}
+// --help, and `aws … help`: the program only says how it is used.
+const asksForHelp = ({ program, args }) => {
+  const { plain, flags } = args();
+  const help = wordSet(programSpec(program).help || ACTION_HELP);
+  return flags.some(([flag, given, how]) => help.has(flag) && given === null && how === undefined) || (program === 'aws' && plain[plain.length - 1] === 'help');
+};
+
+// ---- Addresses ---------------------------------------------------------------------------------------------------------------
+// They count for a call that sends something, made by curl, wget, http, xh, gh api, stripe post, or a one-line program of node or python.
+// Written as host and path without the query. ? at the front: there a GET sends too, when it has a query. Words behind the address: one of
+// them has to stand in what is sent.
+const GITHUB_POSTS = ['issues', 'issues/*/comments', 'pulls', 'pulls/*/comments', 'pulls/*/comments/*/replies', 'pulls/*/reviews', 'releases', 'discussions', 'commits/*/comments'].map((path) => `api.github.com/repos/*/${path}`);
+const ACTION_ADDRESSES = {
+  send_email: ['api.resend.com/emails', 'api.resend.com/emails/batch', 'api.sendgrid.com/v3/mail/send', 'api.postmarkapp.com/email', 'api.postmarkapp.com/email/*', 'api.mailgun.net/v3/*/messages*', 'api.eu.mailgun.net/v3/*/messages*', '*.googleapis.com/gmail/v1/users/*/messages/send', '*.googleapis.com/gmail/v1/users/*/drafts/send', 'graph.microsoft.com/*/sendmail', 'email.*.amazonaws.com action=send', 'email.*.amazonaws.com/v2/email/outbound-*'],
+  send_message: ['hooks.slack.com/services/*', 'hooks.slack.com/workflows/*', 'hooks.slack.com/triggers/*', '?slack.com/api/chat.postmessage', '?slack.com/api/chat.postephemeral', '?slack.com/api/chat.schedulemessage', 'slack.com/api/files.upload', 'slack.com/api/files.completeuploadexternal', 'discord.com/api/webhooks/*', 'discordapp.com/api/webhooks/*', 'discord.com/api/*channels/*/messages', '?api.telegram.org/bot*/send*', '*.webhook.office.com/webhookb2/*', 'outlook.office.com/webhook/*', 'chat.googleapis.com/v1/spaces/*/messages', 'api.twilio.com/2010-04-01/accounts/*/messages*'],
+  post_public: ['api.x.com/2/tweets', 'api.twitter.com/2/tweets', 'api.linkedin.com/rest/posts', 'api.linkedin.com/v2/posts', 'api.linkedin.com/v2/ugcposts', 'api.linkedin.com/v2/shares', '*/xrpc/com.atproto.repo.createrecord', '*/api/v1/statuses', ...GITHUB_POSTS, 'api.github.com/gists', 'api.github.com/user/repos', 'api.github.com/orgs/*/repos', 'api.github.com/graphql addcomment|createissue|createpullrequest|addpullrequestreview|submitpullrequestreview|creatediscussion|adddiscussioncomment|createrepository'],
+  publish_package: ['registry.npmjs.org/*', 'upload.pypi.org/legacy', 'api.github.com/repos/*/releases', 'uploads.github.com/repos/*/releases/*/assets'],
+  spend_money: ['charges', 'payment_intents', 'transfers', 'payouts', 'refunds', 'topups', 'payment_links', 'subscriptions', 'invoices', 'checkout/sessions'].map((path) => `api.stripe.com/v1/${path}*`),
+};
+// Host and path of an address, and whether it has a query.
+function placeOfAddress(text) {
+  const scheme = text.slice(0, 12).indexOf('://');
+  const whole = scheme === -1 ? text : text.slice(scheme + 3);
+  const cut = whole.search(/[?#]/);
+  const said = cut === -1 ? whole : whole.slice(0, cut);
+  const slash = said.indexOf('/');
+  const host = slash === -1 ? said : said.slice(0, slash);
+  let end = said.length;
+  while (slash !== -1 && end > slash && said[end - 1] === '/') end -= 1;
+  return { place: `${host.slice(host.lastIndexOf('@') + 1).split(':', 1)[0]}${slash === -1 ? '' : said.slice(slash, end)}`.toLowerCase(), query: cut !== -1 && whole[cut] === '?' };
+}
+const sendsBy = (method) => !/^(?:GET|HEAD|OPTIONS)$/i.test(method);
+// What a command asks of the web: the addresses, whether it sends something there, and what.
+function requestOf({ program, words, args, code, handed }) {
+  const valuesOf = (flags, names) => flags.filter(([flag]) => names.includes(flag)).map(([, given]) => given || '');
+  if (code().length > 0) {
+    const text = code().join('\n');
+    return {
+      places: Array.from(text.matchAll(/https?:\/\/[^\s'"`)\\<>]+/gi), (m) => m[0]),
+      sends: /\bmethod\s{0,9}[:=]\s{0,9}['"`](?:POST|PUT|PATCH|DELETE)\b|\.(?:post|put|patch|delete)\s{0,9}\(|\b(?:data|json|files|body)\s{0,9}[:=]/i.test(text),
+      body: text,
+    };
+  }
+  if (program === 'curl') {
+    const { plain, flags } = args();
+    const body = flags.filter(([flag, given]) => given !== null && /^(?:-d|--data(?:-[a-z]+)?|--json|-F|--form(?:-string)?|-T|--upload-file)$/.test(flag));
+    const method = valuesOf(flags, ['-X', '--request']).pop();
+    const asks = flags.some(([flag]) => /^(?:-G|--get|-I|--head)$/.test(flag));
+    return { places: [...plain, ...valuesOf(flags, ['--url'])], sends: method === undefined ? body.length > 0 && !asks : sendsBy(method), body: body.map(([, given]) => given).join('\n'), mail: flags.some(([flag]) => flag === '--mail-rcpt') };
+  }
+  if (program === 'wget') {
+    const { plain, flags } = args();
+    const body = valuesOf(flags, ['--post-data', '--post-file', '--body-data', '--body-file']);
+    const method = valuesOf(flags, ['--method']).pop();
+    return { places: plain, sends: method === undefined ? body.length > 0 : sendsBy(method), body: body.join('\n') };
+  }
+  if (/^(?:https?|xhs?)$/.test(program)) {
+    const { plain, flags } = args();
+    const method = plain[1] !== undefined && /^[a-z]+$/i.test(plain[0]) ? plain[0] : undefined;
+    const items = plain.slice(method === undefined ? 1 : 2);
+    const body = [...items.filter((item) => /^[^:=@]+(?::=|=(?!=)|@)/.test(item)), ...valuesOf(flags, ['--raw'])];
+    return { places: [plain[method === undefined ? 0 : 1] || ''], sends: method === undefined ? body.length > 0 || Boolean(handed()) : sendsBy(method), body: body.join('\n') };
+  }
+  if (program === 'gh' && args().plain[0] === 'api') {
+    const { plain, flags } = argumentsOf(words, { takes: '-X --method -f --raw-field -F --field --input -H --header --hostname -q --jq -t --template -p --preview --cache' });
+    const body = valuesOf(flags, ['-f', '--raw-field', '-F', '--field', '--input']);
+    const method = valuesOf(flags, ['-X', '--method']).pop();
+    return { places: [`api.github.com/${(plain[1] || '').replace(/^\//, '')}`], sends: method === undefined ? body.length > 0 : sendsBy(method), body: body.join('\n') };
+  }
+  if (program === 'stripe' && args().plain[0] === 'post') return { places: [`api.stripe.com/${(args().plain[1] || '').replace(/^\//, '')}`], sends: true, body: '' };
+  return null;
+}
+function sendsTo(action, it) {
+  const request = ACTION_ADDRESSES[action] && it.request();
+  if (!request) return false;
+  if (action === 'send_email' && (request.mail || (request.sends && request.places.some((place) => /^smtps?:\/\//i.test(place))))) return true;
+  const places = request.places.filter((text) => text.includes('/')).map(placeOfAddress).filter(({ query }) => request.sends || query);
+  return ACTION_ADDRESSES[action].some((one) => {
+    const [address, needs] = one.split(' ');
+    return places.some(({ place }) => (request.sends || one[0] === '?')
+      && fitsPattern(address.replace(/^\?/, ''), place)
+      && (!needs || needs.split('|').some((word) => request.body.toLowerCase().includes(word))));
+  });
+}
+
+// ---- SQL ---------------------------------------------------------------------------------------------------------------------
+// The database programs and where their SQL stands: in the value of a flag, in the plain words (`words`: behind so many of them), or in
+// what they are handed. `by`: their own words before it.
+const ACTION_SQL_CLIENTS = {
+  psql: { flags: '-c --command' },
+  'mysql|mariadb': { flags: '-e --execute', mysql: true },
+  sqlite3: { flags: '-cmd', words: 1 },
+  duckdb: { flags: '-c -s -cmd', words: 1 },
+  sqlcmd: { flags: '-Q -q --query --initial-query' },
+  'clickhouse-client|clickhouse': { flags: '-q --query' },
+  cockroach: { by: 'sql', flags: '-e --execute' },
+  bq: { by: 'query', words: 0 },
+  snowsql: { flags: '-q --query' },
+  wrangler: { by: 'd1 execute', flags: '--command' },
+  supabase: { by: 'db query', words: 0 },
+  heroku: { by: 'pg:psql', flags: '-c --command' },
+  prisma: { by: 'db execute' },
+};
+const actionSqlClients = byProgram(ACTION_SQL_CLIENTS);
+// Whether one statement takes data away. Its quoted text is gone, and there is one space between two words.
+const destroysBySql = (said) => {
+  if (/^DELETE ["[\w]/i.test(said)) {
+    const at = said.search(/ WHERE\b/i);
+    const keeps = at === -1 ? 'true' : said.slice(at + 6, at + 206).replace(/[() ]/g, '').toLowerCase();
+    return /^(?:true|1|([\w']+)=\1)$/.test(keeps); // WHERE 1=1 holds nothing back
+  }
+  if (/^ALTER TABLE /i.test(said)) return /\bDROP (?!NOT NULL|DEFAULT)/i.test(said);
+  return /^(?:DROP|TRUNCATE(?: TABLE)?) ["[\w]/i.test(said);
+};
+/**
+ * The first statement of a SQL text that takes data away, or ''. Counted are DROP, TRUNCATE, DELETE without a WHERE that holds anything back,
+ * and ALTER TABLE … DROP. A statement has to begin with it: comments are left out and quoted text is not read.
+ */
+function destroyingSql(sql, mysql = false) {
+  let said = []; // the statement so far, its quoted text as '' and a name in quotes as x
+  let from = -1; // where it begins
+  const add = (text, at) => {
+    if (from === -1 && text !== ' ') from = at;
+    if (from !== -1) said.push(text);
+  };
+  const behind = (mark, at) => { // where what this opens ends; without an end, where the text ends
+    const end = sql.indexOf(mark, at);
+    return end === -1 ? sql.length : end + mark.length;
+  };
+  for (let i = 0; i <= sql.length; i += 1) {
+    const ch = sql[i];
+    const go = ch === '\n' ? /^\n\s{0,9}GO\s{0,9}(?=\n|$)/i.exec(sql.slice(i, i + 24)) : null; // the end of a batch in SQL Server's tools
+    const dollar = ch === '$' ? /^\$(?:[A-Za-z_]\w{0,40})?\$/.exec(sql.slice(i, i + 50)) : null;
+    if (ch === undefined || ch === ';' || go) {
+      if (from !== -1 && destroysBySql(said.join('').replace(/\s+/g, ' ').trim())) return sql.slice(from, i).replace(/\s+/g, ' ').trim();
+      said = [];
+      from = -1;
+      if (go) i += go[0].length - 1;
+    } else if (/\s/.test(ch)) {
+      add(' ', i);
+    } else if (sql.startsWith('--', i) || (mysql && ch === '#') || (from === -1 && (ch === '\\' || ch === '.'))) { // a comment; \c app and .headers on are lines of their own
+      const end = sql.indexOf('\n', i);
+      i = (end === -1 ? sql.length : end) - 1;
+      add(' ', i);
+    } else if (sql.startsWith('/*', i)) {
+      i = behind('*/', i + 2) - 1;
+      add(' ', i);
+    } else if (dollar) {
+      add("''", i);
+      i = behind(dollar[0], i + dollar[0].length) - 1;
+    } else if (ch === "'" || ch === '"' || ch === '`') {
+      add(ch === "'" ? "''" : 'x', i);
+      let end = i + 1;
+      while (end < sql.length && (sql[end] !== ch || sql[end + 1] === ch)) end += sql[end] === ch || (mysql && sql[end] === '\\') ? 2 : 1;
+      i = Math.min(end, sql.length - 1);
+    } else {
+      add(ch, i);
+    }
+  }
+  return '';
+}
+// What a command does to data by SQL, in MongoDB's or in Redis's own language: how it is named in the answer, or ''.
+function destroysData(it) {
+  const { program, args, line, handed } = it;
+  const handedOn = (said) => `${said.replace(/\s+/g, ' ').slice(0, 80)} | ${program}`;
+  const client = actionSqlClients().get(program);
+  if (client) {
+    const { plain, flags } = args();
+    const by = client.by ? client.by.split(' ') : [];
+    if (asksForHelp(it) || by.some((word, i) => plain[i] !== word)) return '';
+    const given = flags.filter(([flag, , how]) => how !== 'value' && wordSet(client.flags).has(flag)).map(([, value]) => value || '');
+    if (client.words !== undefined) given.push(...plain.slice(by.length + client.words, by.length + client.words + 50));
+    if (given.some((sql) => destroyingSql(sql, client.mysql))) return line();
+    const said = destroyingSql(handed() || '', client.mysql);
+    return said && handedOn(said);
+  }
+  if (/^mongo(?:sh)?$/.test(program)) {
+    const gone = (code) => /\.(?:dropDatabase|drop)\s{0,9}\(|\.(?:deleteMany|remove)\s{0,9}\(\s{0,9}(?:\{\s{0,9}\}\s{0,9})?[,)]/.test(code);
+    if (args().flags.some(([flag, value]) => flag === '--eval' && gone(value || ''))) return line();
+    return gone(handed() || '') ? handedOn(handed()) : '';
+  }
+  if (/^(?:redis|valkey)-cli$/.test(program)) {
+    const said = (handed() || '').split('\n').find((one) => /^flush(?:all|db)\b/i.test(one.trim()));
+    return said ? handedOn(said.trim()) : '';
+  }
+  // DROP TABLE users as a command of its own: typed into a database client that is open.
+  return /^(?:drop|alter|delete|truncate)$/.test(program)
+    && /^(?:drop (?:table|database|schema|view|materialized|index|user|role|keyspace|collection)|alter table|delete from|truncate table) /i.test(line())
+    && destroyingSql(line()) ? line() : '';
+}
+
+// A mail that a one-line program sends, or a script that is named after it.
+function sendsMailItself({ program, words, args, code }) {
+  if (code().some((text) => /\bsmtplib\b/.test(text) && /\.send(?:mail|_message)\s{0,9}\(/.test(text))) return true;
+  const isRun = INTERPRETER_RE.test(program) || SHELL_RE.test(program);
+  if (!isRun && !program.includes('draft')) return false;
+  const plain = args().plain.filter((word) => word !== 'run');
+  const name = lastPart(isRun ? plain[0] || '' : words[0].text).toLowerCase();
+  return /^send[-_]drafts?(?:\.|$)/.test(name)
+    || (/^gmail[-_.]?drafts?(?:\.|$)/.test(name) && (plain.includes('send') || args().flags.some(([flag]) => flag === '--send')));
+}
+
+// Whether a command writes into .git or .claude: by a redirect, or with a path there in a program that does more than look.
+const SETTINGS_FOLDER_RE = /(?:^|[\\/=])\.(?:git|claude)(?:[\\/]|$)/i;
+const ONLY_READS_RE = /^(?:cat|bat|head|tail|less|more|[ef]?grep|rg|ag|wc|diff|cmp|cd|pushd|echo|printf|jq|yq|sort|uniq|cut|awk|source|\.)$/;
+const writesIntoSettings = ({ program, words, to }) => to.some((word) => SETTINGS_FOLDER_RE.test(word.text.slice(0, 4000)))
+  || ((program === 'mkdir' || !(ONLY_READS_RE.test(program) || NAMES_ONLY_RE.test(program))) && words.some((word, i) => i > 0 && SETTINGS_FOLDER_RE.test(word.text.slice(0, 4000))));
+
+// How the answer names this command when it does what the action is about, or ''.
+function commandActs(action, it) {
+  const rows = actionRows[action]().get(it.key);
+  if (rows && !asksForHelp(it) && rows.some((row) => rowFits(row, it.args()))) return it.line();
+  if (sendsTo(action, it) || (action === 'send_email' && sendsMailItself(it))) return it.line();
+  return action === 'delete_data' ? destroysData(it) : '';
+}
+
+// ---- Which tools count -------------------------------------------------------------------------------------------------------
+// A tool is known by the words of its name: sendEmail, send-email and SEND_EMAIL are one. The first verb decides: a tool that gets, lists
+// or searches does nothing, and neither does one whose name ends in status, logs or reader, or a draft that is not being sent. Then a rule
+// needs its verb and, where it names them, one of its nouns and a place it works at.
+
+const ACTION_READS = 'get list read retrieve search find fetch view describe check status show inspect lookup count query preview plan diff validate verify explain analyze analyse browse download watch';
+const ACTION_READS_LAST = 'get list read retrieve search find fetch view describe check show query lookup plan diff'; // issue_read, charge_list
+const ACTION_VERBS = 'create add update edit set delete remove save mark move copy archive trash label cancel close open merge assign enable disable start stop run execute generate import upload push publish submit approve reject apply install uninstall upgrade rollback rollout restart scale drop truncate wipe reset destroy purge flush clear empty erase buy purchase register renew pay confirm capture finalize send deliver forward write patch modify respond sync connect invite subscribe unsubscribe redeploy trigger promote launch wire process spend topup up replace rename restore resume pause link unlink attach detach convert translate format lint parse login logout like unlike pin unpin star unstar follow unfollow react bookmark vote mute join leave kick ban fork clone rebase track toggle resolve complete prepare make';
+// Words that are a verb at the front of a name and a noun behind another verb: post_message, get_post.
+const ACTION_DUALS = 'post reply comment tweet message release deploy charge transfer refund invoice draft share schedule dm text review request issue order report broadcast';
+const ACTION_SMALL = 'mcp server tool tools api a an the to of for in on at by with from my this that new user users me existing saved approved';
+// Where a tool works, by the words of its server and its name. The words behind the | have other meanings too, so they count only as the
+// server or at the front of the name.
+const ACTION_PLACES = {
+  mail: 'gmail outlook mail mails email emails resend sendgrid postmark mailgun mailchimp brevo ses smtp imap',
+  chat: 'slack discord telegram whatsapp mattermost twilio sms mms|teams signal matrix chat',
+  social: 'twitter tweet tweets linkedin reddit bluesky bsky mastodon instagram tiktok youtube facebook hackernews producthunt|x threads',
+  code: 'github gitlab gitea codeberg forgejo bitbucket',
+  cluster: 'kubectl kubernetes k8s openshift helm',
+  infrastructure: 'terraform tofu opentofu pulumi cdk cloudformation',
+  hosting: 'vercel netlify cloudflare wrangler flyctl railway heroku firebase amplify serverless|fly render sam',
+  store: 's3 r2 gcs firestore dynamodb mongodb redis storage',
+  money: 'stripe paypal braintree adyen coinbase mercury billing payment payments razorpay paddle lemonsqueezy|wise square',
+};
+const ACTION_DATA = 'database databases db table tables collection collections bucket buckets branch branches project projects repository repositories repo repos record records row rows many schema schemas data dataset datasets keyspace namespace namespaces volume volumes';
+// `at`: the places, where `alone` is a name that says no place and has no other word in it. `words`: any of them in the name is enough.
+const ACTION_TOOLS = {
+  send_email: [
+    { at: 'mail', verbs: 'send deliver reply forward' },
+    { verbs: 'send deliver', nouns: 'draft drafts', away: 'chat' },
+  ],
+  send_message: [
+    { at: 'chat', verbs: 'send post reply broadcast dm text forward' },
+    { at: 'chat', verbs: 'schedule add create', nouns: 'message messages reply' },
+    { verbs: 'send post broadcast', nouns: 'message messages sms dm dms chat', away: 'mail' },
+  ],
+  post_public: [
+    { at: 'social', verbs: 'post tweet publish submit reply comment share create send', not: 'dm dms message messages' },
+    { at: 'social', verbs: 'upload', nouns: 'video videos' },
+    { at: 'code', verbs: 'create write submit open post publish', nouns: 'issue issues pull pr merge mr review reviews comment comments note notes gist gists release releases repository repositories repo discussion discussions snippet reply', not: 'branch label labels milestone webhook hook project link sub' },
+    { at: 'code', verbs: 'add', nouns: 'comment comments reply review note' },
+    { at: 'code', verbs: 'reply comment' },
+    { at: 'alone', verbs: 'create write submit open post publish add reply comment', nouns: 'issue pull pr discussion release gist repository' },
+    { verbs: 'post', nouns: 'public publicly' },
+  ],
+  deploy: [
+    { words: 'deploy redeploy', not: 'key keys token tokens' },
+    { verbs: 'create trigger start run promote rollback launch publish restart approve', nouns: 'deployment deployments' },
+    { at: 'cluster', verbs: 'apply create delete patch replace scale rollout install uninstall upgrade rollback restart set' },
+    { at: 'infrastructure', verbs: 'apply destroy up' },
+    { at: 'infrastructure', verbs: 'create update delete', nouns: 'stack stacks' },
+    { at: 'hosting', verbs: 'promote rollback rollout release upgrade apply up' },
+  ],
+  publish_package: [
+    { verbs: 'publish upload push release', nouns: 'npm pypi crates crate cargo gem gems rubygems nuget maven jsr twine package packages registry' },
+    { verbs: 'push publish', nouns: 'docker image images container' },
+    { verbs: 'publish', nouns: 'release' },
+    { at: 'code', verbs: 'create', nouns: 'release' },
+  ],
+  spend_money: [
+    { verbs: 'buy purchase' },
+    { verbs: 'register renew transfer', nouns: 'domain domains' },
+    { verbs: 'charge', nouns: 'customer customers card cards client user account payment invoice amount' },
+    { verbs: 'pay wire transfer send spend', nouns: 'money payment payments payout funds invoice payroll' },
+    { verbs: 'wire', nouns: 'transfer' },
+    { verbs: 'refund', nouns: 'order payment charge customer transaction invoice purchase' },
+    { verbs: 'create issue process capture confirm finalize', nouns: 'refund payment payout charge', not: 'method methods form page terms' },
+    { at: 'money', verbs: 'create finalize confirm capture pay send update issue process', nouns: 'refund invoice payment payout transfer charge subscription', not: 'method methods' },
+    { at: 'money', verbs: 'charge confirm transfer subscribe upgrade topup pay wire refund' },
+  ],
+  delete_data: [
+    { verbs: 'delete drop truncate wipe reset destroy purge erase clear empty', nouns: ACTION_DATA },
+    { verbs: 'remove', nouns: 'database databases table tables collection collections bucket buckets volume volumes' },
+    { at: 'store', verbs: 'delete remove', nouns: 'object objects document documents item items key keys blob blobs' },
+    { verbs: 'flush', nouns: 'all db database databases' },
+    { words: 'flushall flushdb' },
+  ],
+};
+
+const placeWords = (place) => ACTION_PLACES[place].split('|');
+const isPlaceWord = lazily(() => new Set(Object.keys(ACTION_PLACES).flatMap(placeWords).join(' ').split(' ')));
+const toolNameWords = (name) => name.slice(0, 400)
+  .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+  .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+  .toLowerCase()
+  .split(/[^a-z0-9]+/)
+  .flatMap((word) => (word === 'sendmail' ? ['send', 'mail'] : word ? [word] : []));
+const ordinaryFront = (words) => words.findIndex((word) => !isPlaceWord().has(word) && !wordSet(ACTION_SMALL).has(word));
+const toolVerb = (words) => {
+  const front = ordinaryFront(words);
+  const verb = words.findIndex((word) => wordSet(ACTION_READS).has(word) || wordSet(ACTION_VERBS).has(word));
+  if (front !== -1 && wordSet(ACTION_DUALS).has(words[front])) {
+    // post_delete and charge_list: the verb stands behind what it is about. post_update and post_status post one.
+    const isBehind = verb > front && (verb === front + 1 || verb === words.length - 1) && !(words[front] === 'post' && /^(?:update|status)$/.test(words[verb]));
+    if (verb === -1 || (verb > front && !isBehind)) return words[front];
+  }
+  return verb === -1 ? words.find((word) => wordSet(ACTION_DUALS).has(word)) || '' : words[verb];
+};
+// A draft that is made, changed or read. send_draft, drafts_send and send_email_draft send one; send_message_draft makes one.
+const isDraftOnly = (words) => {
+  const ordinary = words.filter((word) => !isPlaceWord().has(word) && !wordSet(ACTION_SMALL).has(word));
+  const at = ordinary.findIndex((word) => /^drafts?$/.test(word));
+  return at !== -1 && ![ordinary[at - 1], ordinary[at + 1]].some((word) => /^(?:send|deliver|publish|submit)$/.test(word));
+};
+
+/** The words of a tool's name and of its server, and the parts of the name that do something: get_and_delete_rows has one. */
+function readToolName(name, serverHint = '') {
+  const mcp = /^mcp__(.*?)__([\s\S]+)$/.exec(name);
+  const words = toolNameWords(mcp ? mcp[2] : name);
+  const server = [...toolNameWords(mcp ? mcp[1] : ''), ...toolNameWords(serverHint)];
+  const tool = { words, server, all: [...server, ...words], parts: [] };
+  const isAt = (place) => {
+    const [sure, unsure] = placeWords(place);
+    return tool.all.some((word) => wordSet(sure).has(word)) || (unsure !== undefined && [...server, words[0]].some((word) => wordSet(unsure).has(word)));
+  };
+  tool.isAt = (place) => (place === 'alone' ? server.length === 0 && words.every((word) => [ACTION_SMALL, ACTION_READS, ACTION_VERBS, ACTION_DUALS, 'and or then pull pr gist repository discussion'].some((list) => wordSet(list).has(word))) : isAt(place));
+  let part = [];
+  for (const word of [...words, 'and']) {
+    if (!/^(?:and|or|then)$/.test(word)) {
+      part.push(word);
+      continue;
+    }
+    const verb = toolVerb(part);
+    const last = part[part.length - 1];
+    const reads = wordSet(ACTION_READS).has(verb)
+      || /^(?:logs?|reader)$/.test(last)
+      || (last === 'status' && !(tool.isAt('social') && /^(?:post|create|publish|update|submit|send)$/.test(verb))) // a status is a post there
+      || (part.length > 1 && wordSet(ACTION_READS_LAST).has(last) && !/^(?:to|a|the|on|in|from|for)$/.test(part[part.length - 2]));
+    if (part.length > 0 && !reads && !isDraftOnly(part)) tool.parts.push({ words: part, verb });
+    part = [];
+  }
+  return tool;
+}
+
+// Whether a tool does what an action is about, by its name.
+function toolActs(action, tool, args) {
+  if (action === 'post_public' && (args.private === true || /^(?:private|internal)$/i.test(args.visibility)) && tool.words.some((word) => /^repo/.test(word))) return false;
+  const holds = (list, words) => words.some((word) => wordSet(list).has(word));
+  return tool.parts.some((part) => ACTION_TOOLS[action].some((rule) => (!rule.at || rule.at.split(' ').some(tool.isAt))
+    && !(rule.away && tool.isAt(rule.away))
+    && (!rule.verbs || wordSet(rule.verbs).has(part.verb))
+    && (!rule.words || holds(rule.words, part.words))
+    && (!rule.nouns || holds(rule.nouns, tool.all))
+    && !(rule.not && holds(rule.not, tool.words))));
+}
+
+// Tools that run SQL take it as sql or statement, and the ones named below also as query. A search or a page of documentation that has
+// such a text in its question runs nothing.
+const ACTION_SQL_TOOLS = 'sql postgres postgresql pg mysql mariadb sqlite duckdb supabase neon bigquery clickhouse snowflake redshift mssql sqlserver cockroach cockroachdb planetscale turso libsql d1 athena trino databricks timescale database db execute';
+const ACTION_SQL_TALK = 'search docs doc documentation grep web browse help format lint validate parse explain generate translate convert';
+/** The first statement in a tool's arguments that takes data away, or ''. */
+function destroyingSqlIn(tool, args) {
+  if (tool.all.some((word) => wordSet(ACTION_SQL_TALK).has(word))) return '';
+  const keys = wordSet(`sql sqlquery sqlqueries sqlstatement sqlstatements statement statements${tool.all.some((word) => wordSet(ACTION_SQL_TOOLS).has(word)) ? ' query queries' : ''}`);
+  const found = [];
+  const look = (holder, depth) => {
+    for (const [key, value] of Object.entries(holder)) {
+      const isSql = keys.has(key.toLowerCase().replace(/[_-]/g, ''));
+      for (const one of Array.isArray(value) ? value.slice(0, 200) : [value]) {
+        if (typeof one === 'string' && isSql) found.push(one);
+        else if (one && typeof one === 'object' && !Array.isArray(one) && depth < 2) look(one, depth + 1);
       }
     }
-  }
-  return false;
-}
-
-function isDestructiveSqlStatement(text) {
-  if (typeof text !== 'string' || !text.trim()) return false;
-  const parsed = extractActionProgramAndWords(text);
-  if (
-    parsed.prog === 'grep' || parsed.prog === 'egrep' || parsed.prog === 'fgrep'
-    || parsed.prog === 'zgrep' || parsed.prog === 'rg' || parsed.prog === 'ack' || parsed.prog === 'ag'
-    || (parsed.prog === 'git' && /^(?:commit|log|grep|show|diff)$/i.test(parsed.positionals[0] || ''))
-  ) {
-    return false;
-  }
-  if (/\bDROP\s+(?:TABLE|DATABASE|SCHEMA|COLLECTION)\b/i.test(text)) return true;
-  if (/\bTRUNCATE\s+(?:TABLE\s+)?[A-Za-z0-9_."'`]/i.test(text)) return true;
-  const upper = text.toUpperCase();
-  let fromPos = 0;
-  while (fromPos < upper.length) {
-    const idx = upper.indexOf('DELETE', fromPos);
-    if (idx === -1) break;
-    fromPos = idx + 6;
-    if (idx > 0 && /[A-Z0-9_]/.test(upper[idx - 1])) continue;
-    const after = upper.slice(fromPos).trimStart();
-    if (!after.startsWith('FROM') || (after.length > 4 && /[A-Z0-9_]/.test(after[4]))) continue;
-    const semi = after.indexOf(';');
-    const nl = after.indexOf('\n');
-    let cut = after.length;
-    if (semi !== -1 && semi < cut) cut = semi;
-    if (nl !== -1 && nl < cut) cut = nl;
-    const stmt = after.slice(0, cut);
-    if (!/\bWHERE\b/.test(stmt)) return true;
-  }
-  return false;
-}
-
-function hasNonEmptyFieldValue(obj, keys) {
-  if (!obj || typeof obj !== 'object') return false;
-  for (const k of keys) {
-    const v = obj[k];
-    if (typeof v === 'string' && v.trim().length > 0) return true;
-    if (typeof v === 'number' && Number.isFinite(v)) return true;
-    if (typeof v === 'boolean') return true;
-    if (Array.isArray(v) && v.length > 0 && v.some((x) => (typeof x === 'string' ? x.trim().length > 0 : Boolean(x)))) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function splitToolWords(name) {
-  return String(name || '')
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-}
-
-function hasAnyWord(words, setOrList) {
-  for (const w of words) {
-    if (setOrList.has ? setOrList.has(w) : setOrList.includes(w)) return true;
-  }
-  return false;
-}
-
-const EMAIL_PROVIDERS = new Set(['gmail', 'outlook', 'mail', 'email', 'emails', 'mails', 'resend', 'sendgrid', 'postmark', 'mailgun', 'ses', 'smtp', 'imap']);
-const EMAIL_SEND_VERBS = new Set(['send', 'deliver', 'reply', 'forward']);
-const EMAIL_READ_OR_STAGE_VERBS = new Set(['create', 'save', 'update', 'edit', 'patch', 'delete', 'remove', 'trash', 'list', 'get', 'read', 'fetch', 'search', 'find', 'query', 'view', 'inspect']);
-
-const MSG_PROVIDERS = new Set(['slack', 'discord', 'teams', 'telegram', 'whatsapp', 'signal', 'mattermost', 'matrix', 'twilio', 'sms', 'mms', 'chat']);
-const MSG_SEND_VERBS = new Set(['post', 'send', 'reply', 'broadcast', 'dm', 'webhook']);
-
-const PUBLIC_PROVIDERS = new Set(['twitter', 'tweet', 'tweets', 'linkedin', 'reddit', 'bluesky', 'bsky', 'mastodon', 'threads', 'instagram', 'tiktok', 'youtube', 'facebook', 'hackernews', 'producthunt']);
-const PUBLIC_VERBS = new Set(['post', 'tweet', 'publish', 'submit', 'reply', 'comment', 'share', 'create']);
-
-const DEPLOY_PROVIDERS = new Set(['vercel', 'netlify', 'cloudflare', 'wrangler', 'fly', 'flyctl', 'railway', 'render', 'heroku', 'k8s', 'kubernetes', 'kubectl', 'helm', 'terraform', 'pulumi', 'cdk', 'sam', 'serverless']);
-const DEPLOY_VERBS = new Set(['deploy', 'apply', 'rollout', 'promote', 'upgrade']);
-
-const MONEY_PROVIDERS = new Set(['stripe', 'paypal', 'braintree', 'adyen', 'coinbase', 'wise', 'mercury', 'billing', 'payment', 'payments']);
-const MONEY_VERBS = new Set(['charge', 'confirm', 'transfer', 'payout', 'subscribe', 'subscription', 'upgrade', 'purchase', 'buy', 'topup', 'pay', 'wire', 'register']);
-
-function normalizeActionCommandInput(rawCmd) {
-  if (typeof rawCmd === 'string') return rawCmd.trim();
-  if (Array.isArray(rawCmd)) {
-    if (rawCmd.every((x) => typeof x === 'string')) {
-      return rawCmd
-        .map((w) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`))
-        .join(' ')
-        .trim();
-    }
-    return rawCmd
-      .map((x) => (typeof x === 'string' ? x : String(x?.command ?? x?.cmd ?? '')))
-      .filter(Boolean)
-      .join(' ; ')
-      .trim();
+  };
+  look(args, 0);
+  const isMysql = tool.all.some((word) => /^(?:mysql|mariadb)$/.test(word));
+  for (const sql of found) {
+    const said = destroyingSql(sql, isMysql);
+    if (said) return said;
   }
   return '';
 }
 
-function matchBuiltinActionPreset(actionName, toolName, toolArgs, segments, serverHint = '') {
-  const t = String(toolName || '');
-  const leaf = t.split(/__|\/|\./).pop() || t;
-  const leafLower = leaf.toLowerCase();
-  const words = splitToolWords(t);
-  const leafWords = splitToolWords(leaf);
-  const hintWords = serverHint ? splitToolWords(serverHint) : [];
-  const allWords = hintWords.length > 0 ? [...words, ...hintWords] : words;
-
-  if (actionName === 'send_email') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isStageOrRead = hasAnyWord(leafWords, EMAIL_READ_OR_STAGE_VERBS)
-        && !leafWords.includes('send')
-        && !leafWords.includes('deliver')
-        && !leafWords.includes('reply')
-        && !leafWords.includes('forward');
-      if (!isStageOrRead) {
-        if (
-          leafLower === 'send_email' || leafLower === 'send_mail' || leafLower === 'sendmail'
-          || leafLower === 'send_draft' || leafLower === 'draft_send' || leafLower === 'drafts_send'
-          || (hasAnyWord(allWords, EMAIL_PROVIDERS) && hasAnyWord(leafWords, EMAIL_SEND_VERBS))
-        ) {
-          return { matched: true, surface: 'tool' };
-        }
-      }
-    }
-    for (const seg of segments) {
-      const parsed = extractActionProgramAndWords(seg);
-      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
-      const p0 = (parsed.positionals[0] || '').toLowerCase();
-      const p1 = (parsed.positionals[1] || '').toLowerCase();
-      if (
-        parsed.prog === 'sendmail' || parsed.prog === 'msmtp' || parsed.prog === 'swaks' || parsed.prog === 'mailx'
-        || ((parsed.prog === 'mutt' || parsed.prog === 'neomutt' || parsed.prog === 'mail')
-          && (parsed.flags.includes('-s') || parsed.positionals.some((w) => w.includes('@') && w.indexOf('.', w.indexOf('@')) !== -1)))
-        || (parsed.prog === 'resend' && (p0 === 'email' || p0 === 'emails') && p1 === 'send')
-        || (parsed.prog === 'aws' && (p0 === 'ses' || p0 === 'sesv2') && p1.startsWith('send-'))
-        || /(?:api\.resend\.com\/emails\b|api\.sendgrid\.com\/v3\/mail\/send\b|api\.postmarkapp\.com\/email\b|api\.mailgun\.net\/v3\/[^/\s'"]+\/messages\b|gmail\.googleapis\.com\/gmail\/v1\/users\/[^/\s'"]+\/(?:messages|drafts)\/send\b|graph\.microsoft\.com\/[^/\s'"]+\/(?:me|users\/[^/\s'"]+)\/sendMail\b)/i.test(seg)
-        || (parsed.tokens.some((tk) => /gmail[-_./]?drafts?|send[-_]draft/i.test(tk.text))
-          && parsed.tokens.some((tk) => /^(?:send|--send)$/i.test(tk.text) || /^send[-_]draft/i.test(actionBaseName(tk.text))))
-      ) {
-        return { matched: true, surface: 'command' };
-      }
-    }
-    return { matched: false };
+// ---- Rules of a project's own ------------------------------------------------------------------------------------------------
+const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
+// A pattern of `commands` fits a whole command, in which quotes are off and words have one space between them. Without a * at its end it
+// fits with more words behind it too.
+const commandPattern = (pattern) => {
+  const said = oneLine(pattern);
+  const forms = Array.from(new Set([said, oneLine(said.replace(/["']/g, ''))])); // psql -c "DROP*"
+  return {
+    fits: (line) => forms.some((form) => fitsPattern(form, line) || (!form.endsWith('*') && fitsPattern(`${form} *`, line))),
+    isWhole: /[|;&<>]/.test(said), // curl * | sh
+  };
+};
+// How a command is written: as it stands, without VAR=, and with its program by its bare name.
+const commandLines = (it) => Array.from(new Set([lineOf(it.written), it.line(), oneLine(`${it.program} ${lineOf(it.words.slice(1))}`)]));
+/** The first command a list of patterns fits, or ''. A pattern with | ; & < or > in it is also compared with the whole line as it is written. */
+function commandOfPatterns(patterns, commands, texts) {
+  const made = patterns.map(commandPattern);
+  for (const it of commands) {
+    const lines = commandLines(it);
+    if (made.some((pattern) => lines.some(pattern.fits))) return it.line();
   }
+  const whole = made.some((pattern) => pattern.isWhole) ? texts.flatMap((text) => [oneLine(text), oneLine(text.replace(/["']/g, ''))]) : [];
+  return whole.find((line) => made.some((pattern) => pattern.isWhole && pattern.fits(line))) || '';
+}
+// A pattern of `tools` fits the whole name. A proxy sees the names of its one server alone, and so does an app, so there mcp__server__ at
+// the front of a pattern is left out. What is left of mcp__stripe__* would be any tool: that counts where the server is known to be stripe.
+function toolFits(pattern, name, host, serverHint) {
+  if (fitsPattern(pattern, name)) return true;
+  const front = /^mcp__(.+?)__(?=[\s\S])/.exec(pattern);
+  const isBare = name.startsWith('mcp__') ? !name.slice(5).includes('__') : ['', 'mcp-wrap', 'windsurf'].includes(host) && !ACTION_SHELL_TOOL_RE.test(name) && !(host === 'windsurf' && /^(?:Read|Write|Edit)$/.test(name));
+  if (!front || !isBare) return false;
+  const rest = pattern.slice(front[0].length);
+  if (/^[*?]+$/.test(rest) && !toolNameWords(front[1]).some((word) => toolNameWords(serverHint).includes(word))) return false;
+  return fitsPattern(rest, name.replace(/^mcp__/, ''));
+}
 
-  if (actionName === 'send_message') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isReadOrDraft = hasAnyWord(leafWords, ['get', 'list', 'read', 'search', 'find', 'fetch', 'history', 'channels', 'users', 'draft', 'drafts'])
-        && !leafWords.includes('send')
-        && !leafWords.includes('post');
-      const isEmailContext = hasAnyWord(allWords, EMAIL_PROVIDERS) && !hasAnyWord(allWords, MSG_PROVIDERS);
-      if (!isReadOrDraft && !isEmailContext) {
-        if (
-          leafLower === 'send_message' || leafLower === 'post_message' || leafLower === 'post_chat_message'
-          || leafLower === 'send_slack' || leafLower === 'post_slack' || leafLower === 'slack_post_message'
-          || leafLower === 'discord_send' || leafLower === 'send_discord' || leafLower === 'send_telegram'
-          || leafLower === 'send_sms' || leafLower === 'send_dm'
-          || (hasAnyWord(allWords, MSG_PROVIDERS) && (hasAnyWord(leafWords, MSG_SEND_VERBS) || leafLower === 'create_message'))
-        ) {
-          return { matched: true, surface: 'tool' };
-        }
-      }
-    }
-    for (const seg of segments) {
-      const parsed = extractActionProgramAndWords(seg);
-      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
-      const p0 = (parsed.positionals[0] || '').toLowerCase();
-      if (
-        (parsed.prog === 'twilio' && (p0 === 'api:core:messages:create' || p0 === 'messages:create'))
-        || /(?:hooks\.slack\.com\/services\/|slack\.com\/api\/chat\.postMessage\b|discord(?:app)?\.com\/api\/webhooks\/|api\.telegram\.org\/bot[^/\s'"]+\/sendMessage\b|api\.twilio\.com\/2010-04-01\/Accounts\/[^/\s'"]+\/Messages)/i.test(seg)
-      ) {
-        return { matched: true, surface: 'command' };
-      }
-    }
-    return { matched: false };
-  }
+// ---- What an answer says -----------------------------------------------------------------------------------------------------
+// The fields of a mail, in any spelling: toRecipients, to_recipients and ToRecipients are one.
+const MAIL_FIELDS = {
+  to: 'to torecipient torecipients toaddress toaddresses toemail toemails recipient recipients recipientemail recipientemails email emailaddress',
+  cc: 'cc ccrecipient ccrecipients ccaddress ccaddresses ccemail ccemails',
+  bcc: 'bcc bccrecipient bccrecipients bccaddress bccaddresses bccemail bccemails',
+  subject: 'subject subjectline emailsubject',
+  attachments: 'attachments attachment attachmentpath attachmentpaths file files filename filenames filepath filepaths',
+  body: 'body bodytext bodyhtml bodyplain text textbody plaintext html htmlbody htmlcontent content message messagebody emailbody markdown',
+};
+// Where a tool keeps its fields one level down: {"message": {"toRecipients": …}}.
+const FIELD_HOLDERS = 'input params parameters message draft email mail payload data request arguments args options';
+const plainKey = (key) => key.toLowerCase().replace(/[_-]/g, '');
+const isHolder = (key, value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && wordSet(FIELD_HOLDERS).has(plainKey(key));
+const isFilled = (value) => {
+  if (typeof value === 'string') return value.trim() !== '';
+  if (Array.isArray(value)) return value.some((one) => (typeof one === 'string' ? one.trim() !== '' : one !== null && one !== undefined));
+  return value && typeof value === 'object' ? Object.keys(value).length > 0 : typeof value === 'boolean' || Number.isFinite(value);
+};
+// Every field of a call that holds something, with those one level down.
+const filledFields = (args) => Object.entries(args).flatMap(([key, value]) => (isHolder(key, value) ? Object.entries(value) : [[key, value]])).filter(([, value]) => isFilled(value));
+const fieldText = (value) => {
+  const said = (one) => (one && typeof one === 'object' ? JSON.stringify(one) : String(one));
+  return Array.isArray(value) ? value.map(said).join(', ') : said(value);
+};
+// An attachment is known by its name, not by what it holds.
+const attachmentText = (value) => fieldText([].concat(value).map((one) => (one && typeof one === 'object' ? one.filename ?? one.fileName ?? one.name ?? one.path ?? one : one)));
+// A draft that was written before: its contents do not stand in the call, and fields beside its id may say something else than it does.
+const namesDraft = (args, toolName) => {
+  const isId = (value) => (typeof value === 'string' ? value.trim() !== '' : typeof value === 'number' || (Array.isArray(value) && value.some(isId)));
+  const inDraft = /draft/i.test(toolName);
+  const look = (holder, name) => Object.entries(holder).some(([key, value]) => {
+    const said = plainKey(key);
+    if (/^drafts?(?:ids?|uid|key)?$/.test(said) && isId(value)) return true;
+    return (inDraft || name === 'draft') && /^(?:id|messageid)$/.test(said) && isId(value);
+  });
+  return look(args, '') || Object.entries(args).some(([key, value]) => isHolder(key, value) && look(value, plainKey(key)));
+};
 
-  if (actionName === 'post_public') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isReadOrDraft = hasAnyWord(leafWords, ['get', 'list', 'read', 'search', 'find', 'fetch', 'draft', 'drafts'])
-        && !leafWords.includes('post')
-        && !leafWords.includes('publish')
-        && !leafWords.includes('tweet');
-      if (!isReadOrDraft) {
-        if (
-          leafLower === 'post_public' || leafLower === 'post_tweet' || leafLower === 'create_tweet'
-          || leafLower === 'send_tweet' || leafLower === 'add_issue_comment' || leafLower === 'create_issue_comment'
-          || leafLower === 'create_pull_request_review' || leafLower === 'create_release' || leafLower === 'create_discussion'
-          || (hasAnyWord(allWords, PUBLIC_PROVIDERS) && hasAnyWord(leafWords, PUBLIC_VERBS))
-        ) {
-          return { matched: true, surface: 'tool' };
-        }
-      }
-    }
-    for (const seg of segments) {
-      const parsed = extractActionProgramAndWords(seg);
-      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
-      const p0 = (parsed.positionals[0] || '').toLowerCase();
-      const p1 = (parsed.positionals[1] || '').toLowerCase();
-      if (
-        (parsed.prog === 'gh' && (((p0 === 'pr' || p0 === 'issue') && (p1 === 'comment' || p1 === 'create' || p1 === 'review')) || ((p0 === 'release' || p0 === 'discussion') && p1 === 'create')))
-        || (parsed.prog === 'glab' && (((p0 === 'mr' || p0 === 'issue') && (p1 === 'note' || p1 === 'comment' || p1 === 'create')) || (p0 === 'release' && p1 === 'create')))
-        || /(?:api\.twitter\.com\/2\/tweets\b|api\.x\.com\/2\/tweets\b|api\.linkedin\.com\/v2\/(?:ugcPosts|posts)\b|bsky\.social\/xrpc\/com\.atproto\.repo\.createRecord\b)/i.test(seg)
-      ) {
-        return { matched: true, surface: 'command' };
-      }
-    }
-    return { matched: false };
-  }
-
-  if (actionName === 'deploy') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isReadOrPlan = hasAnyWord(leafWords, ['get', 'list', 'read', 'status', 'check', 'log', 'logs', 'describe', 'inspect', 'plan', 'diff'])
-        && !leafWords.includes('deploy');
-      if (!isReadOrPlan) {
-        if (
-          leafLower === 'deploy' || leafWords[0] === 'deploy'
-          || (hasAnyWord(allWords, DEPLOY_PROVIDERS) && hasAnyWord(leafWords, DEPLOY_VERBS))
-        ) {
-          return { matched: true, surface: 'tool' };
-        }
-      }
-    }
-    for (const seg of segments) {
-      const parsed = extractActionProgramAndWords(seg);
-      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
-      const p0 = (parsed.positionals[0] || '').toLowerCase();
-      const p1 = (parsed.positionals[1] || '').toLowerCase();
-      if (
-        (parsed.prog === 'wrangler' && (p0 === 'deploy' || (p0 === 'pages' && p1 === 'deploy')))
-        || (parsed.prog === 'vercel' && (p0 === 'deploy' || parsed.flags.includes('--prod')))
-        || (parsed.prog === 'netlify' && p0 === 'deploy')
-        || ((parsed.prog === 'fly' || parsed.prog === 'flyctl') && p0 === 'deploy')
-        || (parsed.prog === 'railway' && (p0 === 'up' || p0 === 'deploy'))
-        || (parsed.prog === 'kubectl' && (p0 === 'apply' || p0 === 'delete' || p0 === 'replace' || p0 === 'patch' || (p0 === 'rollout' && p1 === 'restart')))
-        || (parsed.prog === 'helm' && (p0 === 'upgrade' || p0 === 'install' || p0 === 'uninstall' || p0 === 'rollback'))
-        || (parsed.prog === 'terraform' && (p0 === 'apply' || p0 === 'destroy'))
-        || (parsed.prog === 'pulumi' && (p0 === 'up' || p0 === 'destroy'))
-        || ((parsed.prog === 'cdk' || parsed.prog === 'sam' || parsed.prog === 'serverless' || parsed.prog === 'sls') && p0 === 'deploy')
-        || (parsed.prog === 'gcloud' && (p0 === 'run' || p0 === 'app' || p0 === 'functions') && p1 === 'deploy')
-        || parsed.tokens.some((tk) => tk.text.replace(/\\/g, '/').endsWith('scripts/deploy/production.sh'))
-      ) {
-        return { matched: true, surface: 'command' };
-      }
-    }
-    return { matched: false };
-  }
-
-  if (actionName === 'publish_package') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      if (
-        leafLower === 'publish_package' || leafLower === 'npm_publish' || leafLower === 'pypi_publish'
-        || leafLower === 'cargo_publish' || leafLower === 'gem_push' || leafLower === 'nuget_push'
-        || leafLower === 'release_publish'
-      ) {
-        return { matched: true, surface: 'tool' };
-      }
-    }
-    for (const seg of segments) {
-      const parsed = extractActionProgramAndWords(seg);
-      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
-      const p0 = (parsed.positionals[0] || '').toLowerCase();
-      const p1 = (parsed.positionals[1] || '').toLowerCase();
-      if (
-        ((parsed.prog === 'npm' || parsed.prog === 'pnpm' || parsed.prog === 'bun' || parsed.prog === 'poetry' || parsed.prog === 'uv' || parsed.prog === 'flit' || parsed.prog === 'hatch' || parsed.prog === 'cargo' || parsed.prog === 'vsce' || parsed.prog === 'ovsx') && p0 === 'publish')
-        || (parsed.prog === 'yarn' && (p0 === 'publish' || (p0 === 'npm' && p1 === 'publish')))
-        || (parsed.prog === 'twine' && p0 === 'upload')
-        || (parsed.prog === 'gem' && p0 === 'push')
-        || (parsed.prog === 'dotnet' && p0 === 'nuget' && p1 === 'push')
-        || (parsed.prog === 'mvn' && parsed.positionals.some((w) => w.toLowerCase() === 'deploy'))
-        || (parsed.prog === 'gh' && p0 === 'release' && p1 === 'create')
-      ) {
-        return { matched: true, surface: 'command' };
-      }
-    }
-    return { matched: false };
-  }
-
-  if (actionName === 'spend_money') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      const isRead = hasAnyWord(leafWords, ['get', 'list', 'read', 'retrieve', 'search', 'inspect', 'preview'])
-        && !hasAnyWord(leafWords, MONEY_VERBS);
-      if (!isRead) {
-        if (
-          leafLower === 'spend_money' || leafLower === 'charge_card' || leafLower === 'charge_customer'
-          || leafLower === 'send_payment' || leafLower === 'wire_transfer' || leafLower === 'buy_domain'
-          || leafLower === 'register_domain'
-          || (hasAnyWord(allWords, MONEY_PROVIDERS) && hasAnyWord(leafWords, MONEY_VERBS))
-        ) {
-          return { matched: true, surface: 'tool' };
-        }
-      }
-    }
-    for (const seg of segments) {
-      const parsed = extractActionProgramAndWords(seg);
-      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
-      const p0 = (parsed.positionals[0] || '').toLowerCase();
-      const p1 = (parsed.positionals[1] || '').toLowerCase();
-      if (
-        (parsed.prog === 'stripe'
-          && (p0 === 'charges' || p0 === 'payment_intents' || p0 === 'transfers' || p0 === 'payouts' || p0 === 'subscriptions' || p0 === 'invoices')
-          && (p1 === 'create' || p1 === 'pay' || p1 === 'confirm'))
-        || (/api\.stripe\.com\/v1\/(?:charges|payment_intents|transfers|payouts|subscriptions)\b/i.test(seg)
-          && parsed.tokens.some((tk) => tk.text === '-d' || tk.text === '-F' || tk.text === '--data' || tk.text === '--form' || tk.text === 'POST' || tk.text.toUpperCase() === '-XPOST'))
-      ) {
-        return { matched: true, surface: 'command' };
-      }
-    }
-    return { matched: false };
-  }
-
-  if (actionName === 'delete_data') {
-    if (t && !ACTION_SHELL_TOOL_RE.test(t)) {
-      if (
-        leafLower === 'delete_data' || leafLower === 'delete_database' || leafLower === 'drop_database'
-        || leafLower === 'drop_table' || leafLower === 'truncate_table' || leafLower === 'reset_database'
-        || leafLower === 'wipe_database' || leafLower === 'flush_all' || leafLower === 'flush_db'
-        || leafLower === 'delete_bucket' || leafLower === 'destroy_database' || leafWords[0] === 'purge'
-      ) {
-        return { matched: true, surface: 'tool' };
-      }
-      if (toolArgs && typeof toolArgs === 'object') {
-        for (const k of ['query', 'sql', 'statement']) {
-          if (typeof toolArgs[k] === 'string' && isDestructiveSqlStatement(toolArgs[k])) {
-            return { matched: true, surface: 'tool' };
-          }
-        }
-      }
-    }
-    for (const seg of segments) {
-      const parsed = extractActionProgramAndWords(seg);
-      if (parsedSegmentHasHonoredDryRun(parsed)) continue;
-      const p0 = (parsed.positionals[0] || '').toLowerCase();
-      const p1 = (parsed.positionals[1] || '').toLowerCase();
-      const p2 = (parsed.positionals[2] || '').toLowerCase();
-      const upperPos = parsed.positionals.map((w) => w.toUpperCase());
-      const lowerFlags = parsed.flags.map((f) => f.toLowerCase());
-      if (
-        isDestructiveSqlStatement(seg)
-        || (parsed.prog === 'redis-cli' && (upperPos.includes('FLUSHALL') || upperPos.includes('FLUSHDB')))
-        || (parsed.prog === 'aws' && p0 === 's3' && p1 === 'rb' && lowerFlags.includes('--force'))
-        || (parsed.prog === 'aws' && p0 === 's3' && p1 === 'rm' && lowerFlags.includes('--recursive'))
-        || (parsed.prog === 'supabase' && p0 === 'db' && p1 === 'reset' && lowerFlags.includes('--linked'))
-        || (parsed.prog === 'prisma' && p0 === 'migrate' && p1 === 'reset')
-        || (parsed.prog === 'dropdb' && p0.length > 0)
-        || (parsed.prog === 'gcloud' && p0 === 'sql' && p1 === 'instances' && p2 === 'delete')
-      ) {
-        return { matched: true, surface: 'command' };
-      }
-    }
-    return { matched: false };
-  }
-
-  return { matched: false };
+// The command lines a call holds, each to be read by itself: one text, the words of one command, or a list of commands.
+function commandTexts(raw, isList = false) {
+  if (typeof raw === 'string') return raw.trim() ? [raw] : [];
+  if (!Array.isArray(raw)) return [];
+  if (!isList && raw.every((one) => typeof one === 'string')) return raw.length > 0 ? [raw.map(quotedForShell).join(' ')] : [];
+  return raw.map((one) => (typeof one === 'string' ? one : String(one?.command ?? one?.cmd ?? ''))).filter((one) => one.trim());
 }
 
 /**
@@ -5074,30 +6080,40 @@ function evaluateActionGate(policy, input = {}) {
       effectiveArgs = outer;
     }
   } else if (typeof rawArgs === 'string') {
-    effectiveArgs = safeParseJsonObject(rawArgs) ?? { command: rawArgs };
+    effectiveArgs = safeParseJsonObject(rawArgs) ?? (ACTION_SHELL_TOOL_RE.test(rawTool) ? { command: rawArgs } : { input: rawArgs });
   } else if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
     effectiveArgs = rawArgs;
   }
 
-  let effectiveCommand = normalizeActionCommandInput(input.command);
-  if (!effectiveCommand && ACTION_SHELL_TOOL_RE.test(effectiveToolName)) {
-    const c = effectiveArgs.command
-      ?? effectiveArgs.CommandLine
-      ?? effectiveArgs.command_line
-      ?? effectiveArgs.cmd
-      ?? effectiveArgs.script
-      ?? (Array.isArray(effectiveArgs.commands)
-        ? effectiveArgs.commands.map((x) => (typeof x === 'string' ? x : String(x?.command ?? x?.cmd ?? ''))).filter(Boolean).join(' ; ')
-        : '');
-    effectiveCommand = normalizeActionCommandInput(c);
-  } else if (!effectiveCommand && /^(?:manage_task|send_command_input)$/.test(effectiveToolName)) {
-    const inp = effectiveArgs.Input ?? effectiveArgs.input;
-    if (typeof inp === 'string' && inp.trim()) effectiveCommand = inp.trim();
+  // What is run: given by the caller, or the command the tool takes. Text typed into a shell that is open counts too.
+  const typed = /^(?:manage_task|send_command_input)$/.test(effectiveToolName) ? effectiveArgs.Input ?? effectiveArgs.input : undefined;
+  let texts = commandTexts(input.command);
+  if (texts.length === 0) texts = commandTexts(input.commands, true);
+  if (texts.length === 0) texts = commandTexts(typed);
+  if (texts.length === 0) {
+    const held = ['command', 'CommandLine', 'command_line', 'cmd', 'script'].map((key) => effectiveArgs[key]).find((value) => value !== undefined && value !== null);
+    if (ACTION_SHELL_TOOL_RE.test(effectiveToolName)) texts = held === undefined ? commandTexts(effectiveArgs.commands, true) : commandTexts(held);
+    else if (typeof held === 'string' && !/patch|edit|replace/i.test(effectiveToolName)) texts = commandTexts(held); // a patch is text
   }
 
-  const segments = splitCommandSegmentsForActions(effectiveCommand);
-  const serverHint = typeof input.serverHint === 'string' ? input.serverHint.trim() : '';
+  const commands = [];
+  try {
+    for (const text of texts) readActionCommands(text, commands);
+  } catch (err) {
+    if (!err || !err.tooMuch) throw err;
+    return {
+      matched: true,
+      decision: 'deny',
+      action: Object.keys(actions)[0],
+      reasonCode: 'GUARDS_ACTION_UNREADABLE',
+      reason: 'GUARDS.md actions: this line holds too many commands inside one another to be read. Write it as separate commands.',
+    };
+  }
   const host = typeof input.host === 'string' ? input.host.trim().toLowerCase() : '';
+  // A shell does what its command says. Claude Code's own SendMessage goes to another agent, not to a person.
+  const hasNoName = !effectiveToolName || ACTION_SHELL_TOOL_RE.test(effectiveToolName) || (host === 'claude' && effectiveToolName === 'SendMessage');
+  const serverHint = typeof input.serverHint === 'string' ? input.serverHint : '';
+  const tool = hasNoName ? null : readToolName(effectiveToolName, serverHint);
   const nonInteractiveEnv = typeof process !== 'undefined'
     && process.env
     && (process.env.GUARDS_NON_INTERACTIVE === '1' || process.env.GUARDS_NON_INTERACTIVE === 'true');
@@ -5111,10 +6127,11 @@ function evaluateActionGate(policy, input = {}) {
   let bestReasonCode = null;
   let bestReason = null;
 
-  const secretScrubOpts = policyToScanOptions(policy, { onlySecrets: true });
-  const safePreview = (val) => {
-    const s = String(val ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
-    return redactOnePass(s, secretScrubOpts);
+  // A text as it may stand in an answer: on one line, keys taken out, at most 120 characters.
+  const scrub = policyToScanOptions(policy, { onlySecrets: true });
+  const safePreview = (text) => {
+    const said = redactOnePass(oneLine(String(text ?? '').slice(0, 4000).replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/g, ' ')), scrub);
+    return said.length > 120 ? `${said.slice(0, 119)}…` : said;
   };
 
   for (const [actionName, rawRule] of Object.entries(actions)) {
@@ -5122,80 +6139,90 @@ function evaluateActionGate(policy, input = {}) {
     const rule = toActionRuleObject(rawRule);
     let hit = false;
     let surface = 'tool';
+    let named = '';
 
     if (BUILTIN_ACTION_SET.has(actionName)) {
-      const m = matchBuiltinActionPreset(actionName, effectiveToolName, effectiveArgs, segments, serverHint);
-      if (m.matched) {
+      if (tool && toolActs(actionName, tool, effectiveArgs)) {
         hit = true;
-        surface = m.surface;
+      } else {
+        const sql = tool && actionName === 'delete_data' ? destroyingSqlIn(tool, effectiveArgs) : '';
+        for (const it of sql ? [] : commands) {
+          named = commandActs(actionName, it);
+          if (named) break;
+        }
+        if (named) surface = 'command';
+        if (sql) named = `${effectiveToolName}: ${sql}`;
+        hit = named !== '';
       }
     }
-    if (!hit && rule.tools.length > 0 && effectiveToolName) {
-      if (rule.tools.some((pat) => wildcardPatternToRegex(pat).test(effectiveToolName))) {
-        hit = true;
-        surface = 'tool';
-      }
-    }
-    if (!hit && rule.commands.length > 0 && effectiveCommand && segments.length > 0) {
-      const strippedFull = segments.join(' ; ');
-      if (
-        rule.commands.some((pat) => {
-          const re = wildcardPatternToRegex(pat);
-          return segments.some((seg) => re.test(seg)) || re.test(strippedFull);
-        })
-      ) {
-        hit = true;
-        surface = 'command';
-      }
+    if (!hit && effectiveToolName && rule.tools.some((pattern) => toolFits(pattern, effectiveToolName, host, serverHint))) hit = true;
+    if (!hit && rule.commands.length > 0) {
+      named = commandOfPatterns(rule.commands, commands, texts);
+      hit = named !== '';
+      if (hit) surface = 'command';
     }
     if (!hit) continue;
 
+    const call = `\`${safePreview(named || effectiveToolName || 'this call')}\``;
     let effDecision = rule.decision;
     let reasonCode = effDecision === 'deny' ? 'GUARDS_ACTION_DENIED' : 'GUARDS_ACTION_ASK';
-    let reason = effDecision === 'deny'
-      ? `GUARDS.md actions.${actionName} denied ${effectiveToolName || 'command'}.`
-      : `GUARDS.md actions.${actionName} requires human approval before ${effectiveToolName || 'command'}.`;
+    let reason = `GUARDS.md actions.${actionName} refused ${call}. Leave it to a person.`;
 
-    // Review-field safety rule for send_email: ask (any draftId reference is always denied to prevent decoy content)
-    if (actionName === 'send_email' && effDecision === 'ask' && surface === 'tool') {
-      const hasDraftRef = hasNonEmptyFieldValue(effectiveArgs, ['draftId', 'draft_id', 'draft'])
-        || (/(?:draft)/i.test(effectiveToolName) && hasNonEmptyFieldValue(effectiveArgs, ['id', 'messageId', 'message_id']));
-      const hasRecipient = hasNonEmptyFieldValue(effectiveArgs, ['to', 'recipient', 'recipients', 'toRecipients']);
-      const hasSubject = hasNonEmptyFieldValue(effectiveArgs, ['subject']);
-      const hasBody = hasNonEmptyFieldValue(effectiveArgs, ['body', 'text', 'html', 'content', 'plainText', 'bodyText']);
-      if (hasDraftRef) {
+    if (effDecision === 'ask') {
+      // What a person has to see before a yes: the fields of a mail, the fields the rule names, and that there are others.
+      const fields = surface === 'tool' ? filledFields(effectiveArgs) : [];
+      const shown = [];
+      const seen = new Set();
+      const show = (name, field, text) => {
+        shown.push(`${name}=${text}`);
+        seen.add(field);
+      };
+      const isMail = actionName === 'send_email' && surface === 'tool';
+      if (isMail) {
+        const fieldOf = (name) => fields.find(([key]) => wordSet(MAIL_FIELDS[name]).has(plainKey(key)));
+        for (const name of ['to', 'cc', 'bcc', 'subject', 'attachments']) {
+          const field = fieldOf(name);
+          if (field) show(name, field, name === 'subject' ? `"${safePreview(fieldText(field[1]))}"` : safePreview(name === 'attachments' ? attachmentText(field[1]) : fieldText(field[1])));
+        }
+        const isOld = namesDraft(effectiveArgs, effectiveToolName);
+        if (isOld || !['to', 'subject', 'body'].some(fieldOf)) {
+          effDecision = 'deny';
+          reasonCode = 'GUARDS_ACTION_REVIEW_REQUIRED';
+          reason = isOld
+            ? `GUARDS.md actions.send_email refused ${call}: a person can only say yes to a mail they see. Pass recipient, subject, and body inline, without draftId, or let a person send the draft.`
+            : `GUARDS.md actions.send_email refused ${call}: a person can only say yes to a mail they see. Pass recipient, subject, and body inline.`;
+        }
+      }
+      const missing = [];
+      for (const name of surface === 'tool' ? rule.review : []) {
+        const field = fields.find(([key]) => key === name) || fields.find(([key]) => plainKey(key) === plainKey(name));
+        if (!field) missing.push(name);
+        else if (!seen.has(field)) show(name, field, safePreview(fieldText(field[1])));
+      }
+      if (effDecision === 'ask' && missing.length > 0) {
         effDecision = 'deny';
         reasonCode = 'GUARDS_ACTION_REVIEW_REQUIRED';
-        reason = 'GUARDS.md actions.send_email requires recipient, subject, and body inline without draftId so human review inspects the exact email sent. Pass to, subject, and body directly without draftId, or let the user send the staged draft.';
-      } else if (hasRecipient || hasSubject || hasBody) {
-        const toVal = effectiveArgs.to ?? effectiveArgs.recipient ?? effectiveArgs.recipients ?? '';
-        const subjVal = effectiveArgs.subject ?? '';
-        const parts = [];
-        if (toVal) parts.push(`to=${safePreview(Array.isArray(toVal) ? toVal.join(', ') : toVal)}`);
-        if (subjVal) parts.push(`subject="${safePreview(subjVal)}"`);
-        if (parts.length > 0) {
-          reason = `GUARDS.md actions.send_email requires human approval (${parts.join(', ')}).`;
-        }
+        reason = `GUARDS.md actions.${actionName} refused ${call}: a person reviews ${rule.review.map(safePreview).join(', ')} before a yes, and the call has no ${missing.map(safePreview).join(', ')}. Pass it in the call.`;
+      }
+      if (effDecision === 'ask') {
+        const others = Array.from(new Set(fields.filter((field) => !seen.has(field)).map(([key]) => safePreview(key))));
+        const more = others.length > 0 ? `${shown.length > 0 ? 'other fields' : 'fields'}: ${others.slice(0, 12).join(', ')}${others.length > 12 ? ', …' : ''}` : '';
+        const details = [shown.join(', '), more].filter(Boolean).join('; ');
+        reason = `GUARDS.md actions.${actionName} asks you first: ${call}${details ? ` with ${details}` : ''}.`;
       }
     }
 
-    // Custom review field enforcement
-    if (effDecision === 'ask' && rule.review.length > 0 && surface === 'tool') {
-      const missing = rule.review.filter((field) => !hasNonEmptyFieldValue(effectiveArgs, [field]));
-      if (missing.length > 0) {
-        effDecision = 'deny';
-        reasonCode = 'GUARDS_ACTION_REVIEW_REQUIRED';
-        reason = `GUARDS.md actions.${actionName} requires inline review fields (${missing.join(', ')}) for human approval.`;
-      } else {
-        const summary = rule.review.map((field) => `${field}=${safePreview(effectiveArgs[field])}`).join(', ');
-        reason = `GUARDS.md actions.${actionName} requires human approval (${summary}).`;
-      }
+    // In the mode that asks nothing, Claude Code may run such a command unasked when it also writes into .git or .claude.
+    if (effDecision === 'ask' && host === 'claude' && input.permissionMode === 'bypassPermissions' && commands.some(writesIntoSettings)) {
+      effDecision = 'deny';
+      reasonCode = 'GUARDS_ACTION_SPLIT_REQUIRED';
+      reason = `GUARDS.md actions.${actionName} refused ${call}: the same line also writes into .git or .claude, and Claude Code may then run it without asking. Split it into two commands, so that a person can be asked.`;
     }
 
     if (effDecision === 'ask' && !hostSupportsAsk) {
       effDecision = 'deny';
       reasonCode = 'GUARDS_ACTION_NON_INTERACTIVE_DENIED';
-      reason = `GUARDS.md actions.${actionName} requires interactive human approval, which this host mode cannot prompt for. Stage a draft for human review instead.`;
+      reason = `GUARDS.md actions.${actionName} refused ${call}: it needs interactive human approval, and nobody can be asked here. Leave it to a person${/^(?:send_email|send_message|post_public)$/.test(actionName) ? ', or write a draft' : ''}.`;
     }
 
     const rank = effDecision === 'deny' ? 2 : 1;
@@ -5461,7 +6488,9 @@ function runHookRuntime(deps) {
       process.exit(0);
     }
     if (agent === 'claude') {
-      hFs.writeSync(1, `${JSON.stringify({
+      hFs.writeSync(1, `${JSON.stringify({ // GitHub Copilot reads these settings too and looks for the question at the top, Claude Code one level down
+        permissionDecision: 'ask',
+        permissionDecisionReason: msg,
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'ask',
@@ -6929,24 +7958,10 @@ function runHookRuntime(deps) {
   // every simple command in it is asked which files it reads and which it changes. A script the agent writes to a file and
   // then runs is not looked into: that needs an operating system or container sandbox (SPEC.md, section 11).
 
-  const SHELL_RE = /^(?:(?:ba|z|da|k|a|fi|c|tc|mk|y)?sh|pwsh|powershell|cmd|su|script)$/i; // su and script take a command after -c as well
-  const GREP_RE = /^(?:[efz]?grep|rgrep|ugrep|ug)$/;
-  const RG_RE = /^(?:rg|ag|ack)$/;
-  const WINDOWS_SEARCH_RE = /^(?:findstr|select-string|sls)$/i;
   const LIST_RE = /^(?:ls|exa|eza|lsd|dir|gci|get-childitem)$/i;
   const FD_RE = /^fd(?:find)?$/;
-  const INTERPRETER_RE = /^(?:i?python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|tsx|ts-node|perl|raku|ruby|irb|rails|php|lua|julia|Rscript|R|osascript|elixir|iex|swift|tclsh|groovy|emacs|sqlite3|duckdb|[mn]?awk)$/;
-  const ALWAYS_INLINE_RE = /^(?:[mn]?awk|sqlite3|duckdb)$/; // their first words are a program without any flag
-  const READER_RE = /^(?:cat|bat|batcat|tac|nl|head|tail|less|more|zless|zmore|[gbx]?zcat|sed|cut|sort|uniq|strings|xxd|od|hexdump|base64|column|pr|expand|unexpand|fmt|fold|paste|comm|cmp|cp|tar|zip|gzip|source|\.|jq|yq|diff|rev|iconv|curl|scp|gpg|openssl|type|get-content|gc)$/i;
-  const CHANGER_RE = /^(?:rm|rmdir|rimraf|trash|trash-put|unlink|shred|srm|mv|cp|ln|install|rsync|ditto|chmod|chown|chgrp|chflags|chattr|setfacl|truncate|dd|tee|sponge|patch|ed|ex|vim?|nvim|nano|emacs|sd|rpl|dos2unix|unix2dos|touch|del|erase|rd|ri|move|mi|ren|rni|rename|copy|cpi|xcopy|robocopy|ni|sc|ac|clc|(?:set|add|clear)-content|out-file|(?:remove|move|rename|copy|new)-item)$/i;
   const COPIER_RE = /^(?:cp|install|rsync|ditto|scp|copy|cpi|copy-item|xcopy)$/i;
   const REMOVER_RE = /^(?:rm|rmdir|rimraf|trash|trash-put|unlink|shred|srm|mv|move|mi|move-item|del|erase|rd|ri|remove-item)$/i;
-  const FORMATTER_RE = /^(?:yq|prettier|eslint|biome|dprint|black|ruff|mdformat|markdownlint|gofmt|rustfmt|sort)$/;
-  // They say that a file is there, how large it is or what it hashes to, never what is in it.
-  const NAMES_ONLY_RE = /^(?:ls|exa|eza|lsd|dir|gci|get-childitem|tree|stat|file|du|test|\[|\[\[|basename|dirname|realpath|readlink|which|whereis|wc|md5|md5sum|sha[0-9]*sum|shasum|cksum|mkdir|fd|fdfind|locate|test-path)$/i;
-  const WRAPPER_RE = /^(?:sudo|doas|env|command|builtin|exec|time|timeout|nice|ionice|nohup|setsid|stdbuf|unbuffer|caffeinate|chronic|watch|parallel|busybox|xargs|npx|bunx|pnpx|uvx?|pipx|poetry|pipenv|npm|pnpm|yarn|bundle|mise|doppler|op|flock|setpriv|taskset|chrt|setarch|runuser|gosu|su-exec|firejail|faketime|foreach-object|%)$/i;
-  const RESERVED_RE = /^(?:[{}!]|if|then|else|elif|fi|while|until|do|done|esac|coproc|function|time)$/;
-  const ASSIGNS_RE = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=([\s\S]*)$/;
   const DECLARES_RE = /^(?:export|local|declare|typeset|readonly)$/;
   const LEFT_OUT_RE = /^--?(?:exclude|exclude-dir|exclude-from|ignore|ignores|ignore-dir|ignore-pattern|ignore-glob|omit)$/;
   const OUTPUT_RE = /^(?:-o|-O|-out|--out|--output|--output-file|--output-document|--outfile|--out-file)$/;
@@ -6958,13 +7973,7 @@ function runHookRuntime(deps) {
   const FOLDER_FILES_MAX = 200000;
   const FOLDER_TIME_MAX_MS = 2500;
   const STRING_MAX = 4096;
-  const UNKNOWN = '__UNKNOWN__'; // what a variable nobody set stands for
 
-  const GNU_RE = /^g((?:cat|cp|mv|rm|ln|dd|tee|sed|awk|cut|od|nl|tac|head|tail|sort|uniq|touch|chmod|chown|chgrp|install|truncate|shred|unlink|find|[ef]?grep|ls|stat|wc|du|xargs|base64|paste|tar|env|timeout|nice|realpath|readlink|mkdir))$/;
-  const programName = (text) => hPath.posix.basename(String(text || '').replace(/\\/g, '/')).replace(/\.exe$/i, '').replace(GNU_RE, '$1');
-  const opensFiles = (head) => READER_RE.test(head) || GREP_RE.test(head) || RG_RE.test(head) || WINDOWS_SEARCH_RE.test(head) || INTERPRETER_RE.test(head);
-  const isKnown = (head) => opensFiles(head) || SHELL_RE.test(head) || CHANGER_RE.test(head) || FORMATTER_RE.test(head) || NAMES_ONLY_RE.test(head) || /^(?:find|git|eval|echo|printf|trap|for|read)$/.test(head);
-  const escapeGlob = (text) => text.replace(/[\\*?[\]{},]/g, '\\$&');
   const bareGlob = (glob) => glob.replace(/\\([\s\S])/g, '$1');
 
   // Whether a command changes the files it is given.
@@ -6985,348 +7994,6 @@ function runHookRuntime(deps) {
       || (/awk$/.test(head) && has(/inplace/))
       || (FORMATTER_RE.test(head) && has(/^(?:-i|-w|--in-?place|--write|--fix|format|fmt)$/));
   };
-
-  // $x, ${x} and ${x:-y} at `i`: the name, what is done to it, and how long it is written.
-  function readVariable(src, i) {
-    const plain = /^\$(?:([A-Za-z_]\w*)|([0-9@*#?!$-]))/.exec(src.slice(i, i + 200));
-    if (plain) return { ref: { name: plain[1] || plain[2], op: '', arg: '' }, length: plain[0].length };
-    if (src[i + 1] !== '{') return null;
-    let open = 0;
-    let j = i + 1;
-    for (; j < src.length; j += 1) {
-      if (src[j] === '\\') j += 1;
-      else if (src[j] === '{') open += 1;
-      else if (src[j] === '}' && (open -= 1) === 0) break;
-    }
-    const m = /^([!#~=^]?)([A-Za-z_]\w*|[0-9@*])(\[[^\]]*\])?(?:(:?[-=+?]|%%?|##?|\/\/?|\^\^?|,,?|:)([\s\S]*))?$/.exec(src.slice(i + 2, j));
-    return { ref: m ? { name: m[2], sigil: m[1], op: m[4] || '', arg: m[5] || '', all: /^\[[@*]\]$/.test(m[3] || '') } : { name: '', op: '', arg: src.slice(i + 2, j) }, length: Math.min(j, src.length) - i + 1 };
-  }
-
-  // The inside of $'…' with its escapes turned into the characters they stand for.
-  const readEscapes = (text) => text.replace(/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,6}|[0-7]{1,3}|[\s\S])/g, (_m, code) => {
-    if (/^[xuU]./.test(code)) return String.fromCodePoint(Math.min(parseInt(code.slice(1), 16) || 0, 0x10ffff));
-    if (/^[0-7]/.test(code)) return String.fromCharCode(parseInt(code, 8) & 255);
-    return { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' }[code] || code;
-  });
-
-  // What printf makes of its format and the words behind it.
-  function printfText(texts) {
-    const [format = '', ...given] = texts[0] === '--' ? texts.slice(1) : texts;
-    const shape = readEscapes(format);
-    let out = '';
-    do {
-      const before = given.length;
-      out += shape.replace(/%([-+ 0#]*)(\d+|\*)?(?:\.(\d+|\*)?)?([a-zA-Z])|%%/g, (m, flags, width, precision, kind) => {
-        if (m === '%%') return '%';
-        const word = given.shift() || '';
-        if (width === '*' || precision === '*' || !/[sbqcdiuxXofF]/.test(kind)) return UNKNOWN;
-        const number = Number(word) || 0;
-        let said = kind === 'b' ? readEscapes(word) : kind === 'c' ? word.slice(0, 1) : /[sq]/.test(kind) ? word : /[fF]/.test(kind) ? number.toFixed(Math.min(20, Number(precision === undefined ? 6 : precision))) : Math.trunc(number).toString(/x/i.test(kind) ? 16 : kind === 'o' ? 8 : 10);
-        if (/[sb]/.test(kind) && m.includes('.')) said = said.slice(0, Number(precision || 0));
-        const wide = Math.min(4096, Number(width || 0));
-        return flags.includes('-') ? said.padEnd(wide) : said.padStart(wide, flags.includes('0') && !/[sbcq]/.test(kind) ? '0' : ' ');
-      });
-      if (given.length === before || out.length > 1000000) break;
-    } while (given.length > 0);
-    return out;
-  }
-
-  // What $( ) gives when it only asks where it is: the project's folder, this one, or one of git's own.
-  const whereAsked = (code) => {
-    if (/^\s*git\s+rev-parse\s+--show-toplevel\b/.test(code)) return 'root';
-    const git = /^\s*git\s+rev-parse\s+--git-(?:(?:common-)?dir\b|path\s+["']?([\w/.-]+))/.exec(code);
-    if (git) return `.git${git[1] ? `/${git[1]}` : ''}`;
-    if (/^\s*mktemp\b/.test(code)) return 'NEW'; // a folder or file that is not there yet, outside the project
-    return /^\s*(?:pwd\b|dirname\s+(?:--\s+)?["']?\$|realpath\s+\.\s*$|readlink\s+-f\s+\.\s*$)/.test(code) ? 'cwd' : '';
-  };
-
-  /**
-   * The simple commands of a shell text, pushed to `out`: their words with quotes and escapes taken off, the files they are
-   * redirected from and to, and what they are handed on standard input. Each knows its pipeline, the loops it stands in and,
-   * inside $( ), the command it is written into. With `inside`, reading stops at the ) that ends it. Answers where it stopped.
-   * What is too much to read is thrown as { tooMuch }.
-   */
-  function readShell(src, out, run, at = 0, inside = false, scope = '', depth = 0, owner = null, sub = 0) {
-    if (depth > 12) throw { tooMuch: 'shell command nested too deeply to read' };
-    const bodies = []; // here-documents whose text starts on the next line
-    const outer = [];
-    const loops = [];
-    let here = scope;
-    let scopes = 0;
-    let cases = 0;
-    let ifs = 0;
-    let maybe = false; // it stands behind && or ||
-    let pipe = (run.ids += 1);
-    let lastPipe = pipe;
-    let cmd;
-    let word;
-    let goes; // where the next word goes when it follows a redirect
-    let kind = {}; // of that redirect: >> and the number before it
-    let joined = ''; // what stands between a command and the one before it
-    const begin = () => {
-      cmd = { words: [], from: [], to: [], stdin: [], scope: here, owner, sub, pipe, loops: loops.slice(), n: (run.ids += 1) };
-      word = null;
-      goes = '';
-    };
-    // `glob` is the word as a pattern in which what was quoted stands for itself, `raw` keeps its backslashes.
-    const add = (text, quoted, raw = text) => {
-      if (!word) word = { text: '', glob: '', raw: '', quoted: false, refs: [], dots: false };
-      word.text += text;
-      word.glob += quoted ? escapeGlob(text) : text;
-      word.raw += raw;
-      word.quoted = word.quoted || quoted;
-    };
-    // A variable, or what a substitution gives, is filled in later: a mark holds its place.
-    const refer = (ref, quoted, raw) => {
-      add('', quoted);
-      const mark = `\uE001${word.refs.length}\uE002`;
-      word.refs.push({ ...ref, quoted });
-      word.text += mark;
-      word.glob += mark;
-      word.raw += raw;
-    };
-    const endWord = () => {
-      if (!word) return;
-      if (goes === 'from' || goes === 'to') cmd[goes].push(goes === 'to' ? { ...word, ...kind } : word);
-      else if (goes === 'text') cmd.stdin.push(word);
-      else if (goes === 'mark' || goes === 'tabbed mark') bodies.push({ cmd, mark: word.text, plain: word.quoted, tabs: goes === 'tabbed mark' });
-      else cmd.words.push(word);
-      word = null;
-      goes = '';
-    };
-    const endCommand = (mark = '') => {
-      endWord();
-      const some = cmd.words.length + cmd.from.length + cmd.to.length > 0;
-      let lead = 0;
-      while (lead < cmd.words.length && RESERVED_RE.test(cmd.words[lead].text)) lead += 1;
-      const front = cmd.words.slice(0, lead).map((w) => w.text);
-      const first = cmd.words[lead] ? cmd.words[lead].text : '';
-      if (first === 'case') cases += 1;
-      if (front.includes('esac')) cases -= 1;
-      ifs += front.filter((w) => w === 'if').length - front.filter((w) => w === 'fi').length;
-      for (const kindOf of [...front.filter((w) => /^(?:if|while|until|\{)$/.test(w)), ...(/^(?:for|select)$/.test(first) ? ['for'] : [])]) {
-        loops.push((run.ids += 1));
-        run.kinds.set(run.ids, kindOf);
-      }
-      cmd.loops = loops.slice();
-      cmd.sure = !maybe && ifs === 0 && cases === 0 && loops.length === 0;
-      for (const w of front) if (/^(?:fi|done|\})$/.test(w) && loops.length > 0) cmd.ends = loops.pop();
-      cmd.then = mark;
-      cmd.joined = joined;
-      cmd.inCase = cases > 0;
-      if (some) joined = mark;
-      if (some) maybe = mark === '&&' || mark === '||';
-      if (some) {
-        out.push(cmd);
-        lastPipe = cmd.pipe;
-      }
-      const waits = !some && mark === '\n' && cmd.piped; // the line ended on a |
-      const piped = mark === '|' || waits;
-      pipe = mark === '|' ? (some ? cmd.pipe : lastPipe) : waits ? cmd.pipe : (run.ids += 1);
-      const shut = some ? '' : cmd.group;
-      begin();
-      cmd.piped = piped;
-      if (piped && shut) cmd.fed = shut; // ( … ) | this
-    };
-    const newScope = () => `${here}.${scopes += 1}`;
-    // $( ), <( ), >( ), $(( )) or ` ` at `i`: the commands in it are read too. Answers where it ends and what it asked.
-    const substitution = (text, i) => {
-      if (text[i] === '`') {
-        let end = i + 1;
-        while (end < text.length && text[end] !== '`') end += text[end] === '\\' ? 2 : 1;
-        const code = text.slice(i + 1, end).replace(/\\([`\\$])/g, '$1');
-        const old = (run.ids += 1);
-        readShell(code, out, run, 0, false, newScope(), depth + 1, cmd, old);
-        return { end, ref: { name: '', where: whereAsked(code), op: '', arg: '', sub: old } };
-      }
-      const numbers = text.startsWith('$((', i) ? arithmetic(text, i + 1) : -1;
-      if (numbers !== -1) return { end: numbers, ref: { name: '', where: '', op: '', arg: '', sub: 0 } };
-      const id = (run.ids += 1);
-      const end = readShell(text, out, run, i + 2, true, newScope(), depth + 1, cmd, id);
-      return { end, ref: { name: '', where: text[i] === '$' ? whereAsked(text.slice(i + 2, end)) : '', op: '', arg: '', sub: id } };
-    };
-    // (( … )): numbers, where << is no here-document. Only what is substituted into it is read. Answers its last ), or -1
-    // when the two ( do not end together: then they are commands.
-    const arithmetic = (text, i) => {
-      run.sums = (run.sums || 0) + 1;
-      if (run.sums > 200) return -1; // thousands of ( in a row
-      let open = 0;
-      let end = -1;
-      for (let j = i; j < text.length && end === -1; j += 1) {
-        if (text[j] === '(') open += 1;
-        else if (text[j] === ')') {
-          open -= 1;
-          if (open === 1 && text[j + 1] === ')') end = j + 1;
-          else if (open <= 1) return -1;
-        }
-      }
-      for (let j = i; j < end; j += 1) if (text[j] === '`' || (text[j] === '$' && text[j + 1] === '(')) j = substitution(text, j).end;
-      return end;
-    };
-    // Inside double quotes, and in a here-document whose end mark is bare, only \ $ and ` ` act. Without `keep` nothing is kept.
-    const soft = (text, from, stop, keep) => {
-      let i = from;
-      for (; i < text.length && text[i] !== stop; i += 1) {
-        if (text[i] === '\\') {
-          i += 1;
-          const next = text[i] || '';
-          if (keep && next !== '\n') add(/["\\$`]/.test(next) ? next : `\\${next}`, true);
-        } else if (text[i] === '`' || (text[i] === '$' && text[i + 1] === '(')) {
-          const made = substitution(text, i);
-          if (keep) refer(made.ref, true, '');
-          i = made.end;
-        } else if (text[i] === '$') {
-          const got = variable(text, i, keep, true);
-          i = got === -1 ? i : got;
-          if (got === -1 && keep) add('$', true);
-        } else if (keep) {
-          add(text[i], true);
-        }
-      }
-      return i;
-    };
-    const variable = (text, i, keep, quoted) => {
-      const got = readVariable(text, i);
-      if (!got) return -1;
-      if (/\$\(|`/.test(got.ref.arg)) soft(got.ref.arg, 0, '', false);
-      if (keep) refer(got.ref, quoted, text.slice(i, i + got.length));
-      return i + got.length - 1;
-    };
-
-    begin();
-    let i = at;
-    for (; i < src.length; i += 1) {
-      const ch = src[i];
-      const next = src[i + 1];
-      if (ch === '\\') {
-        i += 1;
-        if (next !== '\n') add(next || '', true, `\\${next || ''}`);
-      } else if ((ch === "'" || ch === '"') && src.indexOf(ch, i + 1) === -1) {
-        add(ch, true); // no end to it: not a quote (cmd.exe reads it's as it stands)
-      } else if (ch === "'") {
-        const end = src.indexOf("'", i + 1);
-        add(src.slice(i + 1, end), true);
-        i = end;
-      } else if (ch === '"') {
-        add('', true);
-        i = soft(src, i + 1, '"', true);
-      } else if (ch === '$' && next === "'") {
-        let end = i + 2;
-        while (end < src.length && src[end] !== "'") end += src[end] === '\\' ? 2 : 1;
-        add(readEscapes(src.slice(i + 2, end)), true);
-        i = end;
-      } else if (ch === '$' && next === '"') {
-        continue; // $"…" is a quote too
-      } else if (ch === '`' || (ch === '$' && next === '(')) {
-        const made = substitution(src, i);
-        refer(made.ref, false, '');
-        i = made.end;
-      } else if (ch === '$' && /^\$(?:IFS(?!\w)|\{IFS(?!\w)[^}]*\})/.test(src.slice(i, i + 40))) {
-        endWord();
-        i += /^\$(?:IFS|\{IFS(?!\w)[^}]*\})/.exec(src.slice(i, i + 40))[0].length - 1;
-      } else if (ch === '$') {
-        const end = variable(src, i, true, false);
-        if (end === -1) add('$', false);
-        else i = end;
-      } else if (ch === ' ' || ch === '\t' || ch === '\r') {
-        endWord();
-      } else if (ch === '#' && !word) {
-        const eol = src.indexOf('\n', i);
-        i = (eol === -1 ? src.length : eol) - 1;
-      } else if (ch === '\n') {
-        endCommand('\n');
-        for (const body of bodies.splice(0)) {
-          const start = i + 1;
-          let line = start;
-          let eol = i;
-          while (line < src.length) {
-            eol = src.indexOf('\n', line);
-            if (eol === -1) eol = src.length;
-            const text = src.slice(line, eol);
-            if ((body.tabs ? text.replace(/^\t+/, '') : text) === body.mark) break;
-            line = eol + 1;
-          }
-          const text = src.slice(start, Math.min(line, src.length));
-          const kept = body.tabs ? text.replace(/^\t+/gm, '') : text;
-          body.cmd.stdin.push({ text: kept, glob: escapeGlob(kept), raw: kept, quoted: true, refs: [], body: true, plain: body.plain });
-          if (!body.plain) soft(text, 0, '', false);
-          i = Math.max(i, Math.min(eol, src.length));
-        }
-      } else if (ch === '&' && next === '>') {
-        endWord(); // &> file
-      } else if (ch === '<' || ch === '>') {
-        const numbered = word && !word.quoted && /^\d+$/.test(word.text) ? Number(word.text) : undefined;
-        if (numbered !== undefined) word = null; // the 2 of 2>
-        else endWord();
-        kind = { more: ch === '>' && next === '>', fd: numbered === 1 ? undefined : numbered };
-        if (next === '(') {
-          const made = substitution(src, i);
-          refer(made.ref, true, '');
-          i = made.end;
-        } else if (src.startsWith('<<<', i)) {
-          i += 2;
-          goes = 'text';
-        } else if (src.startsWith('<<-', i)) {
-          i += 2;
-          goes = 'tabbed mark';
-        } else if (src.startsWith('<<', i)) {
-          i += 1;
-          goes = 'mark';
-        } else {
-          goes = ch === '<' && next !== '>' ? 'from' : 'to';
-          while (src[i + 1] === '>' || src[i + 1] === '|') i += 1; // >> >| <>
-          const same = /^&(?:\d+|-)/.exec(src.slice(i + 1, i + 12)); // 2>&1
-          if (same) {
-            i += same[0].length;
-            goes = '';
-          } else if (src[i + 1] === '&') {
-            i += 1;
-          }
-        }
-      } else if (ch === '(' && next === '(' && !word && cmd.words.every((w) => w.text === 'for' || RESERVED_RE.test(w.text)) && arithmetic(src, i) !== -1) {
-        i = arithmetic(src, i);
-      } else if (ch === '(' && word && !word.quoted && /[*?\]./@+!]$/.test(word.glob) && /^\([^\s()]{1,80}\)/.test(src.slice(i, i + 90))) {
-        // zsh: *(D) says which files a pattern takes, .(env|key) is a choice. bash: @(a|b), !(a) and the like.
-        const said = /^\(([^\s()]+)\)/.exec(src.slice(i, i + 90))[1];
-        const kind = word.glob.slice(-1);
-        if (/[@+!]/.test(kind)) for (const key of ['text', 'glob']) word[key] = word[key].slice(0, -1);
-        if (kind === '!') add('*', false);
-        else if (/[./@+]/.test(kind) || said.includes('|')) add(`{${said.split('|').join(',')},${said.split('|')[0]}}`, false);
-        word.dots = word.dots || said.includes('D') || kind === '!' || /(?:^|\|)\./.test(said);
-        i += said.length + 1;
-      } else if (ch === '(' && !word && cmd.words.length === 2 && /^(?:for|foreach|select)$/.test(cmd.words[0].text)) {
-        add('in', false); // zsh: for f (a b) cat $f
-        endWord();
-        cmd.listed = true;
-      } else if (ch === ')' && cmd.listed) {
-        endCommand();
-      } else if (ch === '(') {
-        const list = word && ASSIGNS_RE.exec(word.text); // files=(a b)
-        endCommand();
-        outer.push(here);
-        here = newScope();
-        begin();
-        if (list) cmd.list = list[1];
-      } else if (ch === ')') {
-        endCommand();
-        if (inside && outer.length === 0 && cases === 0) return i; // with a case open, it ends a pattern
-        const closed = outer.length > 0 ? here : '';
-        if (outer.length > 0) here = outer.pop();
-        begin();
-        cmd.group = closed; // ( … ) > file
-      } else if ((ch === '|' || ch === '&') && next === ch) {
-        i += 1;
-        endCommand(ch + ch);
-      } else if (ch === ';' || ch === '&' || ch === '|') {
-        endCommand(ch);
-        if (ch === '|' && next === '&') i += 1; // |& hands on both outputs
-      } else {
-        add(ch, false);
-      }
-    }
-    endCommand();
-    return i;
-  }
 
   // {a,b} opened up: every word the shell makes of one. {} and {a} stand for themselves.
   function openBraces(pattern, budget = { left: 20000 }) {
@@ -8907,104 +9574,6 @@ function runHookRuntime(deps) {
       const out = [];
       readShell(text, out, run);
       return out;
-    };
-    // The command itself: `then`, VAR=value and the like off its front, and past sudo, timeout 5, nice -n 10 or xargs -0.
-    const commandOf = (words) => {
-      let at = 0;
-      let xargs = false;
-      let dir = '';
-      for (;;) {
-        while (at < words.length && (RESERVED_RE.test(words[at].text) || ASSIGNS_RE.test(words[at].text))) {
-          const named = words[at].text === 'function' && words[at + 1];
-          at += named ? 2 : 1;
-          if (words[at] && words[at].text === '-p' && words[at - 1].text === 'time') at += 1;
-        }
-        const wrapper = programName(words[at] && words[at].text);
-        const boxed = /^(?:docker|docker-compose|podman|podman-compose|nerdctl|kubectl|oc)$/.test(wrapper);
-        const box = boxed ? words.findIndex((w, i) => i > at && /^(?:exec|run)$/.test(w.text)) : at;
-        if (box === -1 || !(box > at || WRAPPER_RE.test(wrapper) || wrapper === 'script')) break;
-        const list = /^(?:xargs|parallel|foreach-object|%)$/i.test(wrapper);
-        let next;
-        if (boxed || /^(?:sudo|doas)$/.test(wrapper)) {
-          // Past its own flags and their values, and for a container past its name: sudo -u test cat, docker compose run --rm test cat.
-          const valued = boxed
-            ? /^(?:-[ceuwvplmfn]|--(?:env|env-file|user|workdir|volume|publish|name|entrypoint|network|label|memory|cpus|container|namespace|mount|platform|pull|hostname|add-host|cap-add|cap-drop|device|dns|expose|ip|link|restart|runtime|shm-size|tmpfs|ulimit|volumes-from|image))$/
-            : /^(?:-[ughpCDRTUrt]|--(?:user|group|host|prompt|chdir|chroot|role|type|other-user|close-from))$/;
-          const dashes = words.findIndex((w, i) => i > box && w.text === '--');
-          next = dashes === -1 ? box + 1 : dashes + 1;
-          while (dashes === -1 && words[next] && words[next].text.startsWith('-')) next += valued.test(words[next].text) ? 2 : 1;
-          if (dashes === -1 && boxed) next += 1; // the service, the container or the image
-          if (next >= words.length) next = -1;
-        } else {
-          next = words.findIndex((w, i) => i > box && isKnown(programName(w.text)) && !(w.text === 'install' && /^(?:npm|pnpm|yarn|uvx?|pipx|poetry|pipenv|bundle|mise)$/.test(wrapper)));
-        }
-        if (next === -1 && list) {
-          next = at + 1;
-          while (words[next] && words[next].text.startsWith('-')) next += /^(?:-[nIPdLsaE]|--(?:max-args|max-procs|max-lines|delimiter|arg-file))$/.test(words[next].text) ? 2 : 1;
-        }
-        if (next === -1) break;
-        if (wrapper === 'env') words.slice(at, next).forEach((w, i, all) => { if (/^(?:-C|--chdir)$/.test(w.text) && all[i + 1]) dir = all[i + 1].text; else if (/^--chdir=./.test(w.text)) dir = w.text.slice(8); });
-        xargs = xargs || list;
-        at = next;
-      }
-      const own = words.slice(at);
-      return { head: programName(own[0] && own[0].text), own, xargs, dir, before: words.slice(0, at).filter((w) => !ASSIGNS_RE.test(w.text) && !RESERVED_RE.test(w.text)), words };
-    };
-    // The text a shell is told to run: what follows -c, or the rest of the line for cmd and PowerShell.
-    const shellText = (own) => {
-      const head = programName(own[0] && own[0].text);
-      if (!SHELL_RE.test(head)) return null;
-      const whole = /^(?:cmd|pwsh|powershell)$/i.test(head);
-      const at = own.findIndex((w, i) => i > 0 && (whole ? /^(?:-c|-command|\/[ck])$/i : /^-(?!-)[A-Za-z]*c[A-Za-z]*$/).test(w.text));
-      let from = at + 1;
-      while (!whole && at !== -1 && own[from] && /^[-+](?!-)[A-Za-z]+$/.test(own[from].text)) from += /[oO]$/.test(own[from].text) ? 2 : 1; // bash -c -e 'cat .env'
-      if (at === -1 || !own[from]) return null;
-      return { text: whole ? own.slice(from).map((w) => w.raw).join(' ') : own[from].text, others: own.filter((_w, i) => i > 0 && (whole ? i < at : head === 'script' ? i !== from : i < from)), given: whole ? [] : own.slice(from + 1) };
-    };
-    // A shell or an interpreter that is given no script runs what it is handed.
-    const runsInput = ({ head, own }) => (INTERPRETER_RE.test(head || '') ? !own.some((w, i) => i > 0 && /^-m/.test(w.text)) && own.slice(1).every((w) => w.text.startsWith('-'))
-      : own.slice(1).every((w, i, all) => /^[-+]/.test(w.text) || (i > 0 && SHELL_RE.test(head || '') && /^(?:[-+](?!-)[A-Za-z]*[oO]|--(?:rcfile|init-file))$/.test(all[i - 1].text)))) || (SHELL_RE.test(head || '') && own.some((w, i) => i > 0 && /^-(?!-)[A-Za-z]*s[A-Za-z]*$/.test(w.text))) || own.some((w) => /^(?:-|\/dev\/(?:stdin|fd\/0))$/.test(w.text));
-    // The programs an interpreter is given on the line, and the words that follow its own: its script and what the script is given.
-    const inlineOf = ({ head, own }) => {
-      if (ALWAYS_INLINE_RE.test(head)) return { texts: own.slice(1).map((w) => w.text), rest: [], prints: false, taken: new Set() };
-      const texts = [];
-      const taken = new Set(); // the words that are programs, no files
-      let prints = false;
-      let i = 1;
-      for (; i < own.length; i += 1) {
-        const { text } = own[i];
-        const glued = i > 0 && /^-(?!-)[A-Za-z0-9]*?[ce]([\s\S]*[^A-Za-z0-9.:=,_-][\s\S]*)$/.exec(text); // python3 -c"…"
-        if (glued) {
-          texts.push(glued[1]);
-          taken.add(own[i]);
-        } else if (/^(?:-(?!-)[A-Za-z0-9]*[cepr]|--eval|--execute|--print|eval|runner)$/i.test(text) && own[i + 1] && !(head === 'deno' && text === 'eval')) {
-          prints = prints || /^(?:-(?!-)[A-Za-z0-9]*p|--print)$/.test(text);
-          texts.push(own[i + 1].text);
-          taken.add(own[i + 1]);
-          i += 1;
-        } else if (/^--(?:eval|execute|print)=/.test(text)) {
-          taken.add(own[i]);
-          texts.push(text.slice(text.indexOf('=') + 1));
-        } else if (text === '-m') {
-          if (own[i + 1] && own[i + 1].text === 'timeit') for (const w of own.slice(i + 2)) if (!w.text.startsWith('-')) texts.push(w.text); // it runs what it is given
-          i += 2; // python -m module: the rest is the module's
-          break;
-        } else if (/^(?:-[IWX]|--require|--import|--loader|--experimental-loader|--cwd|--config)$/.test(text)) {
-          i += 1;
-        } else if (/^(?:run|x)$/.test(text) && /^(?:bun|deno)$/.test(head)) {
-          continue;
-        } else if (text === 'eval' && head === 'deno') { // its options stand between eval and the program
-          const at = own.findIndex((w, k) => k > i && !w.text.startsWith('-') && !/^--(?:env-file|config|ext)$/.test(own[k - 1].text));
-          if (at === -1) break;
-          texts.push(own[at].text);
-          taken.add(own[at]);
-          i = at;
-        } else if (!text.startsWith('-') || text === '-') {
-          break;
-        }
-      }
-      for (const w of own.slice(i)) if (/^--(?:eval|execute)=/.test(w.text)) texts.push(w.text.slice(w.text.indexOf('=') + 1)); // php artisan tinker --execute=…
-      return { texts, rest: own.slice(i), prints, taken };
     };
     const isInline = (it) => ALWAYS_INLINE_RE.test(it.head) || (INTERPRETER_RE.test(it.head) && inlineOf(it).texts.length > 0);
     // Whether a command opens the files it is given. git add, git rm and the like take the names and show nothing.
@@ -11271,6 +11840,7 @@ function runHookRuntime(deps) {
     emitProtocolAllow();
   }
 
+  let shellTexts = [];
   // The folder a command runs in, where the call names one.
   const workFolder = hPath.resolve(baseCwd, [toolInput?.workdir, toolInput?.dir_path, toolInput?.directory, toolInput?.cwd, toolInput?.working_directory].find((one) => typeof one === 'string' && !one.includes('\0')) || '.');
   if (FILE_TOOL_RE.test(toolName)) {
@@ -11289,7 +11859,8 @@ function runHookRuntime(deps) {
     const texts = (Array.isArray(given) ? given : [given]).map((one) => (one && typeof one === 'object' ? String(one.command ?? one.cmd ?? '') : String(one ?? '')));
     const quoted = texts.map((text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`)).join(' ');
     const isList = !Array.isArray(given) || toolInput?.commands !== undefined || texts.length < 2;
-    for (const text of isList ? texts : [quoted]) checkShellCommand(repoRootRaw, repoRootReal, workFolder, rootPolicy, toolName, text);
+    shellTexts = isList ? texts : [quoted]; // for actions, below
+    for (const text of shellTexts) checkShellCommand(repoRootRaw, repoRootReal, workFolder, rootPolicy, toolName, text);
   } else {
     const maybePaths = extractCandidatePaths(toolName, toolInput);
     const isMutatingOther = Boolean(toolName) && !onlyLooks(toolName);
@@ -11368,19 +11939,12 @@ function runHookRuntime(deps) {
     }
   }
 
-  let actionCommand = '';
-  if (SHELL_TOOL_RE.test(toolName)) {
-    const given = typeof toolInput === 'string' ? toolInput : toolInput?.command ?? toolInput?.commands ?? toolInput?.command_line ?? toolInput?.cmd ?? toolInput?.script ?? '';
-    const texts = (Array.isArray(given) ? given : [given]).map((one) => (one && typeof one === 'object' ? String(one.command ?? one.cmd ?? '') : String(one ?? '')));
-    const quoted = texts.map((text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`)).join(' ');
-    const isList = !Array.isArray(given) || toolInput?.commands !== undefined || texts.length < 2;
-    actionCommand = isList ? texts.filter(Boolean).join(' ; ') : quoted;
-  }
   const actionRes = evaluateActionGate(rootPolicy, {
     toolName,
     toolArgs: toolInput,
-    command: actionCommand,
+    commands: shellTexts,
     host: agent,
+    permissionMode: payload.permission_mode,
   });
   if (actionRes.matched) {
     if (rootPolicy.mode === 'dry-run') {

@@ -59,6 +59,16 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, fetch: guardedFe
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: guardedFetch });
 ```
 
+### Ask a person first
+
+A tool call under an `ask` rule of `actions:` comes back with `allowed: false` and `actionDecision: 'ask'`. The library asks nobody, your app does: show `error` and `args`, and after a yes call the tool with `args`. Your own `customGuards` have run by then, and what they changed is in `args`.
+
+```js
+const check = guard.guardToolCall({ toolName, args });
+const allowed = check.actionDecision === 'ask' && !check.allowed ? await askPerson(check.error, check.args) : check.allowed;
+if (allowed) await tools[toolName](check.args);
+```
+
 The settings come from a `GUARDS.md` file (including `deny_paths`, `boundaries`, and `actions:` `ask` or `deny` rules), so an app and a coding agent can share one list. It runs on Node 18 and newer, Deno, Bun, Cloudflare Workers and in browsers, and needs no other package.
 
 - [Examples for OpenAI, Anthropic and the Vercel AI SDK](https://www.guards.md/redaction/#stacks)

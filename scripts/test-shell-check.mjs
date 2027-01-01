@@ -4,6 +4,7 @@
 //   - the commands of hook-calls.json that test-hook-calls.mjs asks in its plain project, in the same project;
 //   - the examples of the page, which the installed check is asked as well, in a folder with the files of the page's project.
 // There is no git in a browser, and no rg. Where the answer hangs on them the website has to say so, and not give one.
+import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

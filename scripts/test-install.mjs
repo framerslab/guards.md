@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // test-install.mjs: what `init --hooks` writes for the coding agents, and where it must write nothing. Each case has a home
 // folder of its own. scripts/agents starts the real programs; this one is quick and needs nothing but Node and git.
+import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -311,7 +312,30 @@ await group(async () => {
   const own = 'model: sonnet\nread:\n  - CONVENTIONS.md\nlint-cmd: "npx eslint --fix"\n';
   p.put('.aider.conf.yml', own);
   const r = p.cli(p.dir, 'init', '--hooks');
-  is('an Aider file with its own read and lint-cmd is left as it is, and the note says what to add', fs.readFileSync(path.join(p.dir, '.aider.conf.yml'), 'utf8') === own && /already sets read or lint-cmd/.test(r.out), r.out.slice(-400));
+  is('an Aider file with its own read and lint-cmd is left as it is, and the note says what to add', fs.readFileSync(path.join(p.dir, '.aider.conf.yml'), 'utf8') === own && /already sets read and lint-cmd/.test(r.out), r.out.slice(-400));
+});
+
+await group(async () => {
+  // What 1.5.1 wrote for the agents whose line is another one now: some went on when their hook failed, and none of them knew the copy in the git
+  // folder. sync puts today's line in its place, and doctor and uninstall know both.
+  const p = place('lines-of-151');
+  const agents = ['gemini', 'windsurf', 'cline', 'cursor', 'copilot', 'antigravity'];
+  p.cli(p.dir, 'init', '--hooks', '--agent', agents.join());
+  const files = ['.gemini/settings.json', '.windsurf/hooks.json', '.clinerules/hooks/PreToolUse', '.cursor/hooks.json', '.github/hooks/guards-md.json', '.agents/hooks.json'];
+  const read = () => files.map((rel) => fs.readFileSync(path.join(p.dir, rel), 'utf8'));
+  const today = read();
+  const line = (agent, folder = '') => `node ${folder}.guards/deny-paths-hook.mjs --agent ${agent} --event pre`;
+  const earlier = today.map((text, i) => (agents[i] === 'cline' ? [...text.split('\n').slice(0, 4), 'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre', ''].join('\n')
+    : text.replace(/ node -e [^|]*\|\|(?= printf)/, '').replace(' && exit 0"', '"').replace(/node -e .*?"( \.guards\/deny-paths-hook\.mjs --agent \w+ --event \w+)(?: ; exit [^"]*)?/g, 'node$1')));
+  const back = () => files.forEach((rel, i) => p.put(rel, earlier[i]));
+  is('their lines are others than those of 1.5.1', today.every((text, i) => text !== earlier[i]) && [`"command": "${line('gemini')}"`, `"command": "${line('windsurf')}"`, 'exec node', `"command": "${line('cursor')}"`, `"powershell": "${line('copilot')}"`, `"command": "${line('antigravity', '../')} || printf '{`].every((text, i) => earlier[i].includes(text)), earlier.join('\n'));
+  back();
+  const seen = jsonIn(p.cli(p.dir, 'doctor', '--json').out).agents || [];
+  is('doctor knows the lines of 1.5.1', agents.every((agent) => seen.some((a) => a.agent === agent && a.configured)), JSON.stringify(seen));
+  is('sync brings the lines of 1.5.1 up to date', p.cli(p.dir, 'sync').exit === 0 && read().every((text, i) => text === today[i]), read().join('\n'));
+  back();
+  const r = p.cli(p.dir, 'uninstall');
+  is('uninstall takes the lines of 1.5.1 out', r.exit === 0 && files.every((rel) => !p.has(rel)), r.out);
 });
 
 await group(async () => {
@@ -383,6 +407,23 @@ await group(async () => {
   is('and uninstall does not delete it', q.has('.opencode/plugins/guards-md-deny-paths.js'));
 });
 
+await group(() => {
+  const p = place('opencode-plugin-of-1.5.1');
+  const plugin = '.opencode/plugins/guards-md-deny-paths.js';
+  const read = () => fs.readFileSync(path.join(p.dir, plugin), 'utf8');
+  p.cli(p.dir, 'init', '--hooks', '--agent', 'opencode');
+  const now = read();
+  is('what the plugin exports has a name, as eslint-config-next asks', /\nexport default \w+;\n$/.test(now), now.slice(-200));
+  const before = now.replace('const plugin = {', 'export default {').replace('export default plugin;\n', '');
+  is('that is the text of 1.5.1, to the letter', createHash('sha256').update(before).digest('hex') === '92b8e8c1c31373e08fb682879879d9add10d858faf4fbc0bad3ff2635f0c762d', before);
+  p.put(plugin, before);
+  const r = p.cli(p.dir, 'sync');
+  is('sync writes the plugin of 1.5.1 again', read() === now, r.out);
+  p.put(plugin, before);
+  p.cli(p.dir, 'uninstall');
+  is('and uninstall takes it away', !p.has(plugin));
+});
+
 await group(async () => {
   const p = place('scoped-template');
   p.cli(p.dir, 'init');
@@ -406,6 +447,54 @@ await group(async () => {
   p.cli(p.dir, 'sync');
   const again = p.cli(p.dir, 'sync', '--check');
   is('and nothing after a sync', again.exit === 0, again.out);
+});
+
+await group(async () => {
+  // A pinned or global program that is older than the one that set the project up.
+  const p = place('a-newer-check');
+  const hook = path.join(p.dir, '.guards/deny-paths-hook.mjs');
+  const from = (version, change = (text) => text) => fs.writeFileSync(hook, change(fs.readFileSync(hook, 'utf8').replace(/ generated by guards-md \d[\w.-]*\. /, ` generated by guards-md ${version}. `)));
+  const all = () => fs.readdirSync(p.dir, { recursive: true }).map(String).sort().map((rel) => path.join(p.dir, rel)).filter((f) => fs.statSync(f).isFile()).map((f) => `${f}\n${fs.readFileSync(f, 'utf8')}`).join('\n');
+  p.cli(p.dir, 'init', '--agent', 'claude,codex');
+  const mine = / generated by guards-md (\d[\w.-]*)\. /.exec(fs.readFileSync(hook, 'utf8'))[1];
+  const [major, minor] = mine.split('.').map(Number);
+  const newer = `${major}.${minor + 10}.0`;
+  from(newer, (text) => `${text}// a line of a later version\n`);
+  const before = all();
+  for (const args of [['sync'], ['sync', '--check'], ['sync', '--dry-run'], ['init', '--hooks'], ['init', '--agent', 'cursor'], ['init', '--all', '--dry-run'], ['install-hooks'], ['lock']]) {
+    const r = p.cli(p.dir, ...args);
+    is(`${args.join(' ')} leaves the check of a newer version, and names both versions and what to run`, r.exit === 1 && r.out.startsWith(`The check in this project is from guards-md ${newer}, and this is ${mine}. Nothing was changed. Run: npx guards-md@latest ${args[0]}`) && /sync --downgrade$/m.test(r.out), r.out);
+  }
+  for (const args of [['sync', '--check'], ['init', '--hooks'], ['lock']]) {
+    const r = p.cli(p.dir, ...args, '--json');
+    const said = jsonIn(r.out);
+    is(`${args.join(' ')} --json says so too`, r.exit === 1 && said.ok === false && said.hookVersion === newer && said.programVersion === mine && said.reason.includes('guards-md@latest') && said.reason.endsWith('sync --downgrade'), r.out);
+  }
+  const d = p.cli(p.dir, 'doctor');
+  is('doctor sends nobody to an older sync', d.exit === 1 && d.out.includes(`is from guards-md ${newer}, which is newer than this ${mine}`) && /Run: npx guards-md@latest doctor$/m.test(d.out) && !/npx guards-md (?:sync|lock|init)/.test(d.out), d.out);
+  is('doctor --json names both versions', (({ ok, hookVersion, programVersion }) => !ok && hookVersion === newer && programVersion === mine)(jsonIn(p.cli(p.dir, 'doctor', '--json').out)));
+  is('and nothing was written by any of them', all() === before);
+  from(newer, (text) => text.replace(/\r?\n/g, '\r\n'));
+  is('Windows line ends change nothing', p.cli(p.dir, 'sync').exit === 1);
+  for (const args of [['sync'], ['init', '--agent', 'claude']]) {
+    from(newer);
+    const r = p.cli(p.dir, ...args, '--downgrade');
+    is(`${args.join(' ')} --downgrade puts the older check in place, and says so`, r.exit === 0 && r.out.includes(`The older check of guards-md ${mine} is in place of the one from ${newer}.`) && p.cli(p.dir, 'doctor').exit === 0 && p.cli(p.dir, 'sync').exit === 0, r.out);
+  }
+  for (const [what, change] of [['an earlier version', (text) => text.replace(mine, '1.0.99')], ['no version', (text) => text.replace(`guards-md ${mine}.`, 'guards-md.')], ['this version, with another one further down', (text) => `${text}// generated by guards-md ${newer}. \n`]]) {
+    from(mine, (text) => change(`${text}// changed\n`));
+    const r = p.cli(p.dir, 'sync');
+    is(`a changed check with ${what} is written again`, r.exit === 0 && /Synced 1 file/.test(r.out) && p.cli(p.dir, 'doctor').exit === 0, r.out);
+  }
+  fs.mkdirSync(path.join(p.dir, 'web/.guards'), { recursive: true });
+  from(newer);
+  fs.renameSync(hook, path.join(p.dir, 'web/.guards/deny-paths-hook.mjs'));
+  is('a newer check in another folder of a monorepo does not count', p.cli(p.dir, 'sync').exit === 0);
+  p.cli(p.dir, 'lock');
+  from(newer);
+  fs.rmSync(path.join(p.dir, '.claude/settings.json'));
+  const locked = p.cli(p.dir, 'doctor', '--json');
+  is('what doctor --json says of the lock names the newest version as well', locked.exit === 1 && !/npx guards-md (?:sync|lock|init)/.test(locked.out), locked.out);
 });
 
 await group(async () => {
@@ -555,6 +644,16 @@ await group(async () => {
   }
   fs.rmSync(path.join(g.dir, '.claude'), { recursive: true });
   is('in a checkout without them sync --check has nothing to compare', g.cli(g.dir, 'sync', '--check').exit === 0);
+  if (process.platform !== 'win32' && process.getuid() !== 0) {
+    g.cli(g.dir, 'sync');
+    fs.chmodSync(path.join(g.dir, '.claude'), 0);
+    const [shut, json] = [[], ['--json']].map((more) => g.cli(g.dir, 'sync', '--check', ...more));
+    fs.chmodSync(path.join(g.dir, '.claude'), 0o755);
+    is('a folder that may not be opened is not one that is missing, and sync --check names it', shut.exit === 1 && /cannot be read \(EACCES\), since the folder .*\.claude cannot be opened/.test(shut.out) && !/PASS/.test(shut.out), shut.out);
+    is('and its JSON says so', json.exit === 1 && jsonIn(json.out).ok === false && jsonIn(json.out).skipped.some((s) => s.agent === 'claude'), json.out);
+    is('once it may be opened, all is in line', g.cli(g.dir, 'sync', '--check').exit === 0);
+    fs.rmSync(path.join(g.dir, '.claude'), { recursive: true });
+  }
   // Whoever names other agents has not asked for this one.
   const q = place('not-asked-for');
   q.put(settings, '{\n  // team\n  "model": "opus"\n}\n');

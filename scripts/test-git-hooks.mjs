@@ -2,6 +2,7 @@
 // test-git-hooks.mjs: `guards-md install-hooks --git` in the repositories people really have. The git hooks belong to the
 // user, and core.hooksPath may point at a folder that every repository on the machine shares, so each case checks two
 // things: our check runs, and nothing of the user's is lost. Real commits, real git; exit 1 on a wrong answer.
+import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

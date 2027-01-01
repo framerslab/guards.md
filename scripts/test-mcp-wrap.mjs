@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Puts mcp-wrap in front of a small server that writes down all it gets, and looks at what reaches it and what comes back:
 // single calls, several in one array, calls without an id, and what the server itself sends in an array.
+import './own-git.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

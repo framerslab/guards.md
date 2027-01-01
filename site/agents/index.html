@@ -349,7 +349,7 @@
       <div class="wrap">
         <h2 id="prompts-off-title">Permission prompts off (YOLO mode)</h2>
         <p>If you work with an agent all day, you have probably turned its permission prompts off. You can keep it that way and still have a short list of files that stay closed. We keep <a href="https://github.com/framerslab/guards.md/tree/master/examples/prompts-off">a longer list for this</a>, with cloud credentials, package tokens and Terraform state as well as <code>.env</code> and keys.</p>
-        <p>The list is about files, and it does not make the agent careful. It can still delete, push and upload. You can have it <a href="#ask-first">ask you before it publishes, deploys or deletes data</a>, also with the prompts off. When nobody is watching, give it a container or a virtual machine to work in.</p>
+        <p>The list is about files, and it does not make the agent careful. It can still delete, push and upload. In Claude Code and Gemini CLI you can <a href="#ask-first">be asked before it publishes, deploys or deletes data</a>, with the prompts off too. When nobody is watching, give it a container or a virtual machine to work in.</p>
       </div>
     </section>
 
@@ -361,7 +361,7 @@
           <li><strong>With the tool's own login.</strong> Log in once yourself, for example with <code>npm login</code> or <code>gh auth login</code>. The agent can then run <code>gh release create</code> or <code>git push</code>. At <code>npm publish</code>, npm may ask for your second factor. In npm 12 the agent can run <code>npm stage publish</code>, which does not ask for it, and you release that version yourself with <code>npm stage approve</code>.</li>
           <li><strong>With the login files closed.</strong> npm keeps its token in <code>~/.npmrc</code>, and the list from the installer does not close that file. <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--preset publishing</span></code> writes a list that closes <code>.npmrc</code>, <code>.aws</code>, <code>.ssh</code> and <code>.config/gh</code> as well, and asks you before the agent publishes or deploys. The tools use their logins with it too. <a href="/editor/?template=publishing">Open it in the editor</a></li>
           <li><strong>With a token in .env.</strong> <code>node <span class="nb">--env-file=.env</span> publish.mjs</code> and <code>docker compose <span class="nb">--env-file</span> .env up</code> run, and so does a script in <code>package.json</code> that loads the file. <code>npx dotenv <span class="nb">-e</span> .env <span class="nb">--</span> npm publish</code> is refused on the command line, so put it into such a script. <code>source .env</code> is refused, because the rest of the line could print a value with <code>echo</code>.</li>
-          <li><strong>With every token open to the agent.</strong> If you want the agent to read your tokens and use them itself, run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--preset yolo</span></code>, or start from the example <a href="/editor/?template=yolo">True YOLO mode</a> in the editor. The list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check still refuses edits of <code>GUARDS.md</code>. With <code class="nb">--git</code> it also refuses a commit that holds a key.</li>
+          <li><strong>With every token open to the agent.</strong> If you want the agent to read your tokens and use them itself, run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--preset yolo</span></code>, or start from the example <a href="/editor/?template=yolo">True YOLO mode</a> in the editor. The list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check refuses edits of <code>GUARDS.md</code> as before. With <code class="nb">--git</code> it also refuses a commit that holds a key.</li>
         </ul>
         <p>A preset writes a whole <code>GUARDS.md</code>. If you have one already, add <code class="nb">--force</code>, and the old file is kept as <code>GUARDS.md.bak</code>.</p>
         <p>The list does not cover a token that is already in the agent's environment, where <code>printenv</code> shows it, or one that a tool prints when asked, as <code>gh auth token</code> does. An agent that can change <code>publish.mjs</code> can also make it print the token. If a token must never get out, publish from your build server, with a person who approves each release.</p>
@@ -371,7 +371,7 @@
     <section id="ask-first" class="doc-section" aria-labelledby="ask-first-title">
       <div class="wrap">
         <h2 id="ask-first-title">Be asked before an agent publishes, deploys or deletes data</h2>
-        <p>GUARDS.md can also say what needs your yes, and what an agent may not do at all. Add these lines between its two <code>---</code> lines:</p>
+        <p>GUARDS.md can also say what needs your yes, and what an agent may not do at all. Add these lines to the file at the top of your repository, between its two <code>---</code> lines:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>In GUARDS.md</span>
@@ -426,7 +426,7 @@
             </tbody>
           </table>
         </div>
-        <p>Drafts, dry runs and plans go through, such as <code class="nb">npm publish --dry-run</code> and <code class="nb">terraform plan</code>.</p>
+        <p>A mail draft, <code class="nb">npm publish --dry-run</code> and <code class="nb">terraform plan</code> go through. <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md">Every command, web address and tool that the names cover</a></p>
 
         <h3 id="ask-agents">Which agents ask you</h3>
         <p>Claude Code, Antigravity, GitHub Copilot and Gemini CLI show the question. The other agents with a check refuse the call and say why. In agents without a check, such as Aider and Zed, nothing changes.</p>
@@ -444,7 +444,7 @@ Do you want to proceed?
 ❯ 1. Yes
 &nbsp;&nbsp;2. No</pre>
         </div>
-        <p>It also comes with permission prompts off. We have seen that in Claude Code with <code><span class="nb">--dangerously-</span><span class="nb">skip-permissions</span></code> and in Gemini CLI 0.62.0 with <code class="nb">--yolo</code>. Antigravity and GitHub Copilot we have not tried yet. In <code class="nb">claude -p</code> nobody can answer, and the call is refused.</p>
+        <p>The question also comes with permission prompts off. We have seen that in Claude Code with <code><span class="nb">--dangerously-</span><span class="nb">skip-permissions</span></code> and in Gemini CLI 0.62.0 with <code class="nb">--yolo</code>. Antigravity and GitHub Copilot we have not tried yet. In <code class="nb">claude -p</code> nobody can answer, and the call is refused.</p>
 
         <h3 id="ask-limits">What the check does not recognise</h3>
         <ul class="plain-list">
@@ -452,7 +452,7 @@ Do you want to proceed?
           <li><strong>A tool with a name that says nothing,</strong> such as <code>run_task</code>.</li>
           <li><strong>What none of the seven names covers,</strong> such as <code class="nb">git push</code> or deleting files with <code>rm</code>.</li>
         </ul>
-        <p>For these, take a name of your own and list the commands or the tools. This asks before every <code class="nb">git push</code>:</p>
+        <p>For these, take a name of your own and list the commands or the tools. This asks before <code class="nb">git push</code>:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>A name of your own</span>

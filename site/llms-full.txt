@@ -327,7 +327,7 @@ npx guards-md init --hooks --all-agents
 
 If you work with an agent all day, you have probably turned its permission prompts off. You can keep it that way and still have a short list of files that stay closed. We keep [a longer list for this](https://github.com/framerslab/guards.md/tree/master/examples/prompts-off), with cloud credentials, package tokens and Terraform state as well as `.env` and keys.
 
-The list is about files, and it does not make the agent careful. It can still delete, push and upload. You can have it ask you before it publishes, deploys or deletes data, also with the prompts off. When nobody is watching, give it a container or a virtual machine to work in.
+The list is about files, and it does not make the agent careful. It can still delete, push and upload. In Claude Code and Gemini CLI you can be asked before it publishes, deploys or deletes data, with the prompts off too. When nobody is watching, give it a container or a virtual machine to work in.
 
 ### Let an agent publish and deploy
 
@@ -336,14 +336,14 @@ The check looks for closed files in a command. `npm publish`, `gh release create
 - **With the tool's own login.** Log in once yourself, for example with `npm login` or `gh auth login`. The agent can then run `gh release create` or `git push`. At `npm publish`, npm may ask for your second factor. In npm 12 the agent can run `npm stage publish`, which does not ask for it, and you release that version yourself with `npm stage approve`.
 - **With the login files closed.** npm keeps its token in `~/.npmrc`, and the list from the installer does not close that file. `npx guards-md init --hooks --preset publishing` writes a list that closes `.npmrc`, `.aws`, `.ssh` and `.config/gh` as well, and asks you before the agent publishes or deploys. The tools use their logins with it too. [Open it in the editor](https://www.guards.md/editor/?template=publishing)
 - **With a token in .env.** `node --env-file=.env publish.mjs` and `docker compose --env-file .env up` run, and so does a script in `package.json` that loads the file. `npx dotenv -e .env -- npm publish` is refused on the command line, so put it into such a script. `source .env` is refused, because the rest of the line could print a value with `echo`.
-- **With every token open to the agent.** If you want the agent to read your tokens and use them itself, run `npx guards-md init --hooks --preset yolo`, or start from the example [True YOLO mode](https://www.guards.md/editor/?template=yolo) in the editor. The list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`. With `--git` it also refuses a commit that holds a key.
+- **With every token open to the agent.** If you want the agent to read your tokens and use them itself, run `npx guards-md init --hooks --preset yolo`, or start from the example [True YOLO mode](https://www.guards.md/editor/?template=yolo) in the editor. The list is empty, and a key in a command goes through. What the agent reads goes to the model it runs on. The check refuses edits of `GUARDS.md` as before. With `--git` it also refuses a commit that holds a key.
 A preset writes a whole `GUARDS.md`. If you have one already, add `--force`, and the old file is kept as `GUARDS.md.bak`.
 
 The list does not cover a token that is already in the agent's environment, where `printenv` shows it, or one that a tool prints when asked, as `gh auth token` does. An agent that can change `publish.mjs` can also make it print the token. If a token must never get out, publish from your build server, with a person who approves each release.
 
 ### Be asked before an agent publishes, deploys or deletes data
 
-GUARDS.md can also say what needs your yes, and what an agent may not do at all. Add these lines between its two `---` lines:
+GUARDS.md can also say what needs your yes, and what an agent may not do at all. Add these lines to the file at the top of your repository, between its two `---` lines:
 
 ```
 actions:
@@ -367,7 +367,7 @@ actions:
 | `send_message` | Messages in Slack, Discord or Telegram: a tool that sends one, or `curl` to a webhook |
 | `send_email` | Mail: a tool that sends it, or a program such as `sendmail` |
 
-Drafts, dry runs and plans go through, such as `npm publish --dry-run` and `terraform plan`.
+A mail draft, `npm publish --dry-run` and `terraform plan` go through. [Every command, web address and tool that the names cover](https://github.com/framerslab/guards.md/blob/master/docs/actions.md)
 
 #### Which agents ask you
 
@@ -386,14 +386,14 @@ Do you want to proceed?
   2. No
 ```
 
-It also comes with permission prompts off. We have seen that in Claude Code with `--dangerously-skip-permissions` and in Gemini CLI 0.62.0 with `--yolo`. Antigravity and GitHub Copilot we have not tried yet. In `claude -p` nobody can answer, and the call is refused.
+The question also comes with permission prompts off. We have seen that in Claude Code with `--dangerously-skip-permissions` and in Gemini CLI 0.62.0 with `--yolo`. Antigravity and GitHub Copilot we have not tried yet. In `claude -p` nobody can answer, and the call is refused.
 
 #### What the check does not recognise
 
 - **A script.** The check reads the command, not what a script does. `npm run release`, `make deploy` and `./deploy.sh` run, even when they publish or deploy.
 - **A tool with a name that says nothing,** such as `run_task`.
 - **What none of the seven names covers,** such as `git push` or deleting files with `rm`.
-For these, take a name of your own and list the commands or the tools. This asks before every `git push`:
+For these, take a name of your own and list the commands or the tools. This asks before `git push`:
 
 ```
 actions:
@@ -2126,7 +2126,7 @@ Yes. `npx guards-md session apply --prompt "Do not deploy, and keep invoices/ cl
 
 ### Can I let the agent use my tokens directly?
 
-Yes. Run `npx guards-md init --hooks --preset yolo`. It writes a GUARDS.md with an empty list. If you have one already, add `--force`, and the old file is kept beside it. The agent then reads `.env` and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of `GUARDS.md`. [See the file in the editor](https://www.guards.md/editor/?template=yolo)
+Yes. Run `npx guards-md init --hooks --preset yolo`. It writes a GUARDS.md with an empty list. If you have one already, add `--force`, and the old file is kept beside it. The agent then reads `.env` and keys like any other file, and what it reads goes to the model it runs on. The check refuses edits of `GUARDS.md` as before. [See the file in the editor](https://www.guards.md/editor/?template=yolo)
 
 ### Claude Code has deny rules already. Why use this?
 

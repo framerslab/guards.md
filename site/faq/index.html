@@ -115,7 +115,7 @@
             "name": "Can I let the agent use my tokens directly?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Run npx guards-md init --hooks --preset yolo. It writes a GUARDS.md with an empty list. If you have one already, add --force, and the old file is kept beside it. The agent then reads .env and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of GUARDS.md. See the file in the editor"
+              "text": "Yes. Run npx guards-md init --hooks --preset yolo. It writes a GUARDS.md with an empty list. If you have one already, add --force, and the old file is kept beside it. The agent then reads .env and keys like any other file, and what it reads goes to the model it runs on. The check refuses edits of GUARDS.md as before. See the file in the editor"
             }
           },
           {
@@ -393,7 +393,7 @@
         </article>
         <article id="open-tokens" class="faq-item">
           <h2>Can I let the agent use my tokens directly?</h2>
-          <p>Yes. Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--preset yolo</span></code>. It writes a GUARDS.md with an empty list. If you have one already, add <code class="nb">--force</code>, and the old file is kept beside it. The agent then reads <code>.env</code> and keys like any other file, and what it reads goes to the model it runs on. The check still refuses edits of <code>GUARDS.md</code>. <a href="/editor/?template=yolo">See the file in the editor</a></p>
+          <p>Yes. Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--preset yolo</span></code>. It writes a GUARDS.md with an empty list. If you have one already, add <code class="nb">--force</code>, and the old file is kept beside it. The agent then reads <code>.env</code> and keys like any other file, and what it reads goes to the model it runs on. The check refuses edits of <code>GUARDS.md</code> as before. <a href="/editor/?template=yolo">See the file in the editor</a></p>
         </article>
         <article id="deny" class="faq-item">
           <h2>Claude Code has deny rules already. Why use this?</h2>

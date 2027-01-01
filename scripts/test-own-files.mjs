@@ -1515,7 +1515,7 @@ group(() => {
   const first = p.cli('init', '--hooks');
   is('git is told beside the check, and the output names the folder', first.exit === 0 && p.same(rel, '* linguist-generated -diff\n') && first.out.includes('.guards/'), first.out);
   is('git goes by it', /^\.guards\/deny-paths-hook\.mjs: linguist-generated: set$/m.test(p.git('check-attr', 'linguist-generated', hook)));
-  is('a linter is told in the file itself', p.text(hook).startsWith('#!/usr/bin/env node\n/* eslint-disable */\n'));
+  is('a linter is told in the file itself', p.text(hook).startsWith('#!/usr/bin/env node\n/* eslint max-lines: ["error", 9] */\n/* eslint-disable */\n'));
   is('doctor knows the check', p.cli('doctor').exit === 0);
   fs.rmSync(p.file(rel));
   const check = p.cli('sync', '--check');

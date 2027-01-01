@@ -8959,7 +8959,8 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
   let text = String(existingText ?? '');
   // The mark of an editor in front of the first line stays in front of ours.
   if (text.startsWith('\uFEFF')) return `\uFEFF${insertOrUpdateEarlyFence(text.slice(1), block)}`;
-  ({ text } = moveOwnLinesOut(text, 'AGENTS.md', { block }));
+  let moved;
+  ({ text, moved } = moveOwnLinesOut(text, 'AGENTS.md', { block }));
   const windows = (text.match(/\r\n/g) || []).length;
   const eol = windows > (text.match(/\n/g) || []).length - windows ? '\r\n' : '\n';
   const blockLines = block.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
@@ -8981,7 +8982,7 @@ export function insertOrUpdateEarlyFence(existingText, block = AGENTS_MD_LINK_BL
     const fenced = plain.slice(s, e + 1).join('\n');
     // A formatter may have wrapped our lines, or put empty ones between them. Written back, it would do the same again.
     const words = (these) => these.join(' ').replace(/\s+/g, ' ').replace(/ [*+] (?=[A-Z])/g, ' - ').trim();
-    if (words(plain.slice(s, e + 1)) === words(blockLines)) return text;
+    if (fenced === blockLines.join('\n') || (moved.length === 0 && words(plain.slice(s, e + 1)) === words(blockLines))) return text;
     // Early versions put the block at the end of the file, where an agent may not read it.
     const atTheEnd = h2Lines.some((h) => h < s) && fenced.includes('Deterministic runtime and file-access policy is declared in [GUARDS.md](./GUARDS.md)');
     if (e === lines.length - 1 && !text.endsWith('\n') && !atTheEnd) return lines.slice(0, s).join('') + withoutLastEnd(made);

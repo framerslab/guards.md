@@ -8657,6 +8657,15 @@ function runHookRuntime(deps) {
             if (root) gitRoots.set(dir, resolveRealPathBestEffort(root) === repoRootReal ? repoRootRaw : root);
             return gitRoots.get(dir);
           };
+          // Whether a git command that is handed commits prints the files in them: git show, git log -p, git grep. git show --stat does not.
+          const printsFiles = (v) => {
+            const words = v.head === 'git' ? v.own.slice(1).map((w) => w.text) : [];
+            const at = words.findIndex((word, i) => !word.startsWith('-') && !/^-[cC]$/.test(words[i - 1] || ''));
+            const given = words.slice(at + 1);
+            const asks = given.some((word) => /^(?:-p|-u|--patch.*|-U\d*|--unified.*|--cc|-c|-m|-L.*|--binary|--word-diff.*|--color-words.*)$/.test(word));
+            const less = given.some((word) => /^(?:-s|--no-patch|--name-only|--name-status|--quiet|--(?:short|num|dir)?stat(?:=.*)?|--summary)$/.test(word));
+            return /^(?:show|diff|grep|format-patch)$/.test(words[at] || '') ? asks || !less : asks && /^(?:log|whatchanged|diff-tree)$/.test(words[at] || '');
+          };
           const PRINTERS_RE = /^(?:log|shortlog|rev-list|whatchanged|diff-tree|diff-index|diff-files|format-patch|range-diff|fast-export|request-pull|reflog|diff|show|stash)$/;
           const isSought = (words, i) => /^-[SG]./.test(words[i].text) || (i > 0 && /^(?:-[SG]|--(?:grep|author|committer|since|until|before|after|grep-reflog))$/.test(words[i - 1].text) && !words.slice(0, i).some((w) => w.text === '--'));
           const plain = rest.filter((one, i) => (!one.text.startsWith('-') || one.text === '-') && !(sub !== 'stash' && PRINTERS_RE.test(sub) && isSought(rest, i))).map((one) => one.text);
@@ -8848,14 +8857,16 @@ function runHookRuntime(deps) {
               const takes = handedOn(u);
               for (const file of takes.changed ? patchNames(dir, sub, words) || [] : []) if (takes.changed(file)) look(dir, file, true, leftByTakers(u, file));
             }
-            if (!shows) { // git show --name-only HEAD | xargs cat, git rev-list -5 HEAD | xargs git show
+            if (!shows) { // git show --name-only HEAD | xargs cat, and git rev-list HEAD | xargs -n1 git show
               const takes = handedOn(u);
+              const isNames = flags.some((word) => /^--(?:name-only|name-status|numstat|raw|stat(?:=.*)?)$/.test(word));
+              const isShown = !isNames && takers(u).some((t) => t.args && printsFiles(t.v)); // commits: what was in their files counts, on the disk or not
               const from = takes.read ? top() || dir : dir;
               const [start, wasSlow] = [Date.now(), gitSlow];
-              const listed = takes.read ? patchNames(dir, sub, ['--no-renames', ...words], undefined, 700) || [] : [];
+              const listed = isShown || (isNames && takes.read) ? patchNames(dir, sub, ['--no-renames', ...words], undefined, 700) || [] : [];
               gitSlow = wasSlow; // the time it took is not taken from the questions that decide what git may replace
               if (gitUntil) gitUntil += Date.now() - start;
-              for (const file of listed) if (takes.read(file) && exists(from, file)) look(from, file, false);
+              for (const file of listed) if (isShown || (takes.read(file) && exists(from, file))) look(from, file, false);
             }
             if (!shows && sub !== 'stash') return; // which files, not what is in them
             // git log -L 1,5:src/a.js prints those lines of that file and nothing else.

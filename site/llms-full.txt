@@ -1683,7 +1683,7 @@ npx guards-md init --hooks
 | PHP | `curl -fsSL --create-dirs -o src/Guards.php https://raw.githubusercontent.com/framerslab/guards.md/v1.5.0/packages/guards-php/src/Guards.php` | One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project. |
 | C++ | `curl -LO https://raw.githubusercontent.com/framerslab/guards.md/master/packages/guards-cpp/include/guards.hpp` | One header for C++17 and newer, without other libraries. It has a C interface too. |
 
-None of them needs an account, and all of them are under Apache-2.0. The JavaScript, Python, Go, Rust, Java, Ruby and C++ versions run the same [69 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on every change. The .NET and PHP versions have tests of their own.
+None of them needs an account, and all of them are under Apache-2.0. With every change they run the same [226 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on [Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml).
 
 ### The same example in each language
 
@@ -2288,7 +2288,7 @@ Both commands work offline once the package is on the machine.
 # every GUARDS.md here
 npx guards-md check .
 
-# the 163 shared test cases
+# the 226 shared test cases
 npx guards-md verify-conformance
 ```
 

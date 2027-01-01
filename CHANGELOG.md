@@ -32,7 +32,9 @@ A subfolder used to be able to tighten `mode` or `boundaries`. Now the reader ig
 
 **Saving text.** The default for `memory_write` changed from `verify_and_redact` to `redact`. Both spellings now mean `redact`. The check that `premise_guard` used to request when saving text is now a library setting. Readers still accept that key and its alias `anti_gaslighting`, along with `issuer`, `standard`, `license` and `preset`. New files leave them out.
 
-**The specification is a third as long,** and the page on the site is made from [`SPEC.md`](./SPEC.md). It says how the format grows: a new key needs a new version number, and a program that meets a newer file says so and stops. All eight languages read the new form, and the shared test cases went from 69 to 162. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text run the cases for running answers. The two converter cases test the tool alone. Programs test the calls they cover separately.
+**The specification is rewritten in plain words,** and the page on the site is made from [`SPEC.md`](./SPEC.md). It says how the format grows: a new key needs a new version number, and a program that meets a newer file says so and stops.
+
+**Every reader gives the same answer.** For a file written loosely, one language refused what another read: `deny_paths:[]` without a blank, a no-break space behind an entry, two quoted entries without a comma. Each such point has one answer now. The shared test cases went from 69 to 226, and with every change the readers of eight languages also answer the same [45,041 made-up lines](./conformance/agree/README.md) on Linux, macOS and Windows, and a program compares the answers. Readers run the cases for reading files, matching paths and joining subfolder lists. Programs that check text run the cases for running answers. The two converter cases test the tool alone. Programs test the calls they cover separately.
 
 ## 1.4.0, 31 December 2026
 

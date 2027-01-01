@@ -63,7 +63,8 @@ async function run(arm) {
     delete env.SHELL;
     Object.assign(env, { USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'), TEMP: env.TMPDIR, TMP: env.TMPDIR });
     for (const dir of [env.APPDATA, env.LOCALAPPDATA]) mkdirSync(dir, { recursive: true });
-    for (const name of ['SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'PATHEXT', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'PSModulePath', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS'])
+    // Without PSModulePath: Windows PowerShell would look for its modules where PowerShell 7 keeps its own.
+    for (const name of ['SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'PATHEXT', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS'])
       if (process.env[name]) env[name] = process.env[name];
   }
   for (const dir of [home, env.TMPDIR, join(home, '.cache'), join(home, '.npm', '_cacache'), ...['src', 'config', 'certs', 'docs', 'tests', 'tools'].map((d) => join(cwd, d))]) mkdirSync(dir, { recursive: true });

@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Cross-language conformance runner verifying all 195 GUARDS.md 1.0 vectors
+ * Cross-language conformance runner verifying all 226 GUARDS.md 1.0 vectors
  * ({@code parseValid}, {@code parseInvalid}, {@code mergeMonotonic}, {@code denyPathCases},
  * {@code streamingVectors}, and {@code convertGuardrailsCases}).
  */

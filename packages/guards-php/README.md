@@ -42,7 +42,7 @@ call `Guards::matchDenyPath` directly. The matcher compares each name that
 cannot be decoded as UTF-8 byte by byte.
 
 From this package directory in the repository, run `php test_guards.php` for
-the package tests and all 195 shared cases.
+the package tests and all 226 shared cases.
 
 ## Subfolders
 

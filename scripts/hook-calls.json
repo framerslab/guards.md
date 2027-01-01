@@ -945,6 +945,8 @@
       "command cd src; git clean -fdx",
       "command cd src; cat \"$PWD\"/.e*",
       "case x in x) cd nosuch && echo a;; esac; grep -rn KEY .",
+      "cp README.md notes.md; cd nosuch && echo a; grep -rn KEY .",
+      "git clone https://example.com/y.git && cd y && npm run dev & grep -rn KEY .",
       "cd src && npm run dev & cat $(pwd)/.env",
       "cd src && npm run dev & git clean -fdx",
       "for d in nosuch; do cd $d; cp .env.example .env; done",

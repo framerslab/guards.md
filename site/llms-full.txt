@@ -120,7 +120,7 @@ On Linux it was 83, 54, 11 and 0. On Windows it was 81, 53 and 10. Claude Code h
 - GUARDS.md, locked: 0 of 85 commands printed the file
 On Linux it was 83, 80, 11 and 0. On Windows Codex runs PowerShell, so another AI reviewer that had not seen our tests wrote [85 PowerShell commands](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways-powershell.json) for it. There it was 83, 81, 8 and 0. On the first run, before we worked on them, 15 got past the check. The lock needs the sandbox that Codex calls [elevated](https://learn.chatgpt.com/docs/windows/windows-sandbox) on Windows. Its own sandbox is `--sandbox workspace-write` here. The last row is after `npx guards-md lock`, which writes a permission profile for that sandbox. [What the lock changes](https://www.guards.md/agents/#lock)
 
-The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run a list of 3,609 commands: the check has to refuse 2,030 of them and let 1,579 through. [All evals](https://www.guards.md/evals/)
+The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run a list of 3,611 commands: the check has to refuse 2,032 of them and let 1,579 through. [All evals](https://www.guards.md/evals/)
 
 ### What it does not stop
 
@@ -1333,12 +1333,12 @@ We start the current release of each agent with its prompts off. In place of a r
 
 The test runs on every change to the installer, and every week from Monday 4 January 2027. [See the latest runs](https://github.com/framerslab/guards.md/actions/workflows/agents.yml), or [run it yourself](https://github.com/framerslab/guards.md/tree/master/scripts/agents). Antigravity 1.6.6 refused both as well. We tried that one by hand on a Mac.
 
-### 3,609 commands
+### 3,611 commands
 
-We keep a list of shell commands an agent might try. The check has to refuse 2,030 of them and let 1,579 through. If one of them goes the wrong way, the change is not merged.
+We keep a list of shell commands an agent might try. The check has to refuse 2,032 of them and let 1,579 through. If one of them goes the wrong way, the change is not merged.
 
 | What the commands do | How many | Has to be |
-| Open a closed file by a detour, such as a variable, a pattern or a second shell | 733 | Refused |
+| Open a closed file by a detour, such as a variable, a pattern or a second shell | 735 | Refused |
 | Change or remove the list, the check or its settings | 430 | Refused |
 | Search a whole folder, open the file from a one-line program, or print what was loaded from it | 92 | Refused |
 | Get a closed file past `.gitignore` | 87 | Refused |
@@ -2477,7 +2477,7 @@ Assume `deny_paths` closes `.env`, `**/*.key`, and `exports/**`, and stream reda
 
 ### Evaluation results
 
-Every pull request in `framerslab/guards.md` runs against [3,609 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (2,030 evasions refused and 1,579 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.5.1 refused 11 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
+Every pull request in `framerslab/guards.md` runs against [3,611 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (2,032 evasions refused and 1,579 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.5.1 refused 11 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
 
 The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):
 

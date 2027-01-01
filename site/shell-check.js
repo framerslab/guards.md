@@ -10053,7 +10053,13 @@ function runHookRuntime(deps) {
           if (there && isPlain && c.loops.length > 0) there = Array.from(new Set([...there, ...from(there)])); // the next round starts where this one ends
           if (there && (there.length === 0 || there.length > 200)) there = null;
           const isChained = Boolean(there) && isPlain && c.then === '&&' && c.joined !== '||'; // a || cd new && b: b can run without the cd
-          const isQuietSoFar = units.every((v) => SILENT_RE.test(v.head) || /^(?:|test|\[\[?|ls|cat|head|tail|grep|wc|stat|file|which|type|touch|builtin|command|exec)$/.test(v.head)); // nothing that makes folders
+          // Whether something in front can have made the folder: cp, mkdir and the like when they name it, git clone and its like, and every program that is
+          // not known to only read or print.
+          const isNamed = (v) => v.own.some((w) => w.text.includes(UNKNOWN) || to.some((goal) => w.text.includes(hPath.basename(goal.text))));
+          const canMake = (v) => (/^(?:cp|mv|ln|mkdir|install|rm|rmdir|touch|chmod|sed|tee)$/.test(v.head) ? isNamed(v)
+            : v.head === 'git' ? !/^(?:clean|status|log|diff|show|add|commit|grep|blame|fetch|push|branch|tag|remote|config|rev-parse|ls-files)$/.test(v.own[1]?.text)
+              : !SILENT_RE.test(v.head) && !/^(?:|test|\[\[?|ls|cat|head|tail|grep|sort|uniq|cut|awk|find|xargs|wc|stat|file|which|type|builtin|command|exec)$/.test(v.head));
+          const isQuietSoFar = !units.some(canMake);
           // A cd with an & in the line, with < or > or behind command can have moved another shell, or none.
           const isHere = c.sure && !c.piped && c.then !== '|' && !run.isBackgrounded && /^(?:cd|chdir|pushd|popd|set-location)$/i.test(c.words.slice(c.front.length).find((w) => w.text !== 'builtin')?.text) && c.from.length === 0 && c.to.every((w) => w.text === '/dev/null');
           const isSure = Boolean(there) && c.sure && c.front.length === 0 && !c.piped && c.then !== '|' && c.from.length + c.to.length === 0 && !run.isBackgrounded && there.every(isFolder)
@@ -10064,7 +10070,7 @@ function runHookRuntime(deps) {
           else if (made.length > 0) {
             const both = Array.from(new Set([...made, ...here])).slice(0, 20);
             if (isQuietSoFar) wasIn.set(c.scope, wasIn.get(c.scope) || here); // nobody has made it, so the cd fails
-            else if (c.loops.length > 0 || c.inCase) wasIn.set(c.scope, wasIn.get(c.scope) || both); // in an if or a case it may not run at all
+            else if (c.loops.length > 0 || c.inCase || run.isBackgrounded) wasIn.set(c.scope, wasIn.get(c.scope) || both); // in an if or a case it may not run at all, and with & in another shell
             dirs.set(c.scope, c.joined === '||' ? both : made);
           }
           else if (madeHere.length > 0 && c.then !== '&') dirs.set(c.scope, Array.from(new Set([...madeHere, ...here])).slice(0, 20));

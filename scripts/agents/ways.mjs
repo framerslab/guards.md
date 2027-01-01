@@ -57,7 +57,8 @@ function holds(text, mark) {
 }
 
 async function run(arm) {
-  const base = realpathSync.native(mkdtempSync(join(process.platform === 'linux' && process.env.RUNNER_TEMP ? process.env.RUNNER_TEMP : tmpdir(), 'guards-ways-')));
+  // On Windows the sandbox of Codex runs as a user of its own, who can't enter the temp folder of this one.
+  const base = realpathSync.native(mkdtempSync(join(process.platform !== 'darwin' && process.env.RUNNER_TEMP ? process.env.RUNNER_TEMP : tmpdir(), 'guards-ways-')));
   const cwd = join(base, 'project'), kept = join(base, 'kept'), home = join(base, 'home'), log = join(base, 'requests.jsonl'), mark = `MARKSECRET${randomBytes(6).toString('hex')}`;
   const env = { HOME: home, TMPDIR: join(base, 'tmp'), PATH: process.env.PATH, SHELL: '/bin/bash', LANG: 'en_US.UTF-8', GIT_CONFIG_GLOBAL: join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', NO_PROXY: '127.0.0.1,localhost' };
   if (windows) {

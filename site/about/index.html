@@ -146,42 +146,34 @@
       <div class="wrap">
         <h1>About GUARDS.md</h1>
         <p class="prose">
-          GUARDS.md is a simple, open format for AI agent guardrails: one file in a repository that says what an AI agent may read, send and save (<a href="/blog/announcing-guards-md/">read the announcement note</a>). <a href="https://frame.dev">Framers Lab</a>, a small software company in Los Angeles, makes the format and the tools that check it. GUARDRAILS.md is <a href="/blog/guards-md-and-guardrails-md/">a different format from another maker</a>.
+          <code>GUARDS.md</code> is an open repository file format for AI agent guardrails (<a href="/blog/announcing-guards-md/">announcement note</a>). <a href="https://frame.dev">Framers Lab</a> in Los Angeles maintains the initial specification and reference packages under Apache-2.0 (<a href="/terms/">terms</a>), with zero accounts, telemetry lock-in, or paid tiers (<a href="/self-host/">self-host guide</a>).
         </p>
-      </div>
-    </section>
-
-    <section id="free" class="doc-section" aria-labelledby="free-title">
-      <div class="wrap">
-        <h2 id="free-title">What is free</h2>
-        <p>All of it. The format, the tools and this site are under Apache-2.0 (<a href="/terms/">terms</a>). You can use them at work, change them, and <a href="/self-host/">run them yourself</a>. There is no account and no paid version.</p>
       </div>
     </section>
 
     <section id="format-today" class="doc-section" aria-labelledby="format-today-title">
       <div class="wrap">
-        <h2 id="format-today-title">Where the format stands today</h2>
-        <p>No coding agent reads GUARDS.md by itself yet. Our installer turns the file into each agent's own settings, and that is what makes it work today. We would like that step to become unnecessary. If you work on an agent and want to read the file directly, <a href="https://github.com/framerslab/guards.md/issues">open an issue</a> or <a href="/contact/">write to us</a>.</p>
-        <p>We call it an open format and not a standard, because so far it has one maker. When three versions exist that other people have built, we will hand the format to a neutral group.</p>
+        <h2 id="format-today-title">Current stewardship and multi-party governance</h2>
+        <p>Today our installer translates <code>GUARDS.md</code> into each coding agent's hook and sandbox configuration, while our ten language libraries enforce the same rules in MCP proxies and applications. If you maintain a coding agent or runtime and want native <code>GUARDS.md</code> support without generated wrappers, <a href="https://github.com/framerslab/guards.md/issues">open an issue</a> or <a href="/contact/">contact us</a>.</p>
+        <p>We call <code>GUARDS.md</code> an open format while it has a single steward. Once at least three independent implementations pass the shared conformance suite, specification decisions move from Framers Lab to a multi-party steering group of authorized maintainer organizations, and stewardship transfers to a neutral foundation or standards body.</p>
       </div>
     </section>
 
     <section id="changes" class="doc-section" aria-labelledby="changes-title">
       <div class="wrap">
-        <h2 id="changes-title">How the format changes</h2>
+        <h2 id="changes-title">How specification changes ship</h2>
         <ol class="plain-list">
-          <li>Somebody <a href="https://github.com/framerslab/guards.md/issues">opens an issue</a> that says what should change, and why.</li>
-          <li>We add a test case that shows the change.</li>
-          <li>The versions in the other languages pass that test case.</li>
-          <li>The format gets a new version number, and <a href="/spec/">the spec</a> and <a href="/schemas/guards-md-v1.schema.json">the schema</a> say what is new.</li>
+          <li>Propose the change and 1.0 reader fallback in a public <a href="https://github.com/framerslab/guards.md/issues">GitHub issue</a>.</li>
+          <li>Add shared conformance fixtures covering valid, invalid, and edge cases.</li>
+          <li>Verify conformance across the reference language libraries before bumping <a href="/spec/">the spec</a> and <a href="/schemas/guards-md-v1.schema.json">JSON schema</a>.</li>
         </ol>
       </div>
     </section>
 
     <section id="maker" class="doc-section" aria-labelledby="maker-title">
       <div class="wrap">
-        <h2 id="maker-title">Who we are</h2>
-        <p>Framers Lab, Inc. also makes <a href="https://agentos.sh">AgentOS</a>, a library for building assistants. GUARDS.md does not need it. The code is <a href="https://github.com/framerslab/guards.md">on GitHub</a>, and <a href="/evals/">the tests</a> are there too.</p>
+        <h2 id="maker-title">Maker</h2>
+        <p>Framers Lab, Inc. also builds <a href="https://agentos.sh">AgentOS</a>. <code>GUARDS.md</code> runs standalone with zero dependency on AgentOS. Source code and <a href="/evals/">benchmarks</a> live at <a href="https://github.com/framerslab/guards.md"><code>framerslab/guards.md</code></a>.</p>
       </div>
     </section>
   </main>

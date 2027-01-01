@@ -166,10 +166,16 @@
             maxlength="4096"
             spellcheck="false"
             autocomplete="off"
-            placeholder="Describe your project"
+            placeholder="Describe your stack (e.g. Next.js app with Stripe, Postgres and AWS)"
           />
-          <button id="wb-compile-btn" type="submit" class="plain-btn">Write it</button>
+          <button id="wb-compile-btn" type="submit" class="plain-btn is-solid">Write it</button>
         </form>
+        <div class="wb-prompt-examples" role="group" aria-label="Example stacks">
+          <button type="button" class="plain-btn wb-chip-btn" data-prompt-example="Next.js app with Stripe, Postgres and AWS">Next.js + Stripe</button>
+          <button type="button" class="plain-btn wb-chip-btn" data-prompt-example="Python FastAPI service with Postgres and Docker">Python + Postgres</button>
+          <button type="button" class="plain-btn wb-chip-btn" data-prompt-example="Terraform, Kubernetes, AWS IAM and SSH keys">Terraform + K8s</button>
+          <button type="button" class="plain-btn wb-chip-btn" data-prompt-example="Healthcare FHIR API with patient records and SQLite">Healthcare API</button>
+        </div>
         <div role="status" aria-live="polite">
           <p id="wb-compiler-receipt" class="wb-receipt-line" hidden></p>
         </div>

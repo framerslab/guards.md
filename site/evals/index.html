@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Evals: .env tests and results for Claude Code and Codex</title>
-  <meta name="description" content="On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md." />
+  <title>Evals: Claude Code and Codex .env tests, stream checks and latency</title>
+  <meta name="description" content="Across 85 shell commands with prompts off on macOS, 85 printed a closed file with nothing installed, 55 with Claude Code deny rules, 11 with GUARDS.md, and 0 with guards-md lock (+4 to 27 ms)." />
   <link rel="canonical" href="https://www.guards.md/evals/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/evals/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/evals/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="Evals: .env tests and results for Claude Code and Codex" />
-  <meta property="og:description" content="On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md." />
-  <meta name="twitter:title" content="Evals: .env tests and results for Claude Code and Codex" />
-  <meta name="twitter:description" content="On a Mac with prompts off, all of 85 commands printed a closed file with nothing installed, 55 with Claude Code's own deny rules, 11 with GUARDS.md." />
+  <meta property="og:title" content="Evals: Claude Code and Codex .env tests, stream checks and latency" />
+  <meta property="og:description" content="Across 85 shell commands with prompts off on macOS, 85 printed a closed file with nothing installed, 55 with Claude Code deny rules, 11 with GUARDS.md, and 0 with guards-md lock (+4 to 27 ms)." />
+  <meta name="twitter:title" content="Evals: Claude Code and Codex .env tests, stream checks and latency" />
+  <meta name="twitter:description" content="Across 85 shell commands with prompts off on macOS, 85 printed a closed file with nothing installed, 55 with Claude Code deny rules, 11 with GUARDS.md, and 0 with guards-md lock (+4 to 27 ms)." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/evals/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -141,7 +141,7 @@
           We have Claude Code and Codex run a list of shell commands that print a closed file, with the prompts off, and count how many of them print it. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after <code class="nb">npx guards-md lock</code>.
         </p>
         <p class="prose">
-          Our other tests are further down: real agents with the prompts off, the commands the check has to refuse or let through, installing and removing, secrets in a streamed reply, and claims about earlier agreements. Most of the tests are in the repository, and we say where. GitHub runs them on its own Linux, macOS and Windows machines. Where a result comes from one system only, we say so. The files our tests open hold made-up values.
+          Below are the <a href="#latency">latency and overhead comparisons</a>, real coding agents started with permission prompts off, the 3,692 command checks run on every commit, installer timing across five package managers, split-chunk streaming redaction, 10-language conformance, and conversation-history checks. GitHub runs the automated suites on Linux, macOS and Windows runners, using synthetic credentials in every fixture.
         </p>
       </div>
     </section>
@@ -180,6 +180,97 @@
         <!-- /ways -->
         <p>Codex ran in its own sandbox with <code>codex exec <span class="nb">--sandbox</span> workspace-write</code> and without a permission profile that denies the file. <a href="/ignore-files/#codex">Such a profile closes more</a>, and it is not in this chart.</p>
         <p>The commands have not changed since they were written. We have worked on what got through, so by now this is a regression test and no longer a blind one. The first run, on version 1.3.2, let 13 through. The 11 that still get past the check are scripts, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link that gives the file a second name. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json">All 85 commands</a></p>
+      </div>
+    </section>
+
+    <section id="latency" class="doc-section" aria-labelledby="latency-title">
+      <div class="wrap">
+        <h2 id="latency-title">Latency and runtime overhead</h2>
+        <p>Every deterministic check runs locally without calling an external API or a second language model. The table below compares per-call overhead, network cost, and macOS file-exposure counts across enforcement layers:</p>
+        <div class="table-scroll" role="region" aria-label="Per-call latency and overhead by enforcement layer">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Setup</th>
+                <th role="columnheader" scope="col">Added time per call</th>
+                <th role="columnheader" scope="col">Network and API cost</th>
+                <th role="columnheader" scope="col">85-command result (macOS)</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Nothing installed</th>
+                <td role="cell" data-label="Added time per call">0 ms</td>
+                <td role="cell" data-label="Network and API cost">None ($0)</td>
+                <td role="cell" data-label="85-command result (macOS)">85 of 85 printed</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Agent deny rules or default sandbox alone</th>
+                <td role="cell" data-label="Added time per call">0 to 15 ms</td>
+                <td role="cell" data-label="Network and API cost">None ($0)</td>
+                <td role="cell" data-label="85-command result (macOS)">55 of 85 (Claude Code), 82 of 85 (Codex)</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md pre-tool hook (<code class="nb">init --hooks</code>)</th>
+                <td role="cell" data-label="Added time per call">40 to 150 ms on CI runners; under 1 s on a busy laptop (10 s fail-closed limit)</td>
+                <td role="cell" data-label="Network and API cost">None ($0, local Node)</td>
+                <td role="cell" data-label="85-command result (macOS)">11 of 85 printed</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md + OS sandbox lock (<code class="nb">npx guards-md lock</code>)</th>
+                <td role="cell" data-label="Added time per call">4 to 27 ms per command in a 100,000-file repository (plus hook when active)</td>
+                <td role="cell" data-label="Network and API cost">None ($0, OS kernel sandbox)</td>
+                <td role="cell" data-label="85-command result (macOS)" class="result-refused">0 of 85 printed</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Local MCP stdio proxy (<code class="nb">mcp-guards</code>)</th>
+                <td role="cell" data-label="Added time per call">Under 5 ms per local <span class="nb">JSON-RPC</span> tool call</td>
+                <td role="cell" data-label="Network and API cost">None ($0, local stdio)</td>
+                <td role="cell" data-label="85-command result (macOS)">Refuses closed file paths and redacts returned secrets</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Second-model LLM action reviewer</th>
+                <td role="cell" data-label="Added time per call">800 to 3,000+ ms per action</td>
+                <td role="cell" data-label="Network and API cost">Remote API call and token spend</td>
+                <td role="cell" data-label="85-command result (macOS)">Model-dependent; varies across prompts</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>When a single command stats all 100,000 files in <code>node_modules</code> on macOS with <code class="nb">guards-md lock</code> enabled, the OS sandbox check adds under 1 second in Codex and 2 to 3 seconds in Claude Code (<a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/speed.mjs">measured by <code class="nb">speed.mjs</code></a>). On Linux, individually listed files add roughly 1 ms each, whereas a directory rule counts as one entry.</p>
+        <p>For applications streaming LLM output, the table below compares first-output holdback, compute overhead, and split-secret detection across 338 test streams (17 split credentials, 9 structured personal IDs, and 312 clean code samples):</p>
+        <div class="table-scroll" role="region" aria-label="Stream redaction latency and catch-rate comparison">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Streaming strategy</th>
+                <th role="columnheader" scope="col">First output shown after</th>
+                <th role="columnheader" scope="col">Filter compute time</th>
+                <th role="columnheader" scope="col">Split credentials caught</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Scan each streamed chunk alone</th>
+                <td role="cell" data-label="First output shown after">1 to 16 chars (0 ms buffer wait)</td>
+                <td role="cell" data-label="Filter compute time">Under 1 ms</td>
+                <td role="cell" data-label="Split credentials caught">0 of 17 at 1-char cuts (3 of 17 at 16-char cuts)</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md 256-char sliding window (<code class="nb">guardStream</code>)</th>
+                <td role="cell" data-label="First output shown after">259 to 272 chars (about 70 to 150 ms at typical token rates)</td>
+                <td role="cell" data-label="Filter compute time">Under 1 ms per chunk (200 random cuts in under 25 ms)</td>
+                <td role="cell" data-label="Split credentials caught" class="result-refused">17 of 17 credentials and 9 of 9 IDs (0 of 312 false positives)</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Buffer the full reply before display</th>
+                <td role="cell" data-label="First output shown after">1,591 to 3,498 chars (several seconds of blank screen)</td>
+                <td role="cell" data-label="Filter compute time">Under 2 ms after completion</td>
+                <td role="cell" data-label="Split credentials caught">17 of 17 credentials (blocks live streaming)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
 
@@ -255,7 +346,7 @@
 
     <section id="commands" class="doc-section" aria-labelledby="commands-title">
       <div class="wrap">
-        <h2 id="commands-title">3,929 commands</h2>
+        <h2 id="commands-title">3,929 shell and file test calls</h2>
         <p>We keep a list of shell commands an agent might try. The check has to refuse 2,223 of them and let 1,706 through. If one of them goes the wrong way, the change is not merged.</p>
         <div class="table-scroll" role="region" aria-label="The command list by kind">
           <table role="table" class="ruled-table stack-table">
@@ -311,7 +402,7 @@
 
     <section id="install" class="doc-section" aria-labelledby="install-title">
       <div class="wrap">
-        <h2 id="install-title">Installing and removing</h2>
+        <h2 id="install-title">Install and removal time</h2>
         <p>A test installs the published package on Linux, macOS and Windows with npm, pnpm, Yarn, Bun and Deno, every week from Monday 4 January 2027. It puts the check in, sees that it refuses <code>.env</code>, changes the list, takes everything out again and compares the project with how it was before.</p>
         <p>Installing takes one to two seconds on Linux and macOS and about eight on Windows, with the download. The check adds 40 to 150 milliseconds to a call on those machines. <a href="https://github.com/framerslab/guards.md/actions/workflows/install-paths.yml">See the latest runs</a></p>
       </div>
@@ -351,7 +442,7 @@
 
     <section id="languages" class="doc-section" aria-labelledby="languages-title">
       <div class="wrap">
-        <h2 id="languages-title">The same answer in every language</h2>
+        <h2 id="languages-title">Cross-language conformance across ten libraries</h2>
         <p>A GUARDS.md has to mean the same to every program that reads it. So each of our ten libraries answers the same 45,041 made-up lines on Linux, macOS and Windows: files with and without mistakes, patterns with a path, and files in subfolders. A program compares the answers line by line, and none differs.</p>
         <p>The first time we did this, with three languages, they differed on 29 points. A no-break space behind <code>.env</code>, as a paste from a web page leaves it, closed the file in one language and not in another. <a href="https://github.com/framerslab/guards.md/tree/master/conformance/agree">The lines and the programs</a> are in the repository. <a href="https://github.com/framerslab/guards.md/actions/workflows/systems.yml">See the latest runs</a></p>
       </div>

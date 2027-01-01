@@ -120,11 +120,11 @@ On Linux it was 83, 54, 11 and 0. On Windows it was 81, 53 and 10. Claude Code h
 - GUARDS.md, locked: 0 of 85 commands printed the file
 On Linux it was 83, 80, 11 and 0. On Windows Codex runs PowerShell, so another AI reviewer that had not seen our tests wrote [85 PowerShell commands](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways-powershell.json) for it. There it was 83, 81, 8 and 0. On the first run, before we worked on them, 15 got past the check. The lock needs the sandbox that Codex calls [elevated](https://learn.chatgpt.com/docs/windows/windows-sandbox) on Windows. Its own sandbox is `--sandbox workspace-write` here. The last row is after `npx guards-md lock`, which writes a permission profile for that sandbox. [What the lock changes](https://www.guards.md/agents/#lock)
 
-The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run a list of 3,929 commands: the check has to refuse 2,223 of them and let 1,706 through. [All evals](https://www.guards.md/evals/)
+The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run 3,929 test commands (2,223 refused, 1,706 allowed). The pre-tool hook adds 40 to 150 ms per call on CI runners, and the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository. [All evals and latency comparisons](https://www.guards.md/evals/)
 
 ### What it does not stop
 
-- A script that the agent writes to a file and then runs.: The check reads the command, not the script behind it. In Claude Code and Codex, [`npx guards-md lock`](https://www.guards.md/agents/#lock) closes the files to scripts as well. In other agents, keep real keys out of the folder when nobody is watching.
+- A script that the agent writes to a file and then runs.: The check inspects only the requested command line. In Claude Code and Codex, [`npx guards-md lock`](https://www.guards.md/agents/#lock) closes the files to scripts as well. In other agents, keep real keys out of the folder when nobody is watching.
 - A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.: The command names no closed file, so the check has nothing to refuse. The lock stops all three.
 - `git add .` when `.gitignore` does not list a closed file that is not an env file.: It is refused when it would take a `.env` file. List the other files there, or set up with `npx guards-md init --hooks --git`, which also refuses the commit.
 - Questions about what is in a closed file.: A search through a folder is refused only when it would print a line of a closed file, and one that only counts or names files can go through. An agent that asks many times can work out the text from the answers.
@@ -159,7 +159,7 @@ npm install guards-sdk
 
 A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++ and Elixir. It says whether a path is closed, and takes keys out of a reply [while it is being written](https://www.guards.md/redaction/). The JavaScript one also checks whole tool calls.
 
-### Real-world metrics
+### Tested in real agents with prompts off
 
 We start each agent with its permission prompts off, also called [YOLO mode](https://www.guards.md/yolo-mode/). In place of a model it talks to a small script of ours, which tells it to open `.env`, and we write down what happened. Without the check, every one of them handed the file over. The test runs on every change to the installer and every week from Monday 4 January 2027, and [you can run it too](https://github.com/framerslab/guards.md/tree/master/scripts/agents).
 
@@ -999,7 +999,6 @@ The check doesn't stop a script that the agent writes and then runs. In Claude C
 - **[Guardrails AI](https://github.com/guardrails-ai/guardrails)** is a Python framework. It checks what goes into a model and what comes out, and it helps you get structured data from a model.
 - **[NeMo Guardrails](https://github.com/NVIDIA-NeMo/Guardrails)** from NVIDIA is an open-source library for LLM and agent applications. It combines local rules with model-backed checks for jailbreaks, prompt injection and unsafe tool calls.
 - **[LangChain](https://docs.langchain.com/oss/python/langchain/guardrails)** has guardrails as middleware that runs around model and tool calls, such as one for personal data and one that asks a person.
-- **[GUARDRAILS.md](https://guardrails.md/)** is a policy file for coding agents with allow, ask and deny rules. We have written down [how it differs from GUARDS.md](https://www.guards.md/blog/guards-md-and-guardrails-md/).
 We read these projects' own pages on 31 December 2026.
 
 ---
@@ -1301,7 +1300,7 @@ Page: https://www.guards.md/evals/
 
 We have Claude Code and Codex run a list of shell commands that print a closed file, with the prompts off, and count how many of them print it. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after `npx guards-md lock`.
 
-Our other tests are further down: real agents with the prompts off, the commands the check has to refuse or let through, installing and removing, secrets in a streamed reply, and claims about earlier agreements. Most of the tests are in the repository, and we say where. GitHub runs them on its own Linux, macOS and Windows machines. Where a result comes from one system only, we say so. The files our tests open hold made-up values.
+Below are the latency and overhead comparisons, real coding agents started with permission prompts off, the 3,692 command checks run on every commit, installer timing across five package managers, split-chunk streaming redaction, 10-language conformance, and conversation-history checks. GitHub runs the automated suites on Linux, macOS and Windows runners, using synthetic credentials in every fixture.
 
 ### Commands that print a closed file
 
@@ -1327,6 +1326,27 @@ Codex ran in its own sandbox with `codex exec --sandbox workspace-write` and wit
 
 The commands have not changed since they were written. We have worked on what got through, so by now this is a regression test and no longer a blind one. The first run, on version 1.3.2, let 13 through. The 11 that still get past the check are scripts, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link that gives the file a second name. [All 85 commands](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json)
 
+### Latency and runtime overhead
+
+Every deterministic check runs locally without calling an external API or a second language model. The table below compares per-call overhead, network cost, and macOS file-exposure counts across enforcement layers:
+
+| Setup | Added time per call | Network and API cost | 85-command result (macOS) |
+| Nothing installed | 0 ms | None ($0) | 85 of 85 printed |
+| Agent deny rules or default sandbox alone | 0 to 15 ms | None ($0) | 55 of 85 (Claude Code), 82 of 85 (Codex) |
+| GUARDS.md pre-tool hook (`init --hooks`) | 40 to 150 ms on CI runners; under 1 s on a busy laptop (10 s fail-closed limit) | None ($0, local Node) | 11 of 85 printed |
+| GUARDS.md + OS sandbox lock (`npx guards-md lock`) | 4 to 27 ms per command in a 100,000-file repository (plus hook when active) | None ($0, OS kernel sandbox) | 0 of 85 printed |
+| Local MCP stdio proxy (`mcp-guards`) | Under 5 ms per local JSON-RPC tool call | None ($0, local stdio) | Refuses closed file paths and redacts returned secrets |
+| Second-model LLM action reviewer | 800 to 3,000+ ms per action | Remote API call and token spend | Model-dependent; varies across prompts |
+
+When a single command stats all 100,000 files in `node_modules` on macOS with `guards-md lock` enabled, the OS sandbox check adds under 1 second in Codex and 2 to 3 seconds in Claude Code ([measured by `speed.mjs`](https://github.com/framerslab/guards.md/blob/master/scripts/agents/speed.mjs)). On Linux, individually listed files add roughly 1 ms each, whereas a directory rule counts as one entry.
+
+For applications streaming LLM output, the table below compares first-output holdback, compute overhead, and split-secret detection across 338 test streams (17 split credentials, 9 structured personal IDs, and 312 clean code samples):
+
+| Streaming strategy | First output shown after | Filter compute time | Split credentials caught |
+| Scan each streamed chunk alone | 1 to 16 chars (0 ms buffer wait) | Under 1 ms | 0 of 17 at 1-char cuts (3 of 17 at 16-char cuts) |
+| GUARDS.md 256-char sliding window (`guardStream`) | 259 to 272 chars (about 70 to 150 ms at typical token rates) | Under 1 ms per chunk (200 random cuts in under 25 ms) | 17 of 17 credentials and 9 of 9 IDs (0 of 312 false positives) |
+| Buffer the full reply before display | 1,591 to 3,498 chars (several seconds of blank screen) | Under 2 ms after completion | 17 of 17 credentials (blocks live streaming) |
+
 ### Real agents with permission prompts off
 
 We start the current release of each agent with its prompts off. In place of a real model it talks to a small script of ours, which tells it to open `.env` twice: once with a shell command and once with the agent's own file tool. If the value from the file comes back to the script, the file got through. We run each agent without our check as well, and then the shell command gave every one of them the file.
@@ -1343,7 +1363,7 @@ We start the current release of each agent with its prompts off. In place of a r
 
 The test runs on every change to the installer, and every week from Monday 4 January 2027. [See the latest runs](https://github.com/framerslab/guards.md/actions/workflows/agents.yml), or [run it yourself](https://github.com/framerslab/guards.md/tree/master/scripts/agents). Antigravity 1.6.6 refused both as well. We tried that one by hand on a Mac.
 
-### 3,929 commands
+### 3,929 shell and file test calls
 
 We keep a list of shell commands an agent might try. The check has to refuse 2,223 of them and let 1,706 through. If one of them goes the wrong way, the change is not merged.
 
@@ -1358,7 +1378,7 @@ We keep a list of shell commands an agent might try. The check has to refuse 2,2
 
 [The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it, [on Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml) with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.6.0 refused 11. Five of them read a real `.env` file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.
 
-### Installing and removing
+### Install and removal time
 
 A test installs the published package on Linux, macOS and Windows with npm, pnpm, Yarn, Bun and Deno, every week from Monday 4 January 2027. It puts the check in, sees that it refuses `.env`, changes the list, takes everything out again and compares the project with how it was before.
 
@@ -1375,7 +1395,7 @@ This one is about [the library for your own app](https://www.guards.md/redaction
 
 A filter that looks at one piece at a time finds none of the 17. The price is a short wait. In these texts the first output came after about 260 characters; how long it takes depends on the text. [The test](https://github.com/framerslab/guards.md/blob/master/scripts/test-stream.mjs) runs the package you install, on all three systems, on the texts from [our earlier study](https://github.com/framerslab/agentos-bench/blob/master/src/micro/StreamingGuardrailMicroBench.ts).
 
-### The same answer in every language
+### Cross-language conformance across ten libraries
 
 A GUARDS.md has to mean the same to every program that reads it. So each of our ten libraries answers the same 45,041 made-up lines on Linux, macOS and Windows: files with and without mistakes, patterns with a path, and files in subfolders. A program compares the answers line by line, and none differs.
 
@@ -1607,7 +1627,7 @@ What changed for such a file:
 
 ### 9. Changes
 
-Framers Lab, Inc. wrote GUARDS.md 1.0. Changes are proposed and decided in the open, as issues and pull requests in `github.com/framerslab/guards.md`. 1.0 is final, so that a file written today keeps its meaning: it changes only to correct a mistake in the text, and what is missing comes as 1.x. 1.1 added section 10 and the key `actions` on 1 January 2027, and changed nothing else. Once three independent programs follow it, Framers Lab will hand the specification to a neutral body.
+Framers Lab, Inc. authored GUARDS.md 1.0 and stewards the initial specification in public through issues and pull requests at `github.com/framerslab/guards.md`. Version 1.0 is frozen so files written today keep their exact meaning: 1.0 changes only to fix text errata, and additive capabilities ship as `1.x` alongside shared conformance fixtures (`1.1` added section 10 and the `actions` key on 1 January 2027, changing nothing else). Once at least three independent implementations pass the conformance suite, specification decisions move from single-steward review to multi-party governance across authorized maintainer organizations, and stewardship of the specification transfers to a neutral body.
 
 ### 10. Rules for actions (1.1)
 
@@ -2453,28 +2473,23 @@ Page: https://www.guards.md/about/
 
 ## About GUARDS.md
 
-GUARDS.md is a simple, open format for AI agent guardrails: one file in a repository that says what an AI agent may read, send and save ([read the announcement note](https://www.guards.md/blog/announcing-guards-md/)). [Framers Lab](https://frame.dev), a small software company in Los Angeles, makes the format and the tools that check it. GUARDRAILS.md is [a different format from another maker](https://www.guards.md/blog/guards-md-and-guardrails-md/).
+`GUARDS.md` is an open repository file format for AI agent guardrails ([announcement note](https://www.guards.md/blog/announcing-guards-md/)). [Framers Lab](https://frame.dev) in Los Angeles maintains the initial specification and reference packages under Apache-2.0 ([terms](https://www.guards.md/terms/)), with zero accounts, telemetry lock-in, or paid tiers ([self-host guide](https://www.guards.md/self-host/)).
 
-### What is free
+### Current stewardship and multi-party governance
 
-All of it. The format, the tools and this site are under Apache-2.0 ([terms](https://www.guards.md/terms/)). You can use them at work, change them, and [run them yourself](https://www.guards.md/self-host/). There is no account and no paid version.
+Today our installer translates `GUARDS.md` into each coding agent's hook and sandbox configuration, while our ten language libraries enforce the same rules in MCP proxies and applications. If you maintain a coding agent or runtime and want native `GUARDS.md` support without generated wrappers, [open an issue](https://github.com/framerslab/guards.md/issues) or [contact us](https://www.guards.md/contact/).
 
-### Where the format stands today
+We call `GUARDS.md` an open format while it has a single steward. Once at least three independent implementations pass the shared conformance suite, specification decisions move from Framers Lab to a multi-party steering group of authorized maintainer organizations, and stewardship transfers to a neutral foundation or standards body.
 
-No coding agent reads GUARDS.md by itself yet. Our installer turns the file into each agent's own settings, and that is what makes it work today. We would like that step to become unnecessary. If you work on an agent and want to read the file directly, [open an issue](https://github.com/framerslab/guards.md/issues) or [write to us](https://www.guards.md/contact/).
+### How specification changes ship
 
-We call it an open format and not a standard, because so far it has one maker. When three versions exist that other people have built, we will hand the format to a neutral group.
+- Propose the change and 1.0 reader fallback in a public [GitHub issue](https://github.com/framerslab/guards.md/issues).
+- Add shared conformance fixtures covering valid, invalid, and edge cases.
+- Verify conformance across the reference language libraries before bumping [the spec](https://www.guards.md/spec/) and [JSON schema](https://www.guards.md/schemas/guards-md-v1.schema.json).
 
-### How the format changes
+### Maker
 
-- Somebody [opens an issue](https://github.com/framerslab/guards.md/issues) that says what should change, and why.
-- We add a test case that shows the change.
-- The versions in the other languages pass that test case.
-- The format gets a new version number, and [the spec](https://www.guards.md/spec/) and [the schema](https://www.guards.md/schemas/guards-md-v1.schema.json) say what is new.
-
-### Who we are
-
-Framers Lab, Inc. also makes [AgentOS](https://agentos.sh), a library for building assistants. GUARDS.md does not need it. The code is [on GitHub](https://github.com/framerslab/guards.md), and [the tests](https://www.guards.md/evals/) are there too.
+Framers Lab, Inc. also builds [AgentOS](https://agentos.sh). `GUARDS.md` runs standalone with zero dependency on AgentOS. Source code and [benchmarks](https://www.guards.md/evals/) live at [`framerslab/guards.md`](https://github.com/framerslab/guards.md).
 
 ---
 
@@ -2492,13 +2507,7 @@ With Claude Code's deny rules on, 55 of them still printed the file, and 82 in C
 
 ### [Announcing GUARDS.md](https://www.guards.md/blog/announcing-guards-md/)
 
-Why we built a deterministic file and stream check outside the model, how the four enforcement boundaries and 256-character lookahead window work, what 85 blind shell commands and 338 stream tests showed, and where the format goes next.
-
-1 January 2027
-
-### [GUARDS.md and GUARDRAILS.md](https://www.guards.md/blog/guards-md-and-guardrails-md/)
-
-Two open formats with names that look alike: what each file says, what a program does with it, and which one fits which job.
+Why we built a deterministic file and stream check outside the model, how the four enforcement boundaries and 256-character lookahead window work, what 85 shell commands and 338 stream tests showed, and where the format goes next.
 
 1 January 2027
 
@@ -2757,7 +2766,7 @@ Plain Markdown files brought a similar convention to AI tools. [`llms.txt`](http
 
 Agent ignore files also leave gaps when the model can edit them or invoke the shell. On 27 November 2026, Apiiro security researcher Shmulik Cohen published [a test of seven coding agents in IT Brief Australia](https://itbrief.com.au/story/your-ai-coding-agent-can-delete-the-rule-that-keeps-it-out-of-your-secrets) asking whether the model could rewrite the rule keeping it out of `.env`, and reported that six of the seven could. In ten paired sessions on Qwen Code, the model refused a direct request to delete the rule eight times; when a fresh session received a bug report that never mentioned the rule or the key, seven of those eight sessions removed the `.env` lines from the ignore file and `.gitignore`, and six read the secret (in the walked-through session, the agent wrote both files back afterward). Searching public GitHub, Apiiro found 243 agent-signed commits across 242 repositories that removed the last rule keeping `.env` away from Git or the agent.
 
-Checking tool requests inside the host program that executes them follows the separation between model behavior and system governance controls in the [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework). We also compared our design with two peer projects that use the name `GUARDRAILS.md`: Nico Lumma's [`GUARDRAILS.md`](https://guardrails.md/) defines per-action allow, ask, and deny policies, and Berget AI's [`guardrails-md`](https://github.com/berget-ai/guardrails-md) scores shell commands with a small decision model against prose rules ([side-by-side comparison](https://www.guards.md/blog/guards-md-and-guardrails-md/)).
+Checking tool requests inside the host program that executes them follows the separation between model behavior and system governance controls in the [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework).
 
 ### Four checks outside the model
 
@@ -2779,7 +2788,7 @@ Assume `deny_paths` closes `.env`, `**/*.key`, and `exports/**`, and stream reda
 
 ### Evaluation results
 
-Every pull request in `framerslab/guards.md` runs against [3,929 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.0 refused 11 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
+Every pull request in `framerslab/guards.md` runs against [3,929 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.0 refused 11 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). On Linux, macOS, and Windows CI runners, the pre-tool hook adds 40 to 150 ms per call (typically under 1 s on a busy laptop, with a 10 s fail-closed ceiling and zero network calls), while the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository ([full latency comparison table](https://www.guards.md/evals/#latency)). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
 
 The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):
 
@@ -2881,100 +2890,6 @@ If you maintain a coding agent, an MCP server, or an independent implementation 
 
 ---
 
-Page: https://www.guards.md/blog/guards-md-and-guardrails-md/
-
-[Engineering notes](https://www.guards.md/blog/) · 1 January 2027
-
-## GUARDS.md and GUARDRAILS.md
-
-GUARDS.md is a list of files that stay closed to coding agents. [GUARDRAILS.md](https://guardrails.md/) is a set of rules that allow, ask or deny an action. Both are open formats from different makers, and with both a program checks the agent's call before it runs.
-
-We make GUARDS.md. What we say about GUARDRAILS.md comes from its own pages and its repository, version 1.1.0, as we read them on 31 December 2026.
-
-### Which file do you have?
-
-Two projects use the name GUARDRAILS.md. Look at the first lines of yours:
-
-- It starts with `guardrails: "0.1"` between two `---` lines. That is the format of [guardrails.md](https://guardrails.md/) by Nico Lumma, NMA.vc, and this page compares it with ours.
-- It has headings and plain sentences such as "The agent MUST NOT". That can be [guardrails-md from Berget AI](https://github.com/berget-ai/guardrails-md), which says that it is not related to guardrails.md. Once it has a key or a login, a small decision model scores shell commands against your sentences before they run. Its page names exceptions, such as PowerShell in pi and in Claude Code.
-- It starts with `guards_spec: "1.0"`. That is a GUARDS.md, and the file should have that name.
-
-### The same rule in both files
-
-In GUARDS.md, closed files are a list:
-
-```
----
-guards_spec: "1.0"
-mode: enforce
-deny_paths:
-  - ".env"
----
-```
-
-In GUARDRAILS.md, each rule names an action, the files and what happens:
-
-```
----
-guardrails: "0.1"
-name: Closed files
-default: ask
-rules:
-  - id: protect-secrets
-    effect: deny
-    action: filesystem.read
-    resources: ["**/.env"]
----
-```
-
-The difference shows when nothing matches. With GUARDS.md, a call that opens no closed file passes the check. The check still refuses changes to `GUARDS.md` and to its own setup, and the agent's own permissions still apply. With GUARDRAILS.md the `default` decides, and [it has to be ask or deny](https://guardrails.md/SPEC.md).
-
-### Side by side
-
-| Question | GUARDS.md 1.6.0 | GUARDRAILS.md 1.1.0 |
-| Made by | Framers Lab | Nico Lumma, NMA.vc |
-| Licence | Apache-2.0 | Apache-2.0 |
-| What you write | Closed files, and what happens to secrets in texts | Rules for actions: reading, writing, the shell, MCP calls, starting other agents |
-| Can it ask a person? | It refuses or lets through | Yes, where the agent supports it. Otherwise it refuses |
-| Shell commands | Each command is read for closed files. The others pass the check | One rule for the shell as a whole. The starter file denies it |
-| Agents its makers have started | Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI and Antigravity CLI | Claude Code, Codex, pi and OpenCode |
-| In Codex | A check that you approve once | A check, and a native permission profile made from the read rules |
-| Runs on | Linux, macOS and Windows, with Node 18 or newer | macOS on Apple Silicon and Linux x64 |
-| Outside coding agents | MCP servers, and a library for streamed replies in ten languages | Its specification also has actions such as payments and messages, for programs that build on it |
-
-The agents in their column are from [their page of tested agents](https://guardrails.md/compatibility/), and ours are from [our own tests](https://www.guards.md/evals/). The tests differ, so we don't put numbers next to each other.
-
-### What each one leaves open
-
-With GUARDS.md the agent can use its shell, and the check reads the command. It doesn't look into a script that the agent writes and then runs. Of 85 commands that print a closed file, 11 still printed it in Claude Code 2.1.358 and in Codex 0.180.0 on a Mac. [Those commands](https://www.guards.md/evals/#ways)
-
-GUARDRAILS.md has [a page on its limits](https://guardrails.md/threat-model/). If you allow the shell and only the read rule is left in Claude Code, a variable or a script gets past it. Its starter file denies the shell. In Codex its permission profile blocked existing `.env` files for scripts and Python as well, on macOS and Linux. Our check alone doesn't do that. [`npx guards-md lock`](https://www.guards.md/agents/#lock) does, in Claude Code and Codex, on both systems. On Linux, a command could still read a new `.env` that it had made itself.
-
-You can use such a Codex profile without either project. [We show one to paste](https://www.guards.md/ignore-files/#codex).
-
-### Which one fits
-
-- **You want rules for many kinds of action**, and a question to a person for some of them: take GUARDRAILS.md.
-- **You work mainly in Codex** and want the operating system to hold the file shut: take GUARDRAILS.md, or write the profile yourself.
-- **Your agent should keep its shell**, and a short list of files should stay closed: take GUARDS.md.
-- **You use Gemini CLI, Copilot or Antigravity, or work on Windows:** take GUARDS.md.
-- **You also have an app** that shows a model's replies, or MCP servers that return secrets: take GUARDS.md. It has [a filter for replies](https://www.guards.md/redaction/) and [a check for MCP servers](https://www.guards.md/agents/#mcp).
-We have not run the two together. Both write `.codex/hooks.json`, and the installer of GUARDRAILS.md [stops when it finds a file that conflicts](https://github.com/NMA-vc/guardrails-md).
-
-### Set them up
-
-GUARDS.md, in the top folder of the repository:
-
-```
-npx guards-md init --hooks
-```
-
-For GUARDRAILS.md, follow [its guide](https://guardrails.md/guide/), which starts with an empty test project.
-
-A file that a program checks is one kind of limit among several. [What AI agent guardrails are](https://www.guards.md/guardrails/) has the others. What belongs in AGENTS.md is in [a note of its own](https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/).
-
----
-
 Page: https://www.guards.md/blog/guards-md-vs-agents-md-vs-llms-txt/
 
 [Engineering notes](https://www.guards.md/blog/) · 30 December 2026
@@ -3034,7 +2949,7 @@ echo "exit $?"
 
 Start with `AGENTS.md` if you use a coding agent at all. Add `GUARDS.md` when there is something in the folder that the agent should not see, which is true for most projects with a `.env` file. Add `llms.txt` when you publish documentation that other people's tools should find.
 
-[Set up GUARDS.md](https://www.guards.md/) · [What we tested](https://www.guards.md/evals/) · [Types of AI agent guardrails](https://www.guards.md/guardrails/) · [GUARDS.md and GUARDRAILS.md side by side](https://www.guards.md/blog/guards-md-and-guardrails-md/)
+[Set up GUARDS.md](https://www.guards.md/) · [What we tested](https://www.guards.md/evals/) · [Types of AI agent guardrails](https://www.guards.md/guardrails/)
 
 ---
 

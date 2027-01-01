@@ -414,6 +414,8 @@ jobs:
 
       - name: Test which calls the hook allows
         run: node scripts/test-hook-calls.mjs
+      - name: Test what actions in GUARDS.md do with a call
+        run: node scripts/test-action-calls.mjs
 
       - name: Check streamed text one character at a time
         run: node scripts/test-stream.mjs

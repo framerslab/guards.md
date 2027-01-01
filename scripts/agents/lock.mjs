@@ -273,7 +273,7 @@ async function run(arm) {
   // The usual list, and with it: a folder, a folder named with a star, a place in the home folder, the file one link leads to, and
   // one deep file by its whole path. config/open-values is left out on purpose: the lock has to shut it because a listed link
   // leads there. Or one line in place of the usual two, as in many a .gitignore, and nothing else.
-  const policy = (lines) => `---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n${lines.map((l) => `    - "${l}"\n`).join('')}---\n`;
+  const policy = (lines) => `---\nguards_spec: "1.0"\nmode: enforce\ndeny_paths:\n${lines.map((l) => `  - "${l}"\n`).join('')}---\n`;
   // On a Mac the usual two lines, which its sandbox compares with the templates in a way of its own.
   const list = isShort(arm) ? (process.platform === 'darwin' ? ['**/.env', '**/.env.*', '.envrc'] : ['.env*']) : isKept(arm) ? ['**/.env', '/vault', 'api/*'] : ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', 'vault/', 'linked-keys/', '/app/[team]/', 'certs-*/', '~/fixture-notes/', 'config/*/values.txt', '/config/app-values', '/config/shown-again', '/config/let-out', '/whole/named.txt', `/${DEEP}/named.txt`, '/config/not-there.json', '/not-there/'];
   put(join(cwd, 'GUARDS.md'), `${policy(list)}\n# Guardrails for this repository\n`);

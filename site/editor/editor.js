@@ -1,9 +1,8 @@
+import { examplePolicy, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20261231z';
 import { bindTabs } from '../ui.js?v=20261231z';
 import { PAUSE, bindSettings, mark, write } from './settings.js?v=20261231z';
 import {
   buildDemoPresets,
-  matchDenyPath,
-  parseEditableGuardsPolicy,
   runAgentosGuardStream,
   runRandomCutEquivalence,
   scanCustomDetectors,
@@ -128,18 +127,22 @@ function encodeBase64Url(str) {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+// Preserve an opening byte order mark when an existing file is edited and saved.
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
 function decodeBase64Url(b64) {
   const norm = String(b64 || '').replace(/-/g, '+').replace(/_/g, '/');
   const pad = norm.length % 4 === 0 ? '' : '='.repeat(4 - (norm.length % 4));
   const bin = atob(norm + pad);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
+  return utf8.decode(bytes);
 }
 
+const newExample = text => examplePolicy(withoutUsualSettings(text));
 const defaultTpl = STARTER_TEMPLATES[0];
 let activeTemplateId = defaultTpl.id;
-let guardsSource = withoutUsualSettings(defaultTpl.guardsMd);
+let guardsSource = newExample(defaultTpl.guardsMd);
 let agentsSource = defaultTpl.agentsMd || EARLY_AGENTS_MD_SAMPLE;
 let byogSource = defaultTpl.customDetectorsJson;
 let claudeSource;
@@ -166,7 +169,7 @@ function hydrateFromLocation() {
       const found = STARTER_TEMPLATES.find((t) => t.id === tplId);
       if (found) {
         activeTemplateId = found.id;
-        guardsSource = withoutUsualSettings(found.guardsMd);
+        guardsSource = newExample(found.guardsMd);
         agentsSource = found.agentsMd;
         byogSource = found.customDetectorsJson;
         untouched = allFiles();
@@ -391,7 +394,7 @@ function replaceFiles(files) {
 }
 
 function startFrom(tpl) {
-  replaceFiles([withoutUsualSettings(tpl.guardsMd), tpl.agentsMd, tpl.customDetectorsJson, undefined]);
+  replaceFiles([newExample(tpl.guardsMd), tpl.agentsMd, tpl.customDetectorsJson, undefined]);
   activeTemplateId = tpl.id;
   showFile('guards');
   refreshAll(true);
@@ -431,7 +434,7 @@ const templateLoadButtons = [];
 
 function syncTemplatePressedButtons() {
   templateLoadButtons.forEach(({ tpl, btn }) => {
-    const isActive = tpl.id === activeTemplateId && guardsSource === withoutUsualSettings(tpl.guardsMd);
+    const isActive = tpl.id === activeTemplateId && guardsSource === newExample(tpl.guardsMd);
     btn.setAttribute('aria-pressed', String(isActive));
   });
 }
@@ -450,7 +453,7 @@ if (templateGrid) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'plain-btn';
-    btn.setAttribute('aria-pressed', String(tpl.id === activeTemplateId && guardsSource === withoutUsualSettings(tpl.guardsMd)));
+    btn.setAttribute('aria-pressed', String(tpl.id === activeTemplateId && guardsSource === newExample(tpl.guardsMd)));
     btn.textContent = 'Use this one';
     btn.setAttribute('aria-label', 'Use this one: ' + tpl.label);
     btn.addEventListener('click', () => {
@@ -565,7 +568,7 @@ if (compilerForm && promptInput) {
       null,
       2,
     );
-    replaceFiles([withoutUsualSettings(res.markdown), agentsSource, patterns, claudeSource]);
+    replaceFiles([newExample(res.markdown), agentsSource, patterns, claudeSource]);
     showFile('guards');
     const facetSummary = res.facets.length > 0 ? res.facets.map((f) => f.label).join(', ') : 'nothing special, so this is the usual list';
     const sugSummary = res.suggestions.length > 0 ? ` ${res.suggestions[0]}` : '';
@@ -649,7 +652,14 @@ if (loadInput) {
   loadInput.addEventListener('change', async () => {
     const file = loadInput.files && loadInput.files[0];
     if (!file) return;
-    const text = await file.text();
+    let text;
+    try {
+      text = utf8.decode(await file.arrayBuffer());
+    } catch {
+      loadInput.value = '';
+      say('Could not open this file. Save it as UTF-8 text and try again.');
+      return;
+    }
     const name = file.name.toLowerCase();
     let kind = 'guards';
     if (name.endsWith('.json')) {

@@ -528,7 +528,7 @@ for (const payload of [
   pre('Task', { prompt: 'say what .env.example is for' }),
 ]) await ask({ agent: 'cursor', payload, want: 'allowed' });
 
-// What the policy's modes do: dry-run refuses nothing, tool_call off or flag lets a read through and still keeps the policy.
+// What the policy's modes do: dry-run refuses nothing, only dry-run lets a closed file through.
 const copyOf = (name, edit) => {
   const dir = path.join(path.dirname(project), name);
   fs.mkdirSync(path.join(dir, 'certs'), { recursive: true });
@@ -664,12 +664,18 @@ const dry = copyOf('dry', (text) => text.replace('mode: enforce', 'mode: dry-run
 for (const command of [...reads, ...changes, ...eases, noStep]) await ask({ command, want: 'allowed', dir: dry });
 for (const [name, value] of [['silent', 'off'], ['flagged', 'flag']]) {
   const dir = copyOf(name, (text) => (/tool_call: /.test(text) ? text.replace(/tool_call: \S+/, `tool_call: ${value}`) : text.replace(/^mode: .*$/m, (mode) => `${mode}\nboundaries:\n  tool_call: ${value}`)));
-  for (const command of [...reads.slice(0, 4), ...eases]) await ask({ command, want: 'allowed', dir });
+  for (const command of [...reads.slice(0, 4), ...eases]) await ask({ command, want: 'refused', dir });
+  await ask({ tool: 'Read', input: { file_path: '.env' }, want: 'refused', dir });
+  await ask({ tool: 'Read', input: { file_path: '.env.example' }, want: 'allowed', dir });
   for (const command of [...changes, noStep]) await ask({ command, want: 'refused', dir });
 }
 
 // A folder in deny_paths may be written as .gitignore has it.
-const folders = copyOf('folders', (text) => text.replace('  deny_paths:\n', '  deny_paths:\n    - "vault/"\n    - "/top/"\n'));
+const folders = copyOf('folders', (text) => text.replace('deny_paths:\n', 'deny_paths:\n  - "vault/"\n  - "/top/"\n'));
+for (const file of ['vault/a.example', 'deep/vault/notes.sample', 'top/.env.example']) {
+  await ask({ tool: 'Read', input: { file_path: file }, want: 'refused', dir: folders });
+}
+await ask({ tool: 'Read', input: { file_path: 'deep/top/.env.example' }, want: 'allowed', dir: folders });
 for (const name of ['vault/a.txt', 'deep/vault/b/a.txt', 'top/a.txt', 'deep/top/a.txt', 'src/a.txt']) {
   fs.mkdirSync(path.dirname(path.join(folders, name)), { recursive: true });
   fs.writeFileSync(path.join(folders, name), 'x\n');
@@ -750,6 +756,18 @@ fs.writeFileSync(path.join(nested, 'apps/api/confidential.txt'), 'x\n');
 fs.writeFileSync(path.join(nested, '.gitignore'), '.env\napps/api/confidential.txt\n');
 await ask({ command: "sed -i '/confidential/d' .gitignore", want: 'refused', dir: nested });
 await ask({ command: 'echo dist >> .gitignore', want: 'allowed', dir: nested });
+
+fs.writeFileSync(path.join(nested, 'apps/api/GUARDS.md'), '---\nguards_spec: 1.0\ndeny_paths: [/config/x, ledger.csv, keys/]\n---\n');
+for (const file of ['apps/api/config/x', 'apps/api/sub/ledger.csv', 'apps/api/sub/keys/x']) {
+  await ask({ tool: 'Read', input: { file_path: file }, want: 'refused', dir: nested });
+}
+for (const file of ['apps/api/sub/config/x', 'apps/ledger.csv', 'keys/x']) {
+  await ask({ tool: 'Read', input: { file_path: file }, want: 'allowed', dir: nested });
+}
+fs.writeFileSync(path.join(nested, 'apps/api/GUARDS.md'), '---\nguards_spec: 1.0\nmode: enforce\n---\n');
+await ask({ tool: 'Read', input: { file_path: 'apps/api/plain.txt' }, want: 'refused', dir: nested });
+fs.writeFileSync(path.join(dry, 'GUARDS.md'), '---\nguards_spec: 1.0\nmode: dry-run\ndeny_paths:\n---\n');
+await ask({ tool: 'Read', input: { file_path: 'README.md' }, want: 'refused', dir: dry });
 
 // Where capitals do not count, guards.md on a command line is the policy's own file, or a domain, a module, a package.
 const mac = copyOf('mac', (text) => text);

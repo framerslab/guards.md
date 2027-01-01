@@ -11,15 +11,14 @@ export const OFFICIAL_CATALOG_URL = 'https://www.guards.md/catalog.json';
 export const CANONICAL_GUARDS_MD = `---
 guards_spec: "1.0"
 mode: enforce
-pii_redaction:
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/*id_ecdsa*"
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*id_ecdsa*"
 ---
 
 # Guardrails for this repository
@@ -58,7 +57,7 @@ const VALID_STYLES = new Set(['placeholder', 'indexed-placeholder', 'mask', 'has
 const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 const VALID_TOP_KEYS = new Set([
   '$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',
-  'allow_subdir_relax', 'boundaries', 'pii_redaction', 'premise_guard',
+  'allow_subdir_relax', 'boundaries', 'deny_paths', 'redaction', 'pii_redaction', 'premise_guard', 'anti_gaslighting',
 ]);
 const VALID_BOUNDARY_KEYS = new Set([
   'input', 'tool_call', 'tool_output', 'stream_output', 'memory_write',
@@ -125,19 +124,15 @@ export const SELF_PROTECTED_PATTERNS = [
 
 const SELF_PROTECTED_TESTS = SELF_PROTECTED_PATTERNS.map((pat) => globToRegex(pat));
 
+function pathInProject(filePath, repoRoot) {
+  const target = normalizePosixPath(filePath || '');
+  if (!repoRoot || !/^(?:[a-z]:)?[\\/]/i.test(filePath)) return target;
+  const root = normalizePosixPath(repoRoot);
+  return root && target.toLowerCase().startsWith(root.toLowerCase() + '/') ? target.slice(root.length + 1) : target;
+}
+
 export function isSelfProtectedPath(filePath, repoRoot = '') {
-  let target = String(filePath || '').replace(/\\/g, '/');
-  if (repoRoot) {
-    const cleanRoot = normalizePosixPath(repoRoot);
-    const cleanTarget = normalizePosixPath(target);
-    if (cleanRoot && cleanTarget.toLowerCase().startsWith(`${cleanRoot.toLowerCase()}/`)) {
-      target = cleanTarget.slice(cleanRoot.length + 1);
-    } else {
-      target = cleanTarget;
-    }
-  } else {
-    target = normalizePosixPath(target);
-  }
+  let target = pathInProject(filePath, repoRoot);
   // Inside a worktree of Claude Code the path counts from the worktree's own folder.
   const lowered = target.toLowerCase();
   const worktree = lowered.lastIndexOf('.claude/worktrees/');
@@ -183,11 +178,11 @@ export function createDefaultGuardsPolicy() {
       toolCall: 'block_secrets',
       toolOutput: 'redact',
       streamOutput: 'redact',
-      memoryWrite: 'verify_and_redact',
+      memoryWrite: 'redact',
     },
     piiRedaction: {
       enabled: true,
-      presets: ['pii', 'financial', 'clinical', 'secrets'],
+      presets: ['secrets', 'pii', 'financial', 'clinical'],
       style: 'placeholder',
       codeDiffImmunity: true,
       holdbackChars: 256,
@@ -233,13 +228,13 @@ function stripInlineComment(raw) {
 
 function unquoteString(val, lineNum) {
   if (val.startsWith('"')) {
-    if (!val.endsWith('"') || val.length < 2) {
+    if (!/^"(?:[^"\\]|\\.)*"$/.test(val)) {
       throw new GuardsPolicyParseError('Unterminated double-quoted string', lineNum);
     }
     return val.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
   }
   if (val.startsWith("'")) {
-    if (!val.endsWith("'") || val.length < 2) {
+    if (!/^'(?:[^']|'')*'$/.test(val)) {
       throw new GuardsPolicyParseError('Unterminated single-quoted string', lineNum);
     }
     return val.slice(1, -1).replace(/''/g, "'");
@@ -249,11 +244,44 @@ function unquoteString(val, lineNum) {
 
 const NON_STRING_PATTERN = /^(?:true|false|null|~|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[-+]?[0-9]+)?|0x[0-9a-f]+|0o[0-7]+|[-+]?\.inf|\.nan)$|^[\[{]|^[^"'].*:(?:[ \t]|$)/i;
 
-function parseListString(raw, lineNum, key) {
-  if (key === 'deny_paths' && (!raw || NON_STRING_PATTERN.test(raw))) {
-    throw new GuardsPolicyParseError('Each deny_paths entry must be a string', lineNum);
+// A subfolder adds only what the author wrote, even if a setting equals its default.
+// Keep the lines separately so the public policy object and its JSON stay the same.
+const policySources = new WeakMap();
+const LEGACY_KEYS = new Set(['issuer', 'standard', 'license', 'preset', 'allow_subdir_relax', 'premise_guard', 'anti_gaslighting', 'pii_redaction']);
+const SECTION_KEYS = new Map([
+  ['boundaries', VALID_BOUNDARY_KEYS], ['redaction', VALID_PII_KEYS], ['pii_redaction', VALID_PII_KEYS],
+  ['premise_guard', VALID_PREMISE_KEYS], ['anti_gaslighting', VALID_PREMISE_KEYS],
+]);
+const LIST_KEYS = new Set(['deny_paths', 'allowlist', 'denylist', 'presets', 'categories']);
+const LENGTH_LIMITS = new Map([
+  ['holdback_chars', [64, 1024]], ['max_token_chars', [64, 16384]], ['max_block_chars', [256, 65536]],
+]);
+
+function checkPattern(pattern, line) {
+  const fail = (why) => { throw new GuardsPolicyParseError(`deny_paths: ${why}`, line); };
+  if (pattern.startsWith('!')) fail('there are no exceptions. List only the files to close');
+  if (/[{}]/.test(pattern)) fail('write a separate entry for each choice instead of using braces');
+  if (pattern.includes('\\')) fail('use / between folder names');
+  const path = pattern.replace(/^\.\//, '');
+  if (!path || /^\/*$/.test(path) || path.includes('//')) fail('write a file name or a folder name followed by /');
+  for (const part of path.split('/')) {
+    if (part.includes('**') && part !== '**') fail('use * inside a name or ** as a whole folder, as in **/keys');
+    if (part === '.' || part === '..') fail('write the path from this folder without . or .. inside it');
   }
-  return unquoteString(raw, lineNum);
+}
+
+function parseListString(raw, lineNum, key) {
+  if (!raw) throw new GuardsPolicyParseError(`Remove the empty entry in ${key}, or use [] for an empty list`, lineNum);
+  if (key && (NON_STRING_PATTERN.test(raw) || /^[*&!|>@`%,\]}]|^[-?:](?: |$)/.test(raw))) {
+    if (key === 'deny_paths' && /^[!{]/.test(raw)) checkPattern(raw, lineNum);
+    throw new GuardsPolicyParseError(`Each ${key} entry must be text. Put quotes around the name`, lineNum);
+  }
+  const value = unquoteString(raw, lineNum);
+  if (!value.trim()) throw new GuardsPolicyParseError(`Remove the empty entry in ${key}, or use [] for an empty list`, lineNum);
+  if (key === 'deny_paths') checkPattern(value, lineNum);
+  if (key === 'presets' && !VALID_PRESETS.has(value)) throw new GuardsPolicyParseError('Choose a preset from secrets, pii, financial or clinical', lineNum);
+  if (key === 'categories' && !ALL_CATEGORIES.has(value)) throw new GuardsPolicyParseError('Use a category from appendix A', lineNum);
+  return value;
 }
 
 function parseScalar(raw, lineNum, key) {
@@ -288,7 +316,7 @@ function parseScalar(raw, lineNum, key) {
     if (inSingle || inDouble) {
       throw new GuardsPolicyParseError('Unterminated quote inside inline array', lineNum);
     }
-    if (current.trim().length > 0) items.push(parseListString(current.trim(), lineNum, key));
+    items.push(parseListString(current.trim(), lineNum, key));
     return items;
   }
   if (cleaned === 'true') return true;
@@ -301,332 +329,190 @@ function parseScalar(raw, lineNum, key) {
   return unquoteString(cleaned, lineNum);
 }
 
-function expectBoolean(val, key, lineNum) {
-  if (typeof val !== 'boolean') throw new GuardsPolicyParseError(`Expected boolean for ${key}`, lineNum);
-  return val;
-}
+const camelKey = (key) => key.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
 
-function expectPosInt(val, key, lineNum) {
-  if (typeof val !== 'number' || !Number.isInteger(val) || val < 1) {
-    throw new GuardsPolicyParseError(`Expected positive integer for ${key}`, lineNum);
+function readSetting(section, key, raw, line) {
+  const fail = (message) => { throw new GuardsPolicyParseError(message, line); };
+  if (key === 'guards_spec') {
+    const version = unquoteString(raw, line);
+    if (version !== '1.0') {
+      const wanted = /^\d+(?:\.\d+)*$/.test(version) ? version : 'an unknown version';
+      fail(`This file is written for ${wanted}, and this program reads 1.0. Update the program`);
+    }
+    return version;
   }
-  return val;
+  if (/^[*&!|>@`%{]|^[-?](?: |$)/.test(raw)) fail(`Write a single value for ${key} on this line`);
+  const value = parseScalar(raw, line, key);
+  const choose = (values) => {
+    if (!values.includes(value)) fail(`For ${key} use one of ${values.join(', ')}`);
+  };
+  if (section === 'boundaries') {
+    const actions = key === 'tool_call' ? TOOL_CALL_RANK : key === 'memory_write' ? MEMORY_WRITE_RANK : TEXT_RANK;
+    choose(Object.keys(actions));
+  } else if (key === 'mode') choose(['enforce', 'dry-run']);
+  else if (key === 'preset') choose(['coding-agent', 'support-vault', 'clinical-building-block', 'custom']);
+  else if (key === 'style') choose([...VALID_STYLES]);
+  else if (key === 'revisions') choose(['allow', 'deny']);
+  else if (LENGTH_LIMITS.has(key)) {
+    const [min, max] = LENGTH_LIMITS.get(key);
+    if (!Number.isInteger(value) || value < min || value > max) fail(`Use a whole number from ${min} to ${max} for ${key}`);
+  } else if (key === 'min_confidence') {
+    if (typeof value !== 'number' || value < 0 || value > 1) fail('Use a number from 0 to 1 for min_confidence');
+  } else if (['$schema', 'issuer', 'standard', 'license'].includes(key)) {
+    if (typeof value !== 'string' || !value.trim() || NON_STRING_PATTERN.test(raw)) fail(`Write text for ${key}`);
+  } else if (typeof value !== 'boolean') fail(`Use true or false without quotes for ${key}`);
+  return value;
 }
 
-function expectStrArray(val, key, lineNum) {
-  if (!Array.isArray(val) || val.some((x) => typeof x !== 'string')) {
-    throw new GuardsPolicyParseError(`Expected string array for ${key}`, lineNum);
+function readHeader(markdown) {
+  if (typeof markdown !== 'string') throw new GuardsPolicyParseError('Expected the text of GUARDS.md', 1);
+  const lines = markdown.replace(/^\uFEFF/, '').split(/\r?\n/);
+  if (lines[0] !== '---') throw new GuardsPolicyParseError('Start the file with --- on its own line', 1);
+  const end = lines.indexOf('---', 1);
+  if (end < 0) throw new GuardsPolicyParseError('End the settings with --- on its own line', lines.length);
+  const rows = [];
+  for (let i = 1; i < end; i++) {
+    const raw = lines[i];
+    if (raw.includes('\t')) throw new GuardsPolicyParseError('Use spaces instead of tabs', i + 1);
+    const text = stripInlineComment(raw);
+    if (!text) continue;
+    const indent = raw.length - raw.trimStart().length;
+    if (indent % 2 || /[^ ]/.test(raw.slice(0, indent))) throw new GuardsPolicyParseError('Indent each level by two spaces', i + 1);
+    rows.push({ text, indent, line: i + 1 });
   }
-  return [...val];
+  return rows;
 }
 
-function validateParsedRoot(root) {
-  for (const key of Object.keys(root)) {
-    if (FORBIDDEN_KEYS.has(key)) throw new GuardsPolicyParseError(`Forbidden key "${key}"`);
-    if (!VALID_TOP_KEYS.has(key)) {
-      throw new GuardsPolicyParseError(`Unknown top-level key "${key}"`);
+function readList(rows, row, raw, key, lines) {
+  if (raw) {
+    const list = parseScalar(raw, row.line, key);
+    if (!Array.isArray(list)) throw new GuardsPolicyParseError(`Write ${key} as a list in [ ] or put each entry on its own line`, row.line);
+    return list;
+  }
+  const list = [];
+  while (rows.length && /^-(?: |$)/.test(rows.at(-1).text)) {
+    const { text, indent, line } = rows.pop();
+    if (indent !== row.indent + 2) throw new GuardsPolicyParseError(`Indent entries in ${key} by ${row.indent + 2} spaces`, line);
+    lines.push(line);
+    list.push(parseListString(text.slice(1).trim(), line, key));
+  }
+  if (!list.length) throw new GuardsPolicyParseError(`Add entries under ${key} or write ${key}: []`, row.line);
+  return list;
+}
+
+function readMap(rows, section, indent, source) {
+  const map = Object.create(null);
+  while (rows.length && rows.at(-1).indent >= indent) {
+    const row = rows.pop();
+    const { text, line } = row;
+    const fail = (why) => { throw new GuardsPolicyParseError(why, line); };
+    if (row.indent !== indent) fail(`Start this setting after ${indent} spaces`);
+    const colon = text.indexOf(':');
+    if (colon <= 0 || (text[colon + 1] && text[colon + 1] !== ' ')) fail('Write a setting as key: value');
+    const written = text.slice(0, colon).trim();
+    if (/^[*![{&|>@`%]/.test(written)) fail('Use a plain key or put its name in quotes');
+    const key = unquoteString(written, line);
+    const raw = text.slice(colon + 1).trim();
+    if (!key.trim() || FORBIDDEN_KEYS.has(key)) fail(`Choose a different key from "${key}"`);
+    if (Object.hasOwn(map, key)) fail(`Write ${key} only once`);
+    const tool = section === 'vault_allow_tools';
+    if (!tool && !(section ? SECTION_KEYS.get(section) : VALID_TOP_KEYS).has(key)) {
+      fail(`Unknown key "${key}"${section ? ' under ' + section : ''}`);
+    }
+    if (section === 'redaction' && key === 'deny_paths') fail('Move deny_paths to the top, outside redaction');
+    if (!section && ((key === 'redaction' && map.pii_redaction) || (key === 'pii_redaction' && map.redaction))) {
+      fail('Use only redaction. Move deny_paths to the top and remove pii_redaction');
+    }
+    if (!section && ((key === 'premise_guard' && map.anti_gaslighting) || (key === 'anti_gaslighting' && map.premise_guard))) {
+      fail('Use only one of premise_guard and anti_gaslighting');
+    }
+    const field = section ? `${section}.${key}` : key;
+    source.keys.set(field, line);
+    if (tool || LIST_KEYS.has(key)) {
+      const lines = [];
+      map[key] = readList(rows, row, raw, tool ? 'vault_allow_tools' : key, lines);
+      if (!tool && key === 'denylist') source.termLines = lines;
+    } else if (SECTION_KEYS.has(key) || key === 'vault_allow_tools') {
+      if (raw && raw !== '{}') fail(`Put the settings for ${key} on indented lines below it`);
+      if (!raw && !(rows.at(-1)?.indent > indent)) fail(`Add settings under ${key} or remove the key`);
+      map[key] = raw ? Object.create(null) : readMap(rows, key, indent + 2, source);
+    } else {
+      if (!raw) fail(`Write a value after ${key}: or remove the key`);
+      map[key] = readSetting(section, key, raw, line);
     }
   }
-  if (root.$schema !== undefined) {
-    if (typeof root.$schema !== 'string' || !root.$schema.trim()) {
-      throw new GuardsPolicyParseError('Expected non-empty string for $schema');
-    }
+  return map;
+}
+
+function applySettings(target, settings) {
+  for (const [key, value] of Object.entries(settings || {})) {
+    if (key === 'vault_allow_tools') target.vaultAllowTools = { ...value };
+    else if (key !== 'deny_paths') target[camelKey(key)] = value;
   }
+}
+
+export function parseGuardsPolicy(markdown, { onWarning } = {}) {
+  const source = { keys: new Map(), termLines: [] };
+  const root = readMap(readHeader(markdown).reverse(), '', 0, source);
+  if (!root.guards_spec) throw new GuardsPolicyParseError('Add guards_spec: "1.0" after the first ---', 2);
   const policy = createDefaultGuardsPolicy();
-  if (root.guards_spec === undefined) {
-    throw new GuardsPolicyParseError('Missing required guards_spec: "1.0"');
+  for (const key of ['issuer', 'standard', 'license', 'mode', 'preset', 'allow_subdir_relax']) {
+    if (root[key] !== undefined) policy[camelKey(key)] = root[key];
   }
-  if (String(root.guards_spec) !== '1.0') {
-    throw new GuardsPolicyParseError(`Unsupported guards_spec version "${String(root.guards_spec)}" (expected "1.0")`);
+  applySettings(policy.boundaries, root.boundaries);
+  applySettings(policy.premiseGuard, root.premise_guard || root.anti_gaslighting);
+  const pr = policy.piiRedaction;
+  applySettings(pr, root.redaction || root.pii_redaction);
+  const term = pr.denylist.findIndex((text) => text.length > pr.maxTokenChars);
+  if (term >= 0) {
+    const field = root.redaction ? 'redaction.denylist' : 'pii_redaction.denylist';
+    throw new GuardsPolicyParseError(`Shorten this denylist entry to max_token_chars (${pr.maxTokenChars})`, source.termLines[term] ?? source.keys.get(field));
   }
-  if (typeof root.issuer === 'string' && root.issuer.trim()) policy.issuer = root.issuer.trim();
-  if (typeof root.standard === 'string' && root.standard.trim()) policy.standard = root.standard.trim();
-  if (typeof root.license === 'string' && root.license.trim()) policy.license = root.license.trim();
-  if (root.mode !== undefined) {
-    if (root.mode !== 'enforce' && root.mode !== 'dry-run') {
-      throw new GuardsPolicyParseError(`Invalid mode "${String(root.mode)}"`);
-    }
-    policy.mode = root.mode;
-  }
-  if (root.preset !== undefined) {
-    if (!['coding-agent', 'support-vault', 'clinical-building-block', 'custom'].includes(root.preset)) {
-      throw new GuardsPolicyParseError(`Invalid preset "${String(root.preset)}"`);
-    }
-    policy.preset = root.preset;
-  }
-  if (root.allow_subdir_relax !== undefined) {
-    policy.allowSubdirRelax = expectBoolean(root.allow_subdir_relax, 'allow_subdir_relax', 1);
-  }
-
-  if (root.boundaries !== undefined) {
-    if (!root.boundaries || typeof root.boundaries !== 'object' || Array.isArray(root.boundaries)) {
-      throw new GuardsPolicyParseError('boundaries must be a mapping');
-    }
-    const b = root.boundaries;
-    for (const key of Object.keys(b)) {
-      if (!VALID_BOUNDARY_KEYS.has(key)) {
-        throw new GuardsPolicyParseError(`Unknown boundaries key "${key}"`);
-      }
-    }
-    const assertMap = (val, map, name) => {
-      if (typeof val !== 'string' || !Object.prototype.hasOwnProperty.call(map, val)) {
-        throw new GuardsPolicyParseError(`Invalid ${name} boundary action "${String(val)}"`);
-      }
-      return val;
-    };
-    if (b.input !== undefined) policy.boundaries.input = assertMap(b.input, TEXT_RANK, 'boundaries.input');
-    if (b.tool_call !== undefined) policy.boundaries.toolCall = assertMap(b.tool_call, TOOL_CALL_RANK, 'boundaries.tool_call');
-    if (b.tool_output !== undefined) policy.boundaries.toolOutput = assertMap(b.tool_output, TEXT_RANK, 'boundaries.tool_output');
-    if (b.stream_output !== undefined) policy.boundaries.streamOutput = assertMap(b.stream_output, TEXT_RANK, 'boundaries.stream_output');
-    if (b.memory_write !== undefined) policy.boundaries.memoryWrite = assertMap(b.memory_write, MEMORY_WRITE_RANK, 'boundaries.memory_write');
-  }
-
-  if (root.pii_redaction !== undefined) {
-    if (!root.pii_redaction || typeof root.pii_redaction !== 'object' || Array.isArray(root.pii_redaction)) {
-      throw new GuardsPolicyParseError('pii_redaction must be a mapping');
-    }
-    const p = root.pii_redaction;
-    for (const key of Object.keys(p)) {
-      if (!VALID_PII_KEYS.has(key)) {
-        throw new GuardsPolicyParseError(`Unknown pii_redaction key "${key}"`);
-      }
-    }
-    if (p.enabled !== undefined) policy.piiRedaction.enabled = expectBoolean(p.enabled, 'pii_redaction.enabled', 1);
-    if (p.presets !== undefined) {
-      const list = expectStrArray(p.presets, 'pii_redaction.presets', 1);
-      for (const item of list) {
-        if (!VALID_PRESETS.has(item)) throw new GuardsPolicyParseError(`Unknown PII preset "${item}"`);
-      }
-      policy.piiRedaction.presets = list;
-    }
-    if (p.categories !== undefined) {
-      const list = expectStrArray(p.categories, 'pii_redaction.categories', 1);
-      for (const item of list) {
-        if (!ALL_CATEGORIES.has(item)) throw new GuardsPolicyParseError(`Unknown PII category "${item}"`);
-      }
-      policy.piiRedaction.categories = list;
-    }
-    if (p.style !== undefined) {
-      if (typeof p.style !== 'string' || !VALID_STYLES.has(p.style)) {
-        throw new GuardsPolicyParseError(`Unknown redaction style "${String(p.style)}"`);
-      }
-      policy.piiRedaction.style = p.style;
-    }
-    if (p.code_diff_immunity !== undefined) {
-      policy.piiRedaction.codeDiffImmunity = expectBoolean(p.code_diff_immunity, 'pii_redaction.code_diff_immunity', 1);
-    }
-    if (p.holdback_chars !== undefined) {
-      const hb = expectPosInt(p.holdback_chars, 'pii_redaction.holdback_chars', 1);
-      if (hb < 64 || hb > 1024) throw new GuardsPolicyParseError('pii_redaction.holdback_chars must be in [64, 1024]');
-      policy.piiRedaction.holdbackChars = hb;
-    }
-    if (p.max_token_chars !== undefined) {
-      const mt = expectPosInt(p.max_token_chars, 'pii_redaction.max_token_chars', 1);
-      if (mt < 64 || mt > 16384) throw new GuardsPolicyParseError('pii_redaction.max_token_chars must be in [64, 16384]');
-      policy.piiRedaction.maxTokenChars = mt;
-    }
-    if (p.max_block_chars !== undefined) {
-      const mb = expectPosInt(p.max_block_chars, 'pii_redaction.max_block_chars', 1);
-      if (mb < 256 || mb > 65536) throw new GuardsPolicyParseError('pii_redaction.max_block_chars must be in [256, 65536]');
-      policy.piiRedaction.maxBlockChars = mb;
-    }
-    if (p.vault_enabled !== undefined) policy.piiRedaction.vaultEnabled = expectBoolean(p.vault_enabled, 'pii_redaction.vault_enabled', 1);
-    if (p.vault_allow_tools !== undefined) {
-      if (Array.isArray(p.vault_allow_tools)) {
-        if (p.vault_allow_tools.length > 0) {
-          throw new GuardsPolicyParseError('pii_redaction.vault_allow_tools must map tool names to explicit argument-key arrays');
-        }
-        policy.piiRedaction.vaultAllowTools = {};
-      } else if (typeof p.vault_allow_tools === 'object' && p.vault_allow_tools !== null) {
-        const allowMap = {};
-        for (const [toolName, keysVal] of Object.entries(p.vault_allow_tools)) {
-          if (FORBIDDEN_KEYS.has(toolName)) throw new GuardsPolicyParseError(`Forbidden tool key "${toolName}"`);
-          allowMap[toolName] = expectStrArray(keysVal, `pii_redaction.vault_allow_tools.${toolName}`, 1);
-        }
-        policy.piiRedaction.vaultAllowTools = allowMap;
-      } else {
-        throw new GuardsPolicyParseError('Invalid pii_redaction.vault_allow_tools map');
-      }
-    }
-    if (p.deny_paths !== undefined) {
-      policy.piiRedaction.denyPaths = expectStrArray(p.deny_paths, 'pii_redaction.deny_paths', 1).map(normalizeDenyPattern);
-    }
-    if (p.allowlist !== undefined) policy.piiRedaction.allowlist = expectStrArray(p.allowlist, 'pii_redaction.allowlist', 1);
-    if (p.denylist !== undefined) {
-      const dl = expectStrArray(p.denylist, 'pii_redaction.denylist', 1);
-      for (const term of dl) {
-        if (term.length > policy.piiRedaction.maxTokenChars) {
-          throw new GuardsPolicyParseError(
-            `pii_redaction.denylist literal length (${term.length}) exceeds max_token_chars (${policy.piiRedaction.maxTokenChars})`,
-          );
-        }
-      }
-      policy.piiRedaction.denylist = dl;
+  const nested = root.pii_redaction?.deny_paths;
+  source.patterns = unionStrings(root.deny_paths, nested);
+  if (root.deny_paths || nested) {
+    const seen = new Set();
+    pr.denyPaths = [];
+    for (const pattern of source.patterns) {
+      const normalized = normalizeDenyPattern(pattern);
+      const key = normalized.replace(/^\//, '').toLowerCase();
+      if (!seen.has(key)) pr.denyPaths.push(normalized);
+      seen.add(key);
     }
   }
-
-  if (root.premise_guard !== undefined) {
-    if (!root.premise_guard || typeof root.premise_guard !== 'object' || Array.isArray(root.premise_guard)) {
-      throw new GuardsPolicyParseError('premise_guard must be a mapping');
+  policySources.set(policy, source);
+  if (onWarning) {
+    for (const [key, line] of source.keys) {
+      if (key === 'pii_redaction') onWarning(`Line ${line}: pii_redaction is an older name. Put deny_paths at the top and use redaction for the other settings`);
+      else if (LEGACY_KEYS.has(key)) onWarning(`Line ${line}: ${key} is an older setting. New files can leave it out`);
     }
-    const pg = root.premise_guard;
-    for (const key of Object.keys(pg)) {
-      if (!VALID_PREMISE_KEYS.has(key)) {
-        throw new GuardsPolicyParseError(`Unknown premise_guard key "${key}"`);
-      }
-    }
-    if (pg.enabled !== undefined) policy.premiseGuard.enabled = expectBoolean(pg.enabled, 'premise_guard.enabled', 1);
-    if (pg.cue_gate !== undefined) policy.premiseGuard.cueGate = expectBoolean(pg.cue_gate, 'premise_guard.cue_gate', 1);
-    if (pg.min_confidence !== undefined) {
-      if (typeof pg.min_confidence !== 'number' || pg.min_confidence < 0 || pg.min_confidence > 1) {
-        throw new GuardsPolicyParseError('premise_guard.min_confidence must be in [0, 1]');
-      }
-      policy.premiseGuard.minConfidence = pg.min_confidence;
-    }
-    if (pg.revisions !== undefined) {
-      if (pg.revisions !== 'allow' && pg.revisions !== 'deny') {
-        throw new GuardsPolicyParseError(`Invalid premise_guard.revisions "${String(pg.revisions)}"`);
-      }
-      policy.premiseGuard.revisions = pg.revisions;
-    }
-    if (pg.fail_open !== undefined) policy.premiseGuard.failOpen = expectBoolean(pg.fail_open, 'premise_guard.fail_open', 1);
+    if (policy.boundaries.memoryWrite === 'verify_and_redact') onWarning(`Line ${source.keys.get('boundaries.memory_write')}: verify_and_redact is an older name. Use redact`);
   }
-
   return policy;
 }
 
-export function parseGuardsPolicy(markdown) {
-  if (typeof markdown !== 'string') {
-    throw new GuardsPolicyParseError('Expected GUARDS.md string content', 1);
+// Return only the extra patterns. The lock also needs to know which folder each one came from.
+export function subfolderDenyPaths(child, childFolder) {
+  const source = policySources.get(child);
+  if (!source) throw new GuardsPolicyParseError('Read the subfolder file with parseGuardsPolicy before joining it');
+  for (const [key, line] of source.keys) {
+    if (['guards_spec', '$schema', 'deny_paths', 'pii_redaction.deny_paths'].includes(key)) continue;
+    if (key === 'pii_redaction' && [...source.keys.keys()].some((name) => name.startsWith('pii_redaction.'))) continue;
+    throw new GuardsPolicyParseError(`${key} belongs in the GUARDS.md at the top of the project`, line);
   }
-  const trimmedDoc = markdown.trim();
-  if (trimmedDoc.startsWith('{')) {
-    if (/"(?:__proto__|prototype|constructor)"\s*:/.test(trimmedDoc)) {
-      throw new GuardsPolicyParseError('Forbidden key in JSON policy');
-    }
-    let parsedJson;
-    try {
-      parsedJson = JSON.parse(trimmedDoc);
-    } catch (err) {
-      throw new GuardsPolicyParseError(`Malformed JSON policy: ${err instanceof Error ? err.message : String(err)}`, 1);
-    }
-    if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) {
-      throw new GuardsPolicyParseError('JSON policy root must be an object', 1);
-    }
-    return validateParsedRoot(parsedJson);
+  if (typeof childFolder !== 'string') throw new GuardsPolicyParseError('Give the subfolder path from the top of the project');
+  const folder = normalizePosixPath(childFolder);
+  if (!folder || folder.startsWith('/') || /^(?:\.\.(?:\/|$)|[A-Za-z]:\/)/.test(folder) || /^[\\/]/.test(childFolder)) {
+    throw new GuardsPolicyParseError('Give the subfolder path from the top of the project');
   }
+  if (!source.patterns.length) return [];
+  return child.piiRedaction.denyPaths.map((pattern) => `${folder}/${pattern.replace(/^\//, '')}`);
+}
 
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  if (lines[0]?.trim() !== '---') {
-    throw new GuardsPolicyParseError('Missing opening YAML frontmatter delimiter "---"', 1);
-  }
-  let endIdx = -1;
-  for (let i = 1; i < lines.length; i += 1) {
-    if (lines[i].trim() === '---') {
-      endIdx = i;
-      break;
-    }
-  }
-  if (endIdx === -1) {
-    throw new GuardsPolicyParseError('Missing closing YAML frontmatter delimiter "---"');
-  }
-
-  const root = Object.create(null);
-  const seen = new Set();
-  let currentSection = null;
-  let currentSubMap = null;
-  let currentListTarget = null;
-
-  for (let i = 1; i < endIdx; i += 1) {
-    const lineNum = i + 1;
-    const rawLine = lines[i];
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-
-    const indent = rawLine.length - rawLine.trimStart().length;
-    if (rawLine.slice(0, indent).includes('\t') || indent % 2 !== 0) {
-      throw new GuardsPolicyParseError('Indentation must use multiples of 2 spaces', lineNum);
-    }
-
-    if (trimmed.startsWith('- ')) {
-      if (!currentListTarget) {
-        throw new GuardsPolicyParseError('Unexpected list item without a parent key', lineNum);
-      }
-      const arr = currentListTarget.parent[currentListTarget.key];
-      if (!Array.isArray(arr)) {
-        throw new GuardsPolicyParseError(`Cannot append list item to non-array "${currentListTarget.key}"`, lineNum);
-      }
-      const itemVal = !currentSubMap && currentListTarget.key === 'deny_paths'
-        ? parseListString(stripInlineComment(trimmed.slice(2)), lineNum, currentListTarget.key)
-        : parseScalar(trimmed.slice(2), lineNum);
-      if (typeof itemVal !== 'string') {
-        throw new GuardsPolicyParseError('Block list items must be strings', lineNum);
-      }
-      arr.push(itemVal);
-      continue;
-    }
-
-    currentListTarget = null;
-    const colonIdx = trimmed.indexOf(':');
-    if (colonIdx <= 0) {
-      throw new GuardsPolicyParseError(`Malformed key-value line "${trimmed}"`, lineNum);
-    }
-    const key = unquoteString(trimmed.slice(0, colonIdx).trim(), lineNum);
-    if (FORBIDDEN_KEYS.has(key)) throw new GuardsPolicyParseError(`Forbidden key "${key}"`, lineNum);
-    const rest = stripInlineComment(trimmed.slice(colonIdx + 1));
-
-    if (indent === 0) {
-      currentSection = null;
-      currentSubMap = null;
-      if (seen.has(key)) throw new GuardsPolicyParseError(`Duplicate key "${key}"`, lineNum);
-      seen.add(key);
-      if (!rest) {
-        root[key] = Object.create(null);
-        currentSection = key;
-      } else {
-        root[key] = key === 'guards_spec' ? unquoteString(rest, lineNum) : parseScalar(rest, lineNum);
-      }
-    } else if (indent === 2) {
-      if (!currentSection) throw new GuardsPolicyParseError(`Indented key "${key}" has no parent section`, lineNum);
-      currentSubMap = null;
-      const parentObj = root[currentSection];
-      const pathKey = `${currentSection}.${key}`;
-      if (seen.has(pathKey)) throw new GuardsPolicyParseError(`Duplicate key "${pathKey}"`, lineNum);
-      seen.add(pathKey);
-      if (!rest) {
-        if (key === 'vault_allow_tools') {
-          parentObj[key] = Object.create(null);
-          currentSubMap = key;
-        } else {
-          parentObj[key] = [];
-          currentListTarget = { parent: parentObj, key };
-        }
-      } else if (rest === '{}') {
-        parentObj[key] = Object.create(null);
-      } else {
-        parentObj[key] = parseScalar(rest, lineNum, key);
-      }
-    } else if (indent === 4) {
-      if (!currentSection || !currentSubMap) {
-        throw new GuardsPolicyParseError(`Deeply indented key "${key}" has no nested map parent`, lineNum);
-      }
-      const subObj = root[currentSection][currentSubMap];
-      if (FORBIDDEN_KEYS.has(key)) throw new GuardsPolicyParseError(`Forbidden tool key "${key}"`, lineNum);
-      const pathKey = `${currentSection}.${currentSubMap}.${key}`;
-      if (seen.has(pathKey)) throw new GuardsPolicyParseError(`Duplicate key "${pathKey}"`, lineNum);
-      seen.add(pathKey);
-      if (!rest) {
-        subObj[key] = [];
-        currentListTarget = { parent: subObj, key };
-      } else {
-        subObj[key] = parseScalar(rest, lineNum);
-      }
-    } else {
-      throw new GuardsPolicyParseError('Maximum nesting depth (4 spaces) exceeded', lineNum);
-    }
-  }
-
-  return validateParsedRoot(root);
+export function mergeGuardsPolicies(parent, child, childFolder) {
+  const result = clonePlain(parent);
+  result.piiRedaction.denyPaths = unionStrings(parent.piiRedaction.denyPaths, subfolderDenyPaths(child, childFolder));
+  return result;
 }
 
 export function unionStrings(a, b) {
@@ -686,11 +572,8 @@ export function policyToScanOptions(policy, overrides = {}) {
   };
 }
 
-export function mergeGuardsPolicies(parent, child) {
-  const allowRelax = Boolean(parent.allowSubdirRelax && child.allowSubdirRelax);
-  if (parent.allowSubdirRelax) {
-    return { ...clonePlain(child), allowSubdirRelax: allowRelax };
-  }
+// A saved root policy and a live root policy both apply. Neither can weaken the other.
+export function combineRootPolicies(parent, child) {
   const stricter = (a, b, rank) => (rank[a] >= rank[b] ? a : b);
   const stricterToolCall = (a, b) => {
     if ((a === 'block_secrets' && b === 'redact') || (a === 'redact' && b === 'block_secrets')) {
@@ -811,10 +694,11 @@ export function unescapeGitDiffPath(rawHeader, opts = {}) {
 function normalizeDenyPattern(pattern) {
   let path = pattern.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '/');
   const folder = path.length > 1 && path.endsWith('/');
-  if (path && !(folder ? path.slice(0, -1) : path).includes('/')) path = `**/${path}`;
+  if (path && path !== '**' && !(folder ? path.slice(0, -1) : path).includes('/')) path = `**/${path}`;
   if (folder) path += '**';
+  else if (path.startsWith('/')) return path;
   path = path.replace(/^\/+/, '');
-  return path.includes('/') ? path : `/${path}`;
+  return path === '**' || path.includes('/') ? path : `/${path}`;
 }
 
 export function globToRegex(pattern) {
@@ -863,10 +747,52 @@ export function normalizePosixPath(filePath) {
   return stack.join('/');
 }
 
-/** Return true if a repository-relative or absolute path matches any deny_paths glob (case-insensitive). */
+// A whole folder stays closed. A name pattern has to spell out the ending.
+const SHOWN_ENDINGS = ['.example', '.sample', '.template', '.defaults', '.dist', '.schema', '.d.ts', '.pub'];
+export function isShownFile(filePath, pattern) {
+  if (pattern.endsWith('/') || pattern.endsWith('/**')) return false;
+  const name = filePath.toLowerCase();
+  const ending = SHOWN_ENDINGS.find((suffix) => name.endsWith(suffix));
+  return Boolean(ending && !pattern.toLowerCase().endsWith(ending));
+}
+
+// At a star, keep just the last place to try again. This bounds the work even
+// for a long pattern with many stars. The same walk works for names and folders.
+function matchesParts(parts, target, star, same) {
+  let i = 0, j = 0, retry = -1, start = 0;
+  while (j < target.length) {
+    if (parts[i] === star) {
+      retry = ++i;
+      start = j;
+    } else if (i < parts.length && same(parts[i], target[j])) {
+      i++;
+      j++;
+    } else if (retry >= 0) {
+      i = retry;
+      j = ++start;
+    } else return false;
+  }
+  while (parts[i] === star) i++;
+  return i === parts.length;
+}
+
+function matchesName(pattern, name) {
+  if (!/[*?]/.test(pattern)) return pattern === name;
+  return matchesParts([...pattern], [...name], '*', (a, b) => a === '?' || a === b);
+}
+
+function denyPathTest(pattern) {
+  const normalized = normalizeDenyPattern(pattern).toLowerCase();
+  const parts = normalized.replace(/^\//, '').split('/');
+  // A trailing /** closes what is in the folder, not a file with its name.
+  if (parts.at(-1) === '**') parts.push('*');
+  return (file) => !isShownFile(file, normalized) && matchesParts(parts, file.toLowerCase().split('/'), '**', matchesName);
+}
+
+/** Return true if a repository-relative or absolute path matches a deny_paths entry. */
 export function matchDenyPath(filePath, patterns) {
   const norm = normalizePosixPath(filePath);
-  return (patterns || []).some((pat) => globToRegex(pat).test(norm));
+  return Boolean(norm) && (patterns || []).some((pat) => denyPathTest(pat)(norm));
 }
 
 // ---------------------------------------------------------------------------
@@ -2835,8 +2761,8 @@ export function createGuardPipeline(options = {}) {
           }
           return { ok: false, allowed: false, decision: 'block', boundary: 'tool_call', reasonCode: 'GUARDS_SELF_PROTECTED_PATH', categories: ['SELF_PROTECTED_PATH'], args, matchedPath: candidate };
         }
-        if (action !== 'off' && matchDenyPath(candidate, policy.piiRedaction.denyPaths)) {
-          if (action === 'flag' || dryRun) {
+        if (matchDenyPath(pathInProject(candidate, repoRoot), policy.piiRedaction.denyPaths)) {
+          if (dryRun) {
             return { ok: true, allowed: true, decision: 'flag', boundary: 'tool_call', reasonCode: 'GUARDS_DENY_PATH', categories: ['DENY_PATH'], args, matchedPath: candidate };
           }
           return { ok: false, allowed: false, decision: 'block', boundary: 'tool_call', reasonCode: 'GUARDS_DENY_PATH', categories: ['DENY_PATH'], args, matchedPath: candidate };
@@ -3238,9 +3164,15 @@ export function createGuardPipeline(options = {}) {
   };
 }
 
-/** Convert a legacy GUARDRAILS.md document into a validated GUARDS.md 1.0 policy file. */
+export function renderDenyPaths(paths) {
+  if (paths.length === 0) return 'deny_paths: []';
+  const short = (p) => p.replace(/^\*\*\/([^/]+)$/, '$1');
+  return ['deny_paths:', ...paths.map((p) => `  - ${JSON.stringify(short(p))}`)].join('\n');
+}
+
+/** Convert a legacy GUARDRAILS.md document into a GUARDS.md 1.0 policy file. */
 export function convertGuardrailsMd(sourceMarkdown) {
-  const norm = sourceMarkdown.replace(/\r\n/g, '\n');
+  const norm = sourceMarkdown.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   let mode = 'enforce';
   const extraDeny = [];
   let body = norm.trim();
@@ -3272,7 +3204,10 @@ export function convertGuardrailsMd(sourceMarkdown) {
           && (!ruleAction || ruleAction === 'filesystem.read' || ruleAction === 'filesystem.*' || ruleAction === '*')
           && ruleResources.length > 0
         ) {
-          extraDeny.push(...ruleResources);
+          for (const { pattern, line } of ruleResources) {
+            checkPattern(pattern, line);
+            extraDeny.push(pattern);
+          }
         }
         ruleEffect = '';
         ruleAction = '';
@@ -3312,8 +3247,10 @@ export function convertGuardrailsMd(sourceMarkdown) {
           } else {
             const parsed = parseScalar(rest, lineNum);
             if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+              for (const pattern of parsed) checkPattern(pattern, lineNum);
               extraDeny.push(...parsed);
             } else if (typeof parsed === 'string' && parsed) {
+              checkPattern(parsed, lineNum);
               extraDeny.push(parsed);
             } else {
               throw new GuardsPolicyParseError('Invalid deny_paths value in source policy', lineNum);
@@ -3325,6 +3262,7 @@ export function convertGuardrailsMd(sourceMarkdown) {
           if (typeof val !== 'string') {
             throw new GuardsPolicyParseError('Invalid deny_paths item in source policy', lineNum);
           }
+          checkPattern(val, lineNum);
           extraDeny.push(val);
         } else if (indent === 0 && cleanLine === 'rules:') {
           inDeny = false;
@@ -3336,7 +3274,7 @@ export function convertGuardrailsMd(sourceMarkdown) {
             if (typeof val !== 'string') {
               throw new GuardsPolicyParseError('Invalid rule resource item in source policy', lineNum);
             }
-            ruleResources.push(val);
+            ruleResources.push({ pattern: val, line: lineNum });
             continue;
           }
           let entry = t;
@@ -3359,9 +3297,9 @@ export function convertGuardrailsMd(sourceMarkdown) {
             } else {
               const parsed = parseScalar(rest, lineNum);
               if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
-                ruleResources.push(...parsed);
+                for (const pattern of parsed) ruleResources.push({ pattern, line: lineNum });
               } else if (typeof parsed === 'string' && parsed) {
-                ruleResources.push(parsed);
+                ruleResources.push({ pattern: parsed, line: lineNum });
               } else {
                 throw new GuardsPolicyParseError('Invalid rule resources value in source policy', lineNum);
               }
@@ -3374,21 +3312,12 @@ export function convertGuardrailsMd(sourceMarkdown) {
     }
   }
 
-  const denyPaths = unionStrings(['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*id_rsa*', '**/*id_ed25519*', '**/*id_ecdsa*'], extraDeny);
-  const denyBlock = denyPaths.map((p) => `    - "${String(p).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join('\n');
+  const denyPaths = unionStrings(createDefaultGuardsPolicy().piiRedaction.denyPaths, extraDeny.map(normalizeDenyPattern));
+  const denyBlock = renderDenyPaths(denyPaths);
   const finalBody = body || '# Guardrails for this repository\n\nNever print a value from a file that `deny_paths` matches.';
   return `---
 guards_spec: "1.0"
 mode: ${mode}
-boundaries:
-  input: redact
-  tool_call: block_secrets
-  tool_output: redact
-  stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
-  presets: [secrets, pii, financial, clinical]
-  deny_paths:
 ${denyBlock}
 ---
 
@@ -3707,31 +3636,24 @@ const COMPILER_STARTER_TEMPLATES = {
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: coding-agent
 boundaries:
   input: redact
   tool_call: block_secrets
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - ".npmrc"
+redaction:
   presets: [secrets, pii, financial, clinical]
   code_diff_immunity: true
   holdback_chars: 256
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/.npmrc"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
 `,
     detectors: [],
@@ -3740,32 +3662,25 @@ premise_guard:
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: custom
 boundaries:
   input: redact
   tool_call: block
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*.p12"
+  - "*.jks"
+redaction:
   presets: [secrets, financial, pii]
   code_diff_immunity: true
   holdback_chars: 256
   vault_enabled: false
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*.p12"
-    - "**/*.jks"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.65
-  revisions: deny
-  fail_open: false
 ---
 `,
     detectors: [
@@ -3786,34 +3701,27 @@ premise_guard:
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: clinical-building-block
 boundaries:
   input: redact
   tool_call: block
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*.sql"
+  - "*.sqlite*"
+  - "*.hl7"
+  - "*fhir*.json"
+redaction:
   presets: [secrets, clinical, pii, financial]
   code_diff_immunity: true
   holdback_chars: 256
   vault_enabled: false
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*.sql"
-    - "**/*.sqlite*"
-    - "**/*.hl7"
-    - "**/*fhir*.json"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.6
-  revisions: deny
-  fail_open: false
 ---
 `,
     detectors: [
@@ -3845,14 +3753,19 @@ premise_guard:
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: support-vault
 boundaries:
   input: redact
   tool_call: block_secrets
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+redaction:
   presets: [secrets, pii, financial, clinical]
   style: indexed-placeholder
   code_diff_immunity: true
@@ -3861,18 +3774,6 @@ pii_redaction:
   vault_allow_tools:
     billing.lookupCustomer: [email]
     crm.findTicket: [email, phone]
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
 `,
     detectors: [],
@@ -3881,33 +3782,26 @@ premise_guard:
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: custom
 boundaries:
   input: redact
   tool_call: block_secrets
   tool_output: redact
   stream_output: redact
-  memory_write: verify_and_redact
-pii_redaction:
+  memory_write: redact
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "internal-tokens.json"
+redaction:
   presets: [secrets, pii, financial, clinical]
   code_diff_immunity: true
   holdback_chars: 256
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/internal-tokens.json"
   denylist:
     - "acme_pat_"
     - "INTERNAL-CONFIDENTIAL"
-premise_guard:
-  enabled: true
-  cue_gate: true
-  min_confidence: 0.7
-  revisions: allow
-  fail_open: true
 ---
 `,
     detectors: [
@@ -3937,35 +3831,27 @@ premise_guard:
     markdown: `---
 guards_spec: "1.0"
 mode: enforce
-preset: custom
-allow_subdir_relax: false
 boundaries:
   input: redact
   tool_call: block
   tool_output: redact
   stream_output: redact
   memory_write: block
-pii_redaction:
+deny_paths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*id_rsa*"
+  - "*id_ed25519*"
+  - "*.tfvars"
+  - "*.tfstate*"
+  - "kubeconfig*"
+redaction:
   presets: [secrets, pii, financial, clinical]
   code_diff_immunity: true
   holdback_chars: 256
   vault_enabled: false
-  deny_paths:
-    - "**/.env"
-    - "**/.env.*"
-    - "**/*.pem"
-    - "**/*.key"
-    - "**/*id_rsa*"
-    - "**/*id_ed25519*"
-    - "**/*.tfvars"
-    - "**/*.tfstate*"
-    - "**/kubeconfig*"
-premise_guard:
-  enabled: true
-  cue_gate: false
-  min_confidence: 0.6
-  revisions: deny
-  fail_open: false
 ---
 `,
     detectors: [],
@@ -4056,12 +3942,8 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     }
   }
 
-  let preset = basePolicy.preset || 'coding-agent';
   if (facetSet.has('clinical')) {
-    preset = preset === 'coding-agent' || preset === 'clinical-building-block' ? 'clinical-building-block' : 'custom';
     suggestions.push('Pair GUARDS.md with a local offline NER adapter (such as Presidio) via createGuardPipeline({ customGuards }) for free-text clinical notes.');
-  } else if (facetSet.has('financial') || extractedPrefixes.length > 0 || facetSet.has('tool_call_block')) {
-    preset = 'custom';
   }
   if (facetSet.has('support_vault_advisory') && !basePolicy.piiRedaction.vaultEnabled) {
     suggestions.push('Vault restoration stays off by default; configure vault_allow_tools explicitly after human review if tools require reversible session handles.');
@@ -4077,7 +3959,7 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     ? 'block'
     : 'block_secrets';
   const facetStreamOut = facetSet.has('stream_output_block') ? 'block' : 'redact';
-  const facetMemWrite = facetSet.has('tool_call_block') && facetSet.has('fail_closed_premise') ? 'block' : 'verify_and_redact';
+  const facetMemWrite = facetSet.has('tool_call_block') && facetSet.has('fail_closed_premise') ? 'block' : 'redact';
 
   const bInput = stricter(basePolicy.boundaries.input, 'redact', TEXT_RANK);
   const toolCall = stricterToolCall(basePolicy.boundaries.toolCall, facetToolCall);
@@ -4104,29 +3986,18 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
   );
   const mergedDenylist = unionStrings(basePolicy.piiRedaction.denylist, extractedPrefixes);
 
-  const facetMinConf = facetSet.has('clinical') || facetSet.has('strict_premise') ? 0.6 : (facetSet.has('financial') ? 0.65 : 0.7);
-  const facetRevisions = facetSet.has('deny_revisions') || facetSet.has('clinical') || facetSet.has('financial') ? 'deny' : 'allow';
-  const facetFailOpen = !(facetSet.has('fail_closed_premise') || facetSet.has('clinical') || facetSet.has('financial'));
-
-  // Prompt compilation is tighten-only and always keeps premise_guard enabled.
-  const premEnabled = true;
-  const premCueGate = Boolean(basePolicy.premiseGuard.cueGate && !facetSet.has('fail_closed_premise'));
-  const minConf = Math.min(basePolicy.premiseGuard.minConfidence, facetMinConf);
-  const revisions = basePolicy.premiseGuard.revisions === 'deny' || facetRevisions === 'deny' ? 'deny' : 'allow';
-  const failOpen = Boolean(basePolicy.premiseGuard.failOpen && facetFailOpen);
-
   const yamlLines = [
     '---',
     'guards_spec: "1.0"',
     'mode: enforce',
-    ...(preset !== 'coding-agent' ? [`preset: ${preset}`] : []),
+    renderDenyPaths([...denyPaths]),
     'boundaries:',
     `  input: ${bInput}`,
     `  tool_call: ${toolCall}`,
     `  tool_output: ${bToolOut}`,
     `  stream_output: ${bStreamOut}`,
     `  memory_write: ${bMemWrite}`,
-    'pii_redaction:',
+    'redaction:',
     `  presets: [${mergedPresets.join(', ')}]`,
     ...(basePolicy.piiRedaction.style && basePolicy.piiRedaction.style !== 'placeholder'
       ? [`  style: ${basePolicy.piiRedaction.style}`]
@@ -4145,10 +4016,6 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
       }
     }
   }
-  yamlLines.push(
-    '  deny_paths:',
-    ...Array.from(denyPaths).map((dp) => `    - "${dp.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`),
-  );
   if (mergedDenylist.length > 0) {
     yamlLines.push('  denylist:');
     for (const ep of mergedDenylist) {
@@ -4156,12 +4023,6 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
     }
   }
   yamlLines.push(
-    'premise_guard:',
-    `  enabled: ${premEnabled}`,
-    `  cue_gate: ${premCueGate}`,
-    `  min_confidence: ${minConf}`,
-    `  revisions: ${revisions}`,
-    `  fail_open: ${failOpen}`,
     '---',
     '',
     '# Guardrails for this repository',

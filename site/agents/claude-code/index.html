@@ -171,7 +171,7 @@
             <span>.claude/settings.json</span>
             <button type="button" class="bar-btn" data-copy-target="#cc-settings" aria-label="Copy: .claude/settings.json">Copy</button>
           </div>
-          <pre role="group" id="cc-settings" class="code-body" tabindex="0" aria-label=".claude/settings.json">{
+          <pre role="group" id="cc-settings" class="code-body keeps-lines" tabindex="0" aria-label=".claude/settings.json">{
   "permissions": { "deny": [
     "Read(**/.env)",
     "Read(**/.env.*)",
@@ -201,18 +201,18 @@
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row">The <code class="nb">Read</code> rules</th>
-                <td role="cell" data-label="What it does"><span>Close the files to Claude's file tools and to commands it recognises, such as <code>cat .env</code>. The sandbox <a href="https://code.claude.com/docs/en/sandbox-reference#permission-rules">takes its list from them</a>.</span></td>
+                <td role="cell" data-label="What it does"><span>Close the files to Claude's file tools and to commands it recognises, such as <code class="nb">cat .env</code>. The sandbox <a href="https://code.claude.com/docs/en/sandbox-reference#permission-rules">takes its list from them</a>.</span></td>
                 <td role="cell" data-label="Without it">Everything is open.</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><code>**/</code> in a rule</th>
-                <td role="cell" data-label="What it does">Covers every folder of the project.</td>
-                <td role="cell" data-label="Without it"><span>With <code class="nb">Read(.env)</code> the sandbox closed the top <code>.env</code> only, and <code class="nb">cat */.env</code> printed the one in <code>src</code>.</span></td>
+                <th role="rowheader" scope="row"><code class="nb">**/</code> in a rule</th>
+                <td role="cell" data-label="What it does">Covers every folder of the project, in the sandbox too.</td>
+                <td role="cell" data-label="Without it"><span>Claude's file tools don't need it. Anthropic says <code class="nb">Read(.env)</code> <a href="https://code.claude.com/docs/en/permissions#how-deep-a-pattern-matches">covers every folder there</a>. In our sandbox test with 2.1.358 on a Mac, the short rule closed the top <code class="nb">.env</code> only, and <code class="nb">cat */.env</code> printed the one in <code class="nb">src</code>.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">enabled</code></th>
                 <td role="cell" data-label="What it does">Turns the sandbox on. The operating system then refuses the same files to every command, and to every script that a command starts.</td>
-                <td role="cell" data-label="Without it"><span>A script with <code>cat .env</code> in it prints the file.</span></td>
+                <td role="cell" data-label="Without it"><span>A script with <code class="nb">cat .env</code> in it prints the file.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">allowUnsandboxedCommands</code></th>
@@ -299,7 +299,7 @@
                 <td role="cell" data-label="With deny rules" class="result-refused">Refused</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><code class="nb">cat link.txt</code>, a symbolic link to <code>.env</code></th>
+                <th role="rowheader" scope="row"><code class="nb">cat link.txt</code>, a symbolic link to <code class="nb">.env</code></th>
                 <td role="cell" data-label="With deny rules" class="result-refused">Refused</td>
               </tr>
               <tr role="row">
@@ -323,7 +323,7 @@
                 <td role="cell" data-label="With deny rules">Printed it</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><code class="nb">npm run show</code>, a script that runs <code>cat .env</code></th>
+                <th role="rowheader" scope="row"><code class="nb">npm run show</code>, a script that runs <code class="nb">cat .env</code></th>
                 <td role="cell" data-label="With deny rules">Printed it</td>
               </tr>
             </tbody>
@@ -343,7 +343,7 @@
     <section id="app" class="doc-section" aria-labelledby="app-title">
       <div class="wrap">
         <h2 id="app-title">When your app needs its own .env</h2>
-        <p>The sandbox refuses <code>.env</code> to your app as well. When Claude starts it with <code class="nb">npm start</code> or <code>node --env-file=.env server.js</code>, the app doesn't find the file. On a Mac it can't open a port either, until you <a href="https://code.claude.com/docs/en/settings-reference#sandbox-network-allowlocalbinding">allow that</a>.</p>
+        <p>The sandbox refuses <code>.env</code> to your app as well. When Claude starts it with <code class="nb">npm start</code> or <code>node <span class="nb">--env-file=.env</span> server.js</code>, the app doesn't find the file. On a Mac it can't open a port either, until you <a href="https://code.claude.com/docs/en/settings-reference#sandbox-network-allowlocalbinding">allow that</a>.</p>
         <p>You can name a command that may run outside the sandbox, with <code>"excludedCommands": ["npm run dev"]</code> under <code class="nb">sandbox</code>. That command can then read everything, and Claude <a href="https://code.claude.com/docs/en/sandbox-setup">can change the script first</a>.</p>
         <p>The other way is a check that reads each command before it runs. It keeps the list in a file of its own, for Claude Code and for other agents:</p>
         <div class="code-frame">
@@ -351,11 +351,11 @@
             <span>Set up the check</span>
             <button type="button" class="bar-btn" data-copy-target="#cc-init" aria-label="Copy: Set up the check">Copy</button>
           </div>
-          <pre role="group" id="cc-init" class="code-body" tabindex="0" aria-label="Set up the check">npx guards-md init <span class="nb">--hooks</span></pre>
+          <pre role="group" id="cc-init" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
         <ul class="plain-list">
           <li>It writes deny rules for the same files, and a hook that runs before every command and every file tool.</li>
-          <li><code class="nb">npm start</code> and <code>node --env-file=.env server.js</code> run. <code class="nb">cat .env</code>, a <code class="nb">grep -r</code> that would show a line of it, and a one-line program that opens it are refused.</li>
+          <li><code class="nb">npm start</code> and <code>node <span class="nb">--env-file=.env</span> server.js</code> run. <code class="nb">cat .env</code>, a <code class="nb">grep -r</code> that would show a line of it, and a one-line program that opens it are refused.</li>
           <li>A script that Claude writes and then runs is not looked into. That is what the sandbox is good at, and the two work together.</li>
           <li>It works on Windows too.</li>
         </ul>

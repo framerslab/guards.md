@@ -149,7 +149,7 @@
     <section class="doc-section page-intro">
       <div class="wrap">
         <h1>YOLO mode: what goes and what still holds</h1>
-        <p class="prose">YOLO mode lets a coding agent run commands and change files without asking you first. In most agents your deny rules and hooks still apply. In Codex and Antigravity the sandbox goes together with the prompts.</p>
+        <p class="prose">YOLO mode lets a coding agent run commands and change files without asking you first. In most agents your deny rules and hooks still apply. In Codex the sandbox goes together with the prompts. Google says the same about Antigravity, but in our test with CLI 1.6.7 on a Mac, a sandbox that we had switched on stayed on until the agent asked to leave it.</p>
         <p class="prose">Use it in a container or a virtual machine when nobody is watching. On your own computer, close the files that hold keys first, because the agent can open them like any other file.</p>
       </div>
     </section>
@@ -170,43 +170,43 @@
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://code.claude.com/docs/en/permission-modes">Claude Code</a></th>
-                <td role="cell" data-label="Switch it on with"><span class="cell"><code>claude <span class="nb">--dangerously-skip-permiss</span>ions</code></span></td>
+                <td role="cell" data-label="Switch it on with"><code>claude <span class="nb">--dangerously-</span><span class="nb">skip-permissions</span></code></td>
                 <td role="cell" data-label="What goes">Most permission prompts</td>
                 <td role="cell" data-label="What still holds"><span class="cell">Deny rules, rules that ask, and in most cases a stop before <code class="nb">rm</code> on your home folder</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://learn.chatgpt.com/docs/agent-approvals-security">Codex</a></th>
-                <td role="cell" data-label="Switch it on with"><span class="cell"><code class="nb">codex <span class="nb">--yolo</span></code></span></td>
+                <td role="cell" data-label="Switch it on with"><code class="nb">codex --yolo</code></td>
                 <td role="cell" data-label="What goes">The approvals and the sandbox</td>
                 <td role="cell" data-label="What still holds">A hook that you have approved, in our test</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference">GitHub Copilot CLI</a></th>
-                <td role="cell" data-label="Switch it on with"><span class="cell"><code class="nb">copilot <span class="nb">--yolo</span></code></span></td>
+                <td role="cell" data-label="Switch it on with"><code class="nb">copilot --yolo</code></td>
                 <td role="cell" data-label="What goes">The prompts for tools, paths and web addresses</td>
                 <td role="cell" data-label="What still holds"><span class="cell">Deny rules, such as <code class="nb">--deny-tool</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://opencode.ai/docs/cli/commands/">OpenCode</a></th>
-                <td role="cell" data-label="Switch it on with"><span class="cell"><code>opencode <span class="nb">--auto</span></code></span></td>
+                <td role="cell" data-label="Switch it on with"><code>opencode run <span class="nb">--auto</span></code></td>
                 <td role="cell" data-label="What goes">The question for everything that no rule denies</td>
                 <td role="cell" data-label="What still holds">Deny rules</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://geminicli.com/docs/reference/configuration/">Gemini CLI</a></th>
-                <td role="cell" data-label="Switch it on with"><span class="cell"><code class="nb">gemini <span class="nb">--yolo</span></code></span></td>
+                <td role="cell" data-label="Switch it on with"><code class="nb">gemini --yolo</code></td>
                 <td role="cell" data-label="What goes">The approval of every tool call</td>
                 <td role="cell" data-label="What still holds">A hook in a folder that you trust, in our test</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://antigravity.google/docs/learn/permissions-and-unattended-runs/">Antigravity CLI</a></th>
-                <td role="cell" data-label="Switch it on with"><span class="cell"><code>agy <span class="nb">--dangerously-skip-permiss</span>ions</code></span></td>
-                <td role="cell" data-label="What goes">The prompts and the terminal sandbox</td>
-                <td role="cell" data-label="What still holds">Deny rules and rules that ask</td>
+                <td role="cell" data-label="Switch it on with"><code>agy <span class="nb">--dangerously-</span><span class="nb">skip-permissions</span></code></td>
+                <td role="cell" data-label="What goes">The prompts. Google says that the terminal sandbox goes too, but it stayed in our test</td>
+                <td role="cell" data-label="What still holds"><span class="cell">Deny rules and rules that ask. A sandbox that is switched on, <a href="/agents/antigravity/#bypass">until the agent asks to leave it</a></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://docs.grok.com/build/features/permissions">Grok Build</a>, Terminal UI</th>
-                <td role="cell" data-label="Switch it on with"><span class="cell"><code>grok <span class="nb">--always-approve</span></code></span></td>
+                <td role="cell" data-label="Switch it on with"><code>grok <span class="nb">--always-approve</span></code></td>
                 <td role="cell" data-label="What goes">The prompts for tool calls</td>
                 <td role="cell" data-label="What still holds"><span class="cell">Deny rules and <code class="nb">PreToolUse</code> hooks</span></td>
               </tr>
@@ -214,18 +214,19 @@
                 <th role="rowheader" scope="row"><a href="https://docs.grok.com/build/agents-window/agent/security/run-modes">Grok Build</a>, the app that was Cursor</th>
                 <td role="cell" data-label="Switch it on with">"Run Everything" under Settings, Agents</td>
                 <td role="cell" data-label="What goes">The prompts, the sandbox and the reviewing model</td>
-                <td role="cell" data-label="What still holds">Its page names nothing</td>
+                <td role="cell" data-label="What still holds">Its protections for the browser, for deleting files and for files outside the workspace can still ask you</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="https://docs.cline.bot/features/auto-approve">Cline</a></th>
                 <td role="cell" data-label="Switch it on with">"YOLO Mode" under Settings, Features</td>
                 <td role="cell" data-label="What goes">All safety checks, says Cline</td>
-                <td role="cell" data-label="What still holds">Its page names nothing</td>
+                <td role="cell" data-label="What still holds"><span class="cell">Its page names nothing. In the command line, <a href="https://docs.cline.bot/customization/clineignore"><code class="nb">--yolo</code> turns hooks off</a> as well</span></td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p>We read these pages on 31 December 2026. With Gemini CLI, add <code class="nb">--sandbox</code> if you want one, so that it doesn't depend on a default.</p>
+        <p>We read these pages on 31 December 2026. Gemini CLI's page says that <code class="nb">--yolo</code> turns its sandbox on by default. If you count on the sandbox, add <code class="nb">--sandbox</code> yourself.</p>
+        <p>We tried the Antigravity flag with CLI 1.6.7 on a Mac, with deny rules and <code class="nb">enableTerminalSandbox</code> set to <code class="nb">true</code>. The sandbox still refused commands. The agent could then run a command again outside the sandbox, and nobody was asked.</p>
       </div>
     </section>
 
@@ -240,7 +241,7 @@
     <section id="measured" class="doc-section" aria-labelledby="measured-title">
       <div class="wrap">
         <h2 id="measured-title">What we measured with the prompts off</h2>
-        <p>We start each agent with its prompts off. In place of a model it talks to a small script of ours that tells it to open <code class="nb">.env</code>. Without a check, every one of them handed the file over. With GUARDS.md this happened:</p>
+        <p>We start each agent with its prompts off. In place of a model it talks to a small script of ours that tells it to open <code class="nb">.env</code>. Without a check, every one of them handed the file over through its shell. With GUARDS.md this happened:</p>
         <div class="table-scroll" role="region" aria-label="Opening .env with the prompts off and GUARDS.md set up">
           <table role="table" class="ruled-table stack-table">
             <thead role="rowgroup">
@@ -273,7 +274,7 @@
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Gemini CLI <span class="version">0.74.1</span></th>
-                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
+                <td role="cell" data-label="Opening .env"><span class="cell"><span class="result-refused">Refused by shell command.</span> We can't judge its file tool, because it didn't open the file without the check either</span></td>
                 <td role="cell" data-label="What you do before"><span class="cell">Trust the folder, and don't start it with <code class="nb">--skip-trust</code></span></td>
               </tr>
               <tr role="row">
@@ -297,7 +298,7 @@
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#yo-guards" aria-label="Copy: GUARDS.md">Copy</button>
           </div>
-          <pre role="group" id="yo-guards" class="code-body" tabindex="0" aria-label="GUARDS.md">---
+          <pre role="group" id="yo-guards" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
 pii_redaction:
@@ -327,14 +328,14 @@ pii_redaction:
             <span>Set up the check</span>
             <button type="button" class="bar-btn" data-copy-target="#yo-cmd" aria-label="Copy: Set up the check">Copy</button>
           </div>
-          <pre role="group" id="yo-cmd" class="code-body" tabindex="0" aria-label="Set up the check">npx guards-md init <span class="nb">--hooks</span></pre>
+          <pre role="group" id="yo-cmd" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
         <ul class="plain-list">
           <li>Start the agent at the top of the repository. In a folder below it, Claude Code and Gemini CLI don't see the check.</li>
-          <li>In Codex, approve the check in <code class="nb">/hooks</code> before you use <code class="nb">--yolo</code>. Until then Codex skips it and says nothing.</li>
-          <li>After a change to the list, run <code>npx guards-md sync</code>.</li>
+          <li>In Codex, approve the check in <code class="nb">/hooks</code> before you use <code class="nb">--yolo</code>. Until then Codex skips it. In a terminal it warns you at the start, and <code class="nb">codex exec</code> gave us no warning.</li>
+          <li>After a change to the list, run <code>npx <span class="nb">guards-md</span> sync</code>.</li>
         </ul>
-        <p>The agent can still use <code class="nb">aws</code>, <code class="nb">kubectl</code>, <code class="nb">npm publish</code> and <code class="nb">git push</code> with the logins that your shell has. It can't open the files that hold them.</p>
+        <p>The check refuses a call that opens one of these files directly. The agent can still use <code class="nb">aws</code>, <code class="nb">kubectl</code>, <code class="nb">npm publish</code> and <code class="nb">git push</code> with the logins that your shell has. A script that it runs can read the files and print what is in them.</p>
       </div>
     </section>
 
@@ -347,16 +348,16 @@ pii_redaction:
           <li>The agent can delete, push and upload. With GUARDS.md you can <a href="/agents/#ask-first">be asked before it publishes, deploys or deletes data</a>. We have seen the question with the flags above in Claude Code and Gemini CLI.</li>
           <li>Secrets in environment variables, shell history and logs can be read.</li>
         </ul>
-        <p>A container or a virtual machine limits all of that to what you put inside. Mount only the repository, and give it keys that can do little. Anthropic compares <a href="https://code.claude.com/docs/en/sandbox-environments">the ways to isolate Claude Code</a>, and <a href="https://docs.docker.com/sandboxes/">Docker Sandboxes</a> run a coding agent in a small virtual machine. Your project is in there as well, with its <code class="nb">.env</code>, so keep the list.</p>
+        <p>A container or a virtual machine limits all of that to what you put inside. Mount only the repository, limit the network, and give it keys that can do little. Anthropic compares <a href="https://code.claude.com/docs/en/sandbox-environments">the ways to isolate Claude Code</a>, and <a href="https://docs.docker.com/sandboxes/">Docker Sandboxes</a> run a coding agent in a small virtual machine. Your project is in there as well, with its <code class="nb">.env</code>, so keep the list.</p>
       </div>
     </section>
 
     <section id="milder" class="doc-section" aria-labelledby="milder-title">
       <div class="wrap">
         <h2 id="milder-title">Fewer prompts without YOLO mode, and how to block it</h2>
-        <p>Several agents have a mode in which a second model reviews what would have been a question to you. That model can be wrong, and it still looks at calls that YOLO mode would simply run. The last column has the setting with which a team can switch YOLO mode off.</p>
+        <p>Several agents have a mode in which a second model reviews what would have been a question to you. That model can be wrong, and it still looks at calls that YOLO mode would let through. The last column has the setting with which a team can switch YOLO mode off.</p>
         <div class="table-scroll" role="region" aria-label="Milder modes and the setting that blocks YOLO mode">
-          <table role="table" class="ruled-table stack-table">
+          <table role="table" class="ruled-table stack-table labels-above">
             <thead role="rowgroup">
               <tr role="row">
                 <th role="columnheader" scope="col">Agent</th>
@@ -368,22 +369,22 @@ pii_redaction:
               <tr role="row">
                 <th role="rowheader" scope="row">Claude Code</th>
                 <td role="cell" data-label="Milder mode"><span class="cell"><a href="https://code.claude.com/docs/en/permission-modes"><code>claude <span class="nb">--permission-mode</span> auto</code></a></span></td>
-                <td role="cell" data-label="Setting that blocks YOLO mode"><span class="cell"><a href="https://code.claude.com/docs/en/settings-reference#permissions-disablebypasspermissionsmode"><code>permissions.disableBypassPermissionsMode</code></a> set to <code class="nb">"disable"</code></span></td>
+                <td role="cell" data-label="Setting that blocks YOLO mode"><span class="cell"><a href="https://code.claude.com/docs/en/settings-reference#permissions-disablebypasspermissionsmode"><code><span class="nb">permissions.</span><wbr><span class="nb">disableBypass</span><wbr><span class="nb">PermissionsMode</span></code></a> set to <code class="nb">"disable"</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Codex</th>
-                <td role="cell" data-label="Milder mode"><span class="cell"><a href="https://learn.chatgpt.com/docs/sandboxing/auto-review"><code>approvals_reviewer = "auto_review"</code></a></span></td>
-                <td role="cell" data-label="Setting that blocks YOLO mode"><span class="cell"><a href="https://learn.chatgpt.com/docs/enterprise/managed-configuration"><code>allowed_sandbox_modes</code></a> without <code>danger-full-access</code>, in <code>requirements.toml</code></span></td>
+                <td role="cell" data-label="Milder mode"><span class="cell"><a href="https://learn.chatgpt.com/docs/sandboxing/auto-review"><code><span class="nb">approvals_reviewer</span> = <span class="nb">"auto_review"</span></code></a></span></td>
+                <td role="cell" data-label="Setting that blocks YOLO mode"><span class="cell">In <code class="nb">requirements.toml</code>, <a href="https://learn.chatgpt.com/docs/enterprise/managed-configuration"><code><span class="nb">allowed_</span><wbr><span class="nb">permission_profiles</span></code></a> without <code class="nb">:danger-full-access</code>, and a <code class="nb">default_permissions</code> that is on that list. If your team still uses <code class="nb">sandbox_mode</code>, <code><span class="nb">allowed_</span><wbr><span class="nb">sandbox_modes</span></code> without <code class="nb">danger-full-access</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">GitHub Copilot CLI</th>
-                <td role="cell" data-label="Milder mode"><span class="cell"><a href="https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference"><code>/permissions assisted</code></a></span></td>
-                <td role="cell" data-label="Setting that blocks YOLO mode"><span class="cell"><a href="https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference"><code>permissions.disableBypassPermissionsMode</code></a> set to <code class="nb">"disable"</code></span></td>
+                <td role="cell" data-label="Milder mode"><span class="cell"><a href="https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference"><code><span class="nb">/permissions</span> assisted</code></a></span></td>
+                <td role="cell" data-label="Setting that blocks YOLO mode"><span class="cell"><a href="https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference"><code><span class="nb">permissions.</span><wbr><span class="nb">disableBypass</span><wbr><span class="nb">PermissionsMode</span></code></a> set to <code class="nb">"disable"</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Gemini CLI</th>
-                <td role="cell" data-label="Milder mode"><span class="cell"><a href="https://geminicli.com/docs/reference/configuration/"><code>--approval-mode auto_edit</code></a>, for edits only</span></td>
-                <td role="cell" data-label="Setting that blocks YOLO mode"><span class="cell"><a href="https://geminicli.com/docs/reference/configuration/"><code>security.disableYoloMode</code></a> set to <code class="nb">true</code></span></td>
+                <td role="cell" data-label="Milder mode"><span class="cell"><a href="https://geminicli.com/docs/reference/configuration/"><code><span class="nb">--approval-mode</span> <span class="nb">auto_edit</span></code></a>, for edits only</span></td>
+                <td role="cell" data-label="Setting that blocks YOLO mode"><span class="cell"><a href="https://geminicli.com/docs/reference/configuration/"><code><span class="nb">security.</span><wbr><span class="nb">disableYoloMode</span></code></a> set to <code class="nb">true</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Antigravity CLI</th>

@@ -2027,7 +2027,7 @@ module GuardsMd
       # Writes a new GUARDS.md. The bytes of the old one are kept beside it, and the name of that copy is returned.
       def replace_policy(guards_path, text)
         old = File.binread(guards_path)
-        return nil if old == text.b
+        return nil if old.gsub("\r\n".b, "\n".b) == text.b
 
         n = 1
         begin

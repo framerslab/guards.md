@@ -2611,7 +2611,7 @@ def _write_text_atomic(dest_path: Path, content: str, existing_mode: Optional[in
 def _replace_policy(guards_path: Path, text: str) -> Optional[Path]:
     """Write a new GUARDS.md. The bytes of the old one are kept beside it, and the name of that copy is returned."""
     old = guards_path.read_bytes()
-    if old == text.encode("utf-8"):
+    if old.replace(b"\r\n", b"\n") == text.encode("utf-8"):
         return None
     n = 1
     while True:

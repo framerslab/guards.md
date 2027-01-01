@@ -8932,7 +8932,7 @@ function cmdInit(args) {
     const fresh = !installHooks || args.includes('--subfolder') ? rendered.replace(/^mode: enforce\n/m, '') : rendered;
     parseGuardsFile(fresh);
     if (replaced === null) write(guardsPath, fresh);
-    else if (replaced.equals(Buffer.from(fresh))) policyText = fresh;
+    else if (sameLines(replaced.toString('utf8'), fresh)) policyText = fresh;
     else {
       // The old file is copied, not written from what was read as text: it may be in any encoding.
       copy = `${guardsPath}.bak`;

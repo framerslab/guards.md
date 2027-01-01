@@ -179,7 +179,7 @@ An AI reviewer that had not seen our tests also wrote down 85 shell commands tha
 | `npx guards-md init --hooks` | 11 | 11 |
 | and `npx guards-md lock` | 0 | 0 |
 
-On Linux the rows are 83 and 83, 54 and 80, 8 and 7, 11 and 11, and 0. On Windows Claude Code runs the same commands in Git's bash: 81 with nothing installed, 53 with its own deny rules, 10 with the check. Codex runs PowerShell there and has [85 commands of its own](./scripts/agents/ways-powershell.json): 83 print the file with nothing installed, 81 in its own sandbox, 6 with the check and none with the lock. Those that get past a sandbox set up by hand read the file through a second name for it, a hard link, which the lock shuts as well. The commands were written for version 1.3.2, which let 13 of them through without the lock. We have worked on those since, so by now this is a regression test.
+On Linux the rows are 83 and 83, 54 and 80, 8 and 7, 11 and 11, and 0. On Windows Claude Code runs the same commands in Git's bash: 81 with nothing installed, 53 with its own deny rules, 10 with the check. Codex runs PowerShell there and has [85 commands of its own](./scripts/agents/ways-powershell.json): 83 print the file with nothing installed, 81 in its own sandbox, 8 with the check and none with the lock. Those that get past a sandbox set up by hand read the file through a second name for it, a hard link, which the lock shuts as well. The commands were written for version 1.3.2, which let 13 of them through without the lock. We have worked on those since, so by now this is a regression test.
 
 ---
 

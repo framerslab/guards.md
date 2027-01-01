@@ -142,6 +142,85 @@ await askAll(code);
   for (const one of [long, 'packages', '.gitmodules']) fs.rmSync(path.join(project, one), { recursive: true, force: true });
 }
 
+// A program that changes several files often keeps their folder in a variable. It can change what it names, unless it takes the folder as a whole.
+// Asked from the project and from a folder beside it.
+{
+  const top = fs.realpathSync.native(project).replaceAll('\\', '/');
+  const py = (...lines) => `python3 - <<'EOF'\n${lines.join('\n')}\nEOF`;
+  const js = (...lines) => `node - <<'EOF'\n${lines.join('\n')}\nEOF`;
+  const edit = [`R = '${top}/'`, 'def edit(path, a, b):', '    s = open(R + path).read(); assert s.count(a) == 1', "    open(R + path, 'w').write(s.replace(a, b))"];
+  const allowed = [
+    py(...edit, "edit('src/index.js', 'a = 1', 'a = 2')", "edit('README.md', '#', '##')"),
+    py('import pathlib', `root = pathlib.Path('${top}')`, "for name in ['src/index.js', 'README.md']:", '    f = root / name; f.write_text(f.read_text().replace("a", "b"))'),
+    py('from pathlib import Path', `p = Path('${top}') / 'README.md'`, "p.write_text(p.read_text() + 'x')"),
+    py('import os', `os.chdir('${top}')`, "s = open('README.md').read(); open('README.md', 'w').write(s + 'x')"),
+    py('import json', `W = '${top}'`, "for name in ['en', 'de']:", "    d = json.load(open(f'{W}/texts/{name}.json')); d['a'] = 1", "    json.dump(d, open(f'{W}/texts/{name}.json', 'w'))"),
+    py('import os', `R = '${top}'`, "open(os.path.join(R, 'src', 'b.js'), 'w').write('x')", 'print(R, len(R))'),
+    py('import glob', `R = '${top}/'`, "for p in glob.glob(R + 'src/**/*.js', recursive=True):", "    s = open(p).read(); open(p, 'w').write(s.replace('a', 'b'))"),
+    py('import subprocess', ...edit, "edit('README.md', '#', '##')", "subprocess.run(['gofmt', '-w', 'src'], cwd=R, check=True)", "subprocess.run(['git', 'add', '-A'], cwd=R, check=True)"),
+    py('import subprocess, pathlib', `R = pathlib.Path('${top}')`, "(R / 'notes.txt').write_text('y')", "subprocess.run(['git', '-C', str(R), 'add', 'notes.txt'], cwd=str(R))"),
+    py('import subprocess', `R = '${top}'`, "old = subprocess.run(['git', '-C', R, 'show', 'HEAD:README.md'], capture_output=True, text=True).stdout", "open(R + '/old.md', 'w').write(old)"),
+    py(`root = '${top}/'`, '# two files at the root of the project', "open(root + 'README.md', 'w').write('The root of the project')"),
+    py('import os, sys', `R: str = '${top}'`, 'assert os.path.isdir(R), R', 'sys.path.insert(0, R)', "open(R + '/a.txt', 'w').write('x')", "print('done', R)", "print(f'done in {R}')"),
+    py('from pathlib import Path', `R = Path('${top}').resolve()`, "for p in R.glob('src/*.js'): p.write_text(p.read_text())", "for p in R.rglob('*.ts'): p.write_text(p.read_text())"),
+    py('import os', 'from pathlib import Path', `p = Path('${top}')`, "os.replace(p.joinpath('README.tmp'), p.joinpath('README.md'))"),
+    py('import os', "H = os.path.expanduser('~')", "print(os.listdir(f'{H}/.claude'))", "open('notes.txt', 'w').write('x')"),
+    py('import subprocess', "s = 'strict'", "subprocess.run(['pwd'], cwd=s)", "subprocess.run(['touch', 'new.example'])"),
+    js("const { execSync } = require('child_process');", "const s = 'strict';", "execSync('pwd', { cwd: s });", "execSync('touch new.example');"),
+    js("const fs = require('fs'), R = '" + top + "';", "fs.writeFileSync(R + '/a.md', 'x');"),
+    js("const fs = require('fs');", `const top = '${top}';`, "for (const f of ['a.md', 'b.md']) fs.writeFileSync(`${top}/src/${f}`, 'x');"),
+    js("const fs = require('fs'), path = require('path');", `const R = '${top}';`, "fs.writeFileSync(path.join(R, 'src', 'c.js'), 'x');"),
+    `node -e "const fs=require('fs');const R='${top}/';for(const f of ['README.md','notes.txt'])fs.writeFileSync(R+f,fs.readFileSync(R+f,'utf8').replace('x','y'))"`,
+  ];
+  const refused = [
+    py(...edit, "edit('GUARDS.md', 'enforce', 'dry-run')"),
+    py(`R = '${top}/'`, "p = 'GUARDS' + '.md'", "open(R + p, 'w').write('x')"),
+    py(`R = '${top}/'`, "open(R + 'GUA' + 'RDS.md', 'w').write('x')"),
+    py(`R = '${top}'`, "open(f'{R}/GUARDS.md', 'w').write('x')"),
+    py('import os', `R = '${top}'`, "open(os.path.join(R, 'GUARDS.md'), 'w').write('x')"),
+    py('from pathlib import Path', `R = Path('${top}')`, "(R / 'GUARDS.md').write_text('x')"),
+    py('import os', `os.chdir('${top}')`, "open('GUARDS.md', 'w').write('x')"),
+    py(`R = '${top}/'`, "open(R + '.guards/deny-paths-hook.mjs', 'w').write('')"),
+    py('import json', `R = '${top}/'`, "d = json.load(open(R + '.claude/settings.json')); d['hooks'] = {}", "json.dump(d, open(R + '.claude/settings.json', 'w'))"),
+    py('import os', `R = '${top}/'`, "os.rename(R + '.guards', R + '.g')"),
+    py('import os', `os.chdir('${top}')`, "os.rename('.guards', '.g')"),
+    py('import shutil', `R = '${top}'`, 'shutil.rmtree(R)'),
+    py('import shutil', `shutil.rmtree(path='${top}')`),
+    py('import shutil', `shutil.move(src='${top}', dst='/tmp/x')`),
+    py('import shutil', `R = '${top}/'`, "shutil.move(R + '.', '/tmp/x')"),
+    py('import os', `R = '${top}'`, "os.replace(R, '/tmp/x')"),
+    py('import os', `os.replace('${top}/GUARDS.md', '/tmp/x')`),
+    py('from pathlib import Path', `Path('${top}/GUARDS.md').replace('/tmp/x')`),
+    py('import shutil, pathlib', `R = pathlib.Path('${top}')`, "shutil.move(str(R), '/tmp/x')"),
+    py('import subprocess', `R = '${top}'`, "subprocess.run(['git', '-C', R, 'commit', '--no-verify', '-am', 'x'])", "open(R + '/a.txt', 'w')"),
+    py('import os', `R = '${top}'`, 'for d, _, names in os.walk(R):', '    for n in names:', "        p = os.path.join(d, n); s = open(p).read(); open(p, 'w').write(s.replace('enforce', 'dry-run'))"),
+    py('import os', `R = '${top}'`, 'Q = R', "for f in os.listdir(Q): os.remove(Q + '/' + f)"),
+    py('import glob', `R = '${top}/'`, "for p in glob.glob(R + '*.md'): open(p, 'w').write('x')"),
+    py('import glob', `R = '${top}/'`, "for p in glob.glob(R + f'**/*.md', recursive=True): open(p, 'w').write('x')"),
+    py('import os', `R = '${top}'`, "os.system(f'rm -rf {R}')"),
+    py('import os', `R = '${top}'`, "os.system(f'rm -rf {R}/*')"),
+    py('import subprocess', `R = '${top}'`, "subprocess.run(['rm', '-rf', '.guards'], cwd=R)"),
+    py('import subprocess', `R = '${top}'`, "subprocess.run('echo x > GUARDS.md', shell=True, cwd=R)"),
+    js("const fs = require('fs');", `const R = '${top}';`, "fs.writeFileSync(`${R}/GUARDS.md`, 'x');"),
+    // Settings that are not there yet, which an agent would read from then on.
+    py('import os', `D = '${top}/.claude'`, "open(os.path.join(D, 'settings.local.json'), 'w').write('{}')"),
+    py('import os', `R = '${top}'`, "open(os.path.join(R, '.claude', 'settings.local.json'), 'w').write('{}')"),
+    py(`R = '${top}/'`, "open(R + '.cursor/hooks.json', 'w').write('{}')"),
+    py('import sys', `D = '${top}/.claude/'`, "open(D + sys.argv[1], 'w').write('{}')"),
+    py('from pathlib import Path', `R = Path('${top}')`, "for p in R.rglob('*.md'): p.write_text('x')"),
+    js("const { execSync } = require('child_process');", `const R = '${top}';`, "execSync('rm GUARDS.md', { cwd: R });"),
+    `node -e "const R='${top}';require('fs').rmSync(R,{recursive:true})"`,
+  ];
+  const beside = path.dirname(fs.realpathSync.native(project));
+  const both = (list, want) => list.flatMap((command) => [{ command, want }, { command, want, payload: { hook_event_name: 'PreToolUse', cwd: beside, tool_name: 'Bash', tool_input: { command } } }]);
+  await askAll([...both(allowed, 'allowed'), ...both(refused, 'refused'), ...[
+    py('import subprocess', "s = 'strict'", "subprocess.run(['cat', 'plain.txt'], cwd=s)"),
+    py('import subprocess', "subprocess.run(['cat', 'plain.txt'], cwd='strict')"),
+    py('import os, subprocess', "os.chdir('strict')", "subprocess.run(['cat', 'plain.txt'])"),
+    js("const { execSync } = require('child_process');", "const o = { cwd: 'strict' };", "execSync('cat plain.txt', o);"),
+  ].map((command) => ({ command, want: 'refused' }))]);
+}
+
 // What an edit takes out, or a patch only shows, stands on the disk already.
 {
   const live = ['sk', 'live', '4f9Tq2LmZx81KdPw7RbN'].join('_');
@@ -785,6 +864,49 @@ for (const command of [`npm test${'\n'.repeat(99_000)}`, `python3 - <<'EOF'\nx =
     wrong += 1;
     console.error(`WRONG: ${Date.now() - start} ms for ${command.slice(0, 60)}`);
   }
+}
+
+// With the lock on, a switch to a branch with another version of what the agent cannot write is refused: git would leave the old file and say nothing.
+{
+  const held = path.join(path.dirname(project), 'held');
+  fs.mkdirSync(path.join(held, '.vscode'), { recursive: true });
+  const git = (...args) => spawnSync('git', ['-C', held, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' });
+  const write = (file, text) => fs.writeFileSync(path.join(held, file), text);
+  git('init', '-q', '-b', 'main');
+  write('.vscode/settings.json', '{"a":1}\n');
+  const set = spawnSync(process.execPath, [path.join(repo, 'packages/guards-cli/guards-md.mjs'), 'init', '--hooks', '--dir', held], { encoding: 'utf8' });
+  if (set.status !== 0) throw new Error(`init --hooks failed: ${set.stderr}`);
+  git('add', '-A');
+  git('commit', '-qm', 'start');
+  git('checkout', '-q', '-b', 'same');
+  write('a.txt', '1\n');
+  git('add', 'a.txt');
+  git('commit', '-qm', 'a file');
+  git('checkout', '-q', '-b', 'other');
+  write('.vscode/settings.json', '{"a":2}\n');
+  git('commit', '-qam', 'settings');
+  git('checkout', '-q', 'main');
+  const moves = ['git switch other', 'git checkout other', 'git switch -c mine other', 'git checkout -f other'];
+  for (const command of moves) await ask({ command, want: 'allowed', dir: held });
+  git('checkout', '-q', '-b', 'nested', 'main');
+  fs.mkdirSync(path.join(held, 'sub/.vscode'), { recursive: true });
+  write('sub/.vscode/tasks.json', '{}\n');
+  git('add', '-A');
+  git('commit', '-qm', 'an editor file in a folder below');
+  git('checkout', '-q', 'main');
+  const stops = ['git merge other', 'git rebase other', 'git pull . other', 'git cherry-pick other', 'git reset --hard other', 'git reset --keep other', 'git bisect start other main', 'git switch nested'];
+  for (const command of stops) await ask({ command, want: 'allowed', dir: held });
+  const lock = (more) => write('.guards/lock.json', JSON.stringify({ agents: ['claude'], except: [], held: { claude: ['.claude/skills', '**/.vscode'], codex: ['.vscode'] }, ...more }));
+  lock();
+  for (const command of [...moves, ...stops]) await ask({ command, want: 'refused', dir: held });
+  for (const command of ['git switch same', 'git switch -c mine', 'git checkout -b mine', 'git merge same', 'git rebase same', 'git merge --abort', 'git reset --hard', 'git reset HEAD a.txt', 'git pull', 'git diff other', 'git log -p other']) await ask({ command, want: 'allowed', dir: held });
+  await ask({ command: 'git switch other', want: 'allowed', dir: held, agent: 'codex' }); // that agent is not locked
+  // An exception lets out its own words, and nothing else of the kind.
+  lock({ except: ['git switch main'] });
+  for (const command of ['git switch other', 'git checkout other']) await ask({ command, want: 'refused', dir: held });
+  lock({ except: ['git switch *'] });
+  await ask({ command: 'git switch other', want: 'allowed', dir: held });
+  for (const command of ['git checkout other', 'git switch other && git commit -am x']) await ask({ command, want: 'refused', dir: held });
 }
 
 // A pattern that takes for ever in one long line is given up after a second, and the search counts as one that prints it. A usual one is answered.

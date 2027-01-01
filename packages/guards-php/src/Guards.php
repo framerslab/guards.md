@@ -25,7 +25,7 @@ final class GuardsPolicyParseException extends \RuntimeException
  */
 final class Guards
 {
-    public const VERSION = '1.3.8';
+    public const VERSION = '1.4.0';
 
     private const VALID_TOP_KEYS = [
         '$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',

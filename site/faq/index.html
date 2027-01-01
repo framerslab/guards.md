@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GUARDS.md FAQ: .env files, YOLO mode, deny rules and limits</title>
-  <meta name="description" content="How to stop Claude Code and other agents from reading .env, whether it works in YOLO mode, what it does not stop, and how to change or remove it." />
+  <title>GUARDS.md questions: setup, updates, limits and removal</title>
+  <meta name="description" content="How to change the list, update or remove the check, what it does not stop, how it runs on Windows, and what it costs." />
   <link rel="canonical" href="https://www.guards.md/faq/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/faq/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/faq/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="GUARDS.md FAQ: .env files, YOLO mode, deny rules and limits" />
-  <meta property="og:description" content="How to stop Claude Code and other agents from reading .env, whether it works in YOLO mode, what it does not stop, and how to change or remove it." />
-  <meta name="twitter:title" content="GUARDS.md FAQ: .env files, YOLO mode, deny rules and limits" />
-  <meta name="twitter:description" content="How to stop Claude Code and other agents from reading .env, whether it works in YOLO mode, what it does not stop, and how to change or remove it." />
+  <meta property="og:title" content="GUARDS.md questions: setup, updates, limits and removal" />
+  <meta property="og:description" content="How to change the list, update or remove the check, what it does not stop, how it runs on Windows, and what it costs." />
+  <meta name="twitter:title" content="GUARDS.md questions: setup, updates, limits and removal" />
+  <meta name="twitter:description" content="How to change the list, update or remove the check, what it does not stop, how it runs on Windows, and what it costs." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/faq/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231x" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231z" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231x" />
-  <script src="/theme-init.js?v=20261231x"></script>
-  <link rel="stylesheet" href="/styles.css?v=20261231x" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <script src="/theme-init.js?v=20261231z"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231z" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -39,7 +39,7 @@
         "@type": "FAQPage",
         "name": "FAQ",
         "url": "https://www.guards.md/faq/",
-        "description": "How to stop Claude Code and other agents from reading .env, whether it works in YOLO mode, what it does not stop, and how to change or remove it.",
+        "description": "How to change the list, update or remove the check, what it does not stop, how it runs on Windows, and what it costs.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -59,7 +59,7 @@
             "name": "How do I stop Claude Code from reading .env?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Run npx guards-md init --hooks at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. More about Claude Code"
+              "text": "Run npx guards-md init --hooks at the top of the repository. It adds a check that runs before every file and every command, and a few of Claude Code's own deny rules. Keep .env closed in Claude Code"
             }
           },
           {
@@ -72,10 +72,10 @@
           },
           {
             "@type": "Question",
-            "name": "What about Codex, Cursor and the others?",
+            "name": "What about Codex, Cursor (Grok Build) and the others?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "The same command sets up Codex and OpenCode. Codex needs you to approve the check once. So does the Codex in the ChatGPT app. Gemini CLI, GitHub Copilot, Antigravity, Cursor and Cline can be added. What each agent needs, and which ones we have tested"
+              "text": "The same command sets up Codex and OpenCode, and also GitHub Copilot, Antigravity, Gemini CLI, Cursor (now called Grok Build) and Cline when they are on your computer. Codex needs you to approve the check once. So does the Codex in the ChatGPT app. What each agent needs, and which ones we have tested"
             }
           },
           {
@@ -107,7 +107,7 @@
             "name": "Claude Code has deny rules already. Why use this?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as cat. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them."
+              "text": "Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as cat. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. Commands that get past deny rules"
             }
           },
           {
@@ -123,7 +123,7 @@
             "name": "Is this a sandbox?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its .env with it. GUARDS.md closes that file. They work well together."
+              "text": "No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its .env with it. You can give the sandbox of Claude Code, Codex or Copilot a list of files as well. Your app then can't read them either. GUARDS.md lets the app start. They work well together, and npx guards-md lock puts your list into the sandbox of Claude Code and Codex for you."
             }
           },
           {
@@ -195,7 +195,7 @@
             "name": "How does it fit with AGENTS.md and llms.txt?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "AGENTS.md tells an agent how to work in your project. llms.txt tells a visiting program where your documentation is. Both are read and followed as well as the model can. GUARDS.md is checked by a program on every call. The three files side by side"
+              "text": "AGENTS.md tells an agent how to work in your project. llms.txt tells a visiting program where your documentation is. Both are read and followed as well as the model can. A program holds what GUARDS.md says, whether the model has read it or not. The three files side by side"
             }
           },
           {
@@ -349,15 +349,15 @@
         </article>
         <article id="claude-env" class="faq-item">
           <h2>How do I stop Claude Code from reading .env?</h2>
-          <p>Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> at the top of the repository. It adds a check that runs before every file and every command, and it writes Claude Code's own deny rules for the same files. <a href="/agents/#claude-code">More about Claude Code</a></p>
+          <p>Run <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> at the top of the repository. It adds a check that runs before every file and every command, and a few of Claude Code's own deny rules. <a href="/agents/claude-code/">Keep .env closed in Claude Code</a></p>
         </article>
         <article id="ignore" class="faq-item">
           <h2>Does Claude Code leave .env alone by itself?</h2>
           <p>No. In our tests it opened <code>.env</code> when it was told to, and so did every other agent we tried. A line in <code>.gitignore</code> keeps the file out of git. It does not keep an agent away from it.</p>
         </article>
         <article id="others" class="faq-item">
-          <h2>What about Codex, Cursor and the others?</h2>
-          <p>The same command sets up Codex and OpenCode. Codex needs you to approve the check once. So does the Codex in the ChatGPT app. Gemini CLI, GitHub Copilot, Antigravity, Cursor and Cline can be added. <a href="/agents/">What each agent needs, and which ones we have tested</a></p>
+          <h2>What about Codex, Cursor (Grok Build) and the others?</h2>
+          <p>The same command sets up <a href="/agents/codex/">Codex</a> and <a href="/agents/opencode/">OpenCode</a>, and also <a href="/agents/copilot/">GitHub Copilot</a>, <a href="/agents/antigravity/">Antigravity</a>, Gemini CLI, Cursor (now called Grok Build) and Cline when they are on your computer. Codex needs you to approve the check once. So does the Codex in the ChatGPT app. <a href="/agents/">What each agent needs, and which ones we have tested</a></p>
         </article>
         <article id="yolo" class="faq-item">
           <h2>Does it still work in YOLO mode?</h2>
@@ -373,7 +373,7 @@
         </article>
         <article id="deny" class="faq-item">
           <h2>Claude Code has deny rules already. Why use this?</h2>
-          <p>Keep the deny rules; the installer writes them for you. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them.</p>
+          <p>Keep the deny rules. They cover the agent's own file tools and the commands it recognises, such as <code>cat</code>. They do not cover a one-line Python program that opens the file, and they are the settings of one agent. GUARDS.md is one list for all of them. <a href="/agents/claude-code/#deny-rules">Commands that get past deny rules</a></p>
         </article>
         <article id="limits" class="faq-item">
           <h2>What does it not stop?</h2>
@@ -381,7 +381,7 @@
         </article>
         <article id="sandbox" class="faq-item">
           <h2>Is this a sandbox?</h2>
-          <p>No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its <code>.env</code> with it. GUARDS.md closes that file. They work well together.</p>
+          <p>No. A sandbox limits what a program can reach on your computer. Your project is usually inside the sandbox, and its <code>.env</code> with it. You can give <a href="/agents/claude-code/">the sandbox of Claude Code</a>, Codex or Copilot a list of files as well. Your app then can't read them either. GUARDS.md lets the app start. They work well together, and <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> puts your list into the sandbox of Claude Code and Codex for you.</p>
         </article>
         <article id="edit" class="faq-item">
           <h2>Can the agent just edit GUARDS.md?</h2>
@@ -417,7 +417,7 @@
         </article>
         <article id="agents-md" class="faq-item">
           <h2>How does it fit with AGENTS.md and llms.txt?</h2>
-          <p><code>AGENTS.md</code> tells an agent how to work in your project. <code>llms.txt</code> tells a visiting program where your documentation is. Both are read and followed as well as the model can. <code>GUARDS.md</code> is checked by a program on every call. <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">The three files side by side</a></p>
+          <p><code>AGENTS.md</code> tells an agent how to work in your project. <code>llms.txt</code> tells a visiting program where your documentation is. Both are read and followed as well as the model can. A program holds what <code>GUARDS.md</code> says, whether the model has read it or not. <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">The three files side by side</a></p>
         </article>
         <article id="gitleaks" class="faq-item">
           <h2>Do I still need Gitleaks?</h2>
@@ -477,6 +477,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20261231x"></script>
+  <script type="module" src="/app.js?v=20261231z"></script>
 </body>
 </html>

@@ -6,6 +6,9 @@ AI agent guardrails for MCP servers, with the rules in a [GUARDS.md](https://www
 # Put it in front of every server in .mcp.json. Leave out --dry-run to change the file.
 npx mcp-guards wrap-config .mcp.json --dry-run
 
+# Take it out again
+npx mcp-guards wrap-config .mcp.json --off
+
 # Or start one server behind it
 npx mcp-guards -- npx -y @modelcontextprotocol/server-filesystem .
 ```

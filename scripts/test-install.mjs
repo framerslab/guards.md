@@ -2,6 +2,7 @@
 // test-install.mjs: what `init --hooks` writes for the coding agents, and where it must write nothing. Each case has a home
 // folder of its own. scripts/agents starts the real programs; this one is quick and needs nothing but Node and git.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,11 +65,30 @@ await group(async () => {
   is('Codex: the hook refuses when it cannot start', p.json('.codex/hooks.json').hooks.PreToolUse[0].hooks[0].onFailure === 'block');
   is('Codex: the installer says that the hook has to be approved', /\/hooks/.test(r.out) && /--yolo/.test(r.out), r.out);
   const doctor = p.cli(p.dir, 'doctor');
-  is('Codex: doctor says so too', doctor.exit === 0 && /cannot see whether the hook is approved/.test(doctor.out), doctor.out);
+  is('Codex: doctor says that nobody has approved it', doctor.exit === 0 && /NOT APPROVED yet on this computer/.test(doctor.out), doctor.out);
+  {
+    // As Codex 0.180 writes it when a person approves the hook in /hooks.
+    const file = path.join(p.dir, '.codex/hooks.json');
+    const [{ matcher, hooks: [hook] }] = p.json('.codex/hooks.json').hooks.PreToolUse;
+    const command = (process.platform === 'win32' && hook.commandWindows) || hook.command;
+    const sum = (one) => createHash('sha256').update(JSON.stringify({ event_name: 'pre_tool_use', hooks: [{ async: false, command: one, onFailure: 'block', timeout: 600, type: 'command' }], matcher })).digest('hex');
+    const write = (more) => fs.writeFileSync(path.join(p.home, '.codex/config.toml'), `model = "x"\n\n[hooks.state.${JSON.stringify(`${file}:pre_tool_use:0:0`)}]\n${more}\n\n[projects."/x"]\ntrust_level = "trusted"\n`);
+    fs.mkdirSync(path.join(p.home, '.codex'), { recursive: true });
+    const said = () => JSON.parse(p.cli(p.dir, 'doctor', '--json').out).agents.find((a) => a.agent === 'codex').approval;
+    write(`enabled = true\ntrusted_hash = "sha256:${sum(command)}"`);
+    is('Codex: doctor sees the approval', said() === 'approved' && /approved in Codex on this computer/.test(p.cli(p.dir, 'doctor').out), said());
+    is('Codex: the installer does not ask for it again', !/open \/hooks/.test(p.cli(p.dir, 'init', '--hooks').out));
+    write(`enabled = true\ntrusted_hash = "sha256:${sum('node old.mjs')}"`);
+    is('Codex: doctor sees that the hook has changed since', said() === 'changed', said());
+    write(`enabled = false\ntrusted_hash = "sha256:${sum(command)}"`);
+    is('Codex: doctor sees that it is switched off', said() === 'off', said());
+    fs.rmSync(path.join(p.home, '.codex'), { recursive: true });
+  }
   is('Claude Code: no Write(path) rules, which it warns about at every start', p.json('.claude/settings.json').permissions.deny.every((x) => !x.startsWith('Write(')));
   is('OpenCode: no settings file, which OpenCode 1 and 2 read differently', !p.has('.opencode/opencode.json'));
   const deny = p.json('.claude/settings.json').permissions.deny;
-  is('Claude Code: .env itself has a native rule', deny.includes('Read(**/.env)') && deny.includes('Edit(**/.env)'));
+  // With Claude Code's sandbox on, each Read rule with ** costs time at every command, so there is none (scripts/agents/speed.mjs).
+  is('Claude Code: .env itself has a native rule, and no Read rule looks through the whole project', deny.includes('Read(./.env)') && deny.includes('Edit(**/.env)') && !deny.some((r) => /^Read\(.*\*\*/.test(r)), deny.join(' '));
   {
     const dry = place('dry-run');
     dry.cli(dry.dir, 'init', '--hooks');
@@ -80,9 +100,9 @@ await group(async () => {
     is('and keeps the rules that stop the agent editing the policy', rules.includes('Edit(./GUARDS.md)'));
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('mode: dry-run', 'mode: enforce'));
     dry.cli(dry.dir, 'sync');
-    is('back in enforce mode the rules return', dry.json('.claude/settings.json').permissions.deny.includes('Read(**/.env)'));
+    is('back in enforce mode the rules return', dry.json('.claude/settings.json').permissions.deny.includes('Edit(**/.env)'));
   }
-  is('Claude Code: .env.production is closed by a native rule, and .env.example is opened again behind it', deny.includes('Read(**/.env.*)') && deny.indexOf('Read(!.env.example)') > deny.indexOf('Read(**/.env.*)') && deny.includes('Edit(!.env.example)'), deny.filter((x) => /\.env\./.test(x)).join(' '));
+  is('Claude Code: .env.production is closed by a native rule, and .env.example is opened again behind it', deny.includes('Edit(**/.env.*)') && deny.indexOf('Edit(!.env.example)') > deny.indexOf('Edit(**/.env.*)') && deny.includes('Edit(!.env.example)'), deny.filter((x) => /\.env\./.test(x)).join(' '));
   const both = place('git-beside');
   both.cli(both.dir, 'init', '--hooks', '--git');
   is('init --hooks --git installs the agents as well as the git hooks', both.has('.claude/settings.json') && both.has('.codex/hooks.json'));
@@ -181,7 +201,7 @@ await group(async () => {
   }
   fs.renameSync(path.join(p.dir, '.guards/deny-paths-hook.mjs'), path.join(p.dir, '.guards/away.mjs'));
   const gone = ask(line('.claude/settings.json'), { PATH: process.env.PATH });
-  is('without the hook file it fails as well, and names the file', gone.exit !== 0 && /Cannot find module '[^']*\.guards\/deny-paths-hook\.mjs'/.test(gone.said), `${gone.exit} ${gone.said}`);
+  is('without the hook file it refuses as well, and says in one line what is missing', gone.exit === 2 && /^GUARDS\.md: no \.guards in this branch\.[^\n]*\n$/.test(gone.said), `${gone.exit} ${gone.said}`);
 });
 
 await group(async () => {
@@ -197,7 +217,7 @@ await group(async () => {
   p.cli(p.dir, 'sync');
   const kept = (file) => p.has(file) && JSON.stringify(p.json(file)).includes('audit-log.sh');
   is('sync keeps a hook of the user that shares our group', kept('.claude/settings.json') && kept('.codex/hooks.json'));
-  is('and ours is there once', JSON.stringify(p.json('.claude/settings.json').hooks).split('deny-paths-hook.mjs').length === 2);
+  is('and ours is there once', p.json('.claude/settings.json').hooks.PreToolUse.flatMap((g) => g.hooks).filter((h) => h.command.includes('.guards/deny-paths-hook.mjs')).length === 1);
   p.cli(p.dir, 'uninstall');
   is('uninstall keeps it too, and the file with it', kept('.claude/settings.json') && kept('.codex/hooks.json') && !JSON.stringify(p.json('.claude/settings.json')).includes('deny-paths-hook'));
 });
@@ -303,7 +323,7 @@ await group(async () => {
   const r = p.cli(p.dir, 'uninstall');
   const left = spawnSync('find', ['.', '-type', 'f'], { cwd: p.dir, encoding: 'utf8' }).stdout.split('\n').filter(Boolean).sort().join(' ');
   is('without the note uninstall still leaves only GUARDS.md', left === './GUARDS.md', left);
-  is('and says which rules it took for ours', /holds no note of what was installed/.test(r.out) && /Read\(\*\*\/\.env\)/.test(r.out), r.out.slice(-500));
+  is('and says which rules it took for ours', /holds no note of what was installed/.test(r.out) && /Edit\(\*\*\/\.env\)/.test(r.out), r.out.slice(-500));
 });
 
 await group(async () => {
@@ -330,7 +350,7 @@ await group(async () => {
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('    - "**/.env.*"\n', '    - "services/api/.env.*"\n'));
   p.cli(p.dir, 'install-hooks', '--agent', 'claude');
   const deny = p.json('.claude/settings.json').permissions.deny;
-  is('a pattern for one folder that also matches .env.example is a native rule, and .env.example is opened again', deny.includes('Read(services/api/.env.*)') && deny.includes('Read(!.env.example)'), deny.filter((x) => /services|!/.test(x)).join(' '));
+  is('a pattern for one folder that also matches .env.example is a native rule, and .env.example is opened again', deny.includes('Edit(services/api/.env.*)') && deny.includes('Edit(!.env.example)'), deny.filter((x) => /services|!/.test(x)).join(' '));
   const a = place('aider-doctor');
   a.put('.aider.conf.yml', 'lint-cmd: "npx eslint --fix"\n');
   a.cli(a.dir, 'init', '--agent', 'aider');

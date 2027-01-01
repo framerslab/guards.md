@@ -97,7 +97,8 @@ function files(p, folder = '.') {
 }
 const policy = (patterns, mode = 'enforce', boundary = 'block_secrets') =>
   `---\nguards_spec: "1.0"\nmode: ${mode}\nboundaries:\n  tool_call: "${boundary}"\npii_redaction:\n  deny_paths:\n${patterns.map((s) => '    - "' + s + '"').join('\n')}\n---\n\n# Team rules\n`;
-const claudeLine = `node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/.guards/deny-paths-hook.mjs'))"`;
+const claudeLine = `node -e "const d=process.env.CLAUDE_PROJECT_DIR||'.',i=p=>import(url.pathToFileURL(path.resolve(d,p)));guardsCopy=1;i('.guards/deny-paths-hook.mjs').catch(()=>i((''+child_process.execSync('git rev-parse --git-common-dir',{cwd:d,stdio:'pipe'})).trim()+'/guards/deny-paths-hook.mjs')).catch(()=>{console.error('GUARDS.md: no .guards in this branch. In a terminal, git switch to one that has it, or npx guards-md init --hooks');process.exitCode=2})"`;
+const lineOf138 = `node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/.guards/deny-paths-hook.mjs'))"`;
 const codexLine = (below = '') => `node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below}.guards/deny-paths-hook.mjs" --agent codex --event pre`;
 const oldClaude = 'node "${CLAUDE_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent claude --event pre';
 const entry = (command, matcher = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell)$', extra = {}) =>
@@ -178,8 +179,13 @@ for (const explicit of [false, true]) group(() => {
   for (const tool of ['Read', 'Edit']) {
     // A name alone counts in every folder, as in .gitignore.
     const rules = patterns.map((pat) => (pat.includes('/') ? pat : '**/' + pat)).flatMap((pat) => [pat, './' + pat.replace(/^\*\*\//, '')]).map((pat) => `${tool}(${pat})`);
-    const missing = rules.filter((s) => !deny.includes(s));
+    // The check refuses Read and the like by itself, and Claude Code's sandbox holds each Read rule against every file that a command opens.
+    const missing = (tool === 'Read' ? ['Read(./.env)'] : rules).filter((s) => !deny.includes(s));
     is(`${tool} covers every pattern and its local form`, !missing.length, missing); // A4
+    if (tool === 'Read') {
+      is('no other Read rule is added', !deny.some((x) => x.startsWith('Read(') && ![own, 'Read(./.env)'].includes(x)), deny); // A4
+      continue;
+    }
     for (const suffix of templates) {
       const rule = `${tool}(!.env.${suffix})`;
       if (explicit && suffix !== 'sample') is(`${rule} does not reopen a named ending`, !deny.includes(rule)); // A4
@@ -928,6 +934,21 @@ group(() => {
   const shown = p.cli('mcp-wrap-config', 'more.json', '--dry-run');
   p.cli('mcp-wrap-config', 'more.json');
   is('the preview shows what a real run writes', JSON.stringify(shown.json?.mcpServers.fs.args) === JSON.stringify(p.json('more.json').mcpServers.fs.args) && p.same('.mcp.json', before), shown.out);
+  // The way back, by its own command and by uninstall: byte for byte, comments and other servers left alone.
+  const own = '{\n  // ours\n  "servers": {\n    "files": { "type": "stdio", "command": "files-mcp" },\n    "db": { "command": "npx", "args": ["-y", "db-mcp", "--ro"], "env": { "A": "${B}" } },\n    "far": { "url": "https://mcp.example/" }\n  }\n}\n';
+  p.put('.vscode/mcp.json', own);
+  p.cli('mcp-wrap-config', '.vscode/mcp.json');
+  const [changed, look] = [p.text('.vscode/mcp.json'), p.cli('mcp-wrap-config', '.vscode/mcp.json', '--off', '--dry-run')];
+  is('--off --dry-run says what would start without it and changes nothing', changed !== own && /Would start without mcp-guards again in .*: files and db$/m.test(look.stdout) && p.same('.vscode/mcp.json', changed), look.out);
+  const back = p.cli('mcp-wrap-config', '.vscode/mcp.json', '--off');
+  is('--off gives the file back byte for byte', back.exit === 0 && p.same('.vscode/mcp.json', own), p.text('.vscode/mcp.json'));
+  p.cli('mcp-wrap-config', '.vscode/mcp.json');
+  p.put('.cursor/mcp.json', '{"mcpServers":{"mine":{"command":"mcp-wrapper","args":["mcp-guards","--","x"]}}}\n');
+  p.put('package.json', '{"name":"app","dependencies":{"guards-sdk":"1.0.0"}}\n');
+  p.cli('init', '--hooks');
+  const out = p.cli('uninstall');
+  is('uninstall puts the servers back as well, and says so', p.same('.vscode/mcp.json', own) && !p.text('.mcp.json').includes('mcp-guards') && /files, files and db start without mcp-guards again\./.test(out.stdout), `${out.out}\n${p.text('.mcp.json')}`);
+  is('it names a server that is behind mcp-guards in another form, and the package that stays', /mine in \.cursor\/mcp\.json is behind mcp-guards in a form/.test(out.out) && /guards-sdk in package\.json stays, since your own code may use it\. To take it out: npm uninstall guards-sdk/.test(out.stdout), out.out);
   const none = p.cli('mcp-wrap-config', 'nowhere.json');
   is('a missing file is said plainly', none.exit === 1 && none.err.includes('There is no file'), none.out);
 });
@@ -956,6 +977,110 @@ group(() => {
   is('a message that holds one is stopped', commit(`use ${own}`).exit !== 0 && commit('notes').exit === 0);
   p.put(file, '{"custom_detectors_spec":"1.0","detectors":[{}]}\n');
   is('a mistake in the file stops the call', call('ls') === 2 && p.cli('check').exit === 1);
+});
+
+group(() => {
+  const p = place('a branch older than the check');
+  const copy = '.git/guards/deny-paths-hook.mjs';
+  const last = '.git/guards/policies.json';
+  const commit = (message) => { p.git('add', '-A'); p.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', message); };
+  p.git('init', '-q');
+  p.git('checkout', '-q', '-b', 'main');
+  p.put('.gitignore', '.env\n');
+  p.put('.env', 'KEY=made-up\n');
+  p.put('api/notes.txt', 'a\n');
+  p.put('docs/people.csv', 'a\n');
+  commit('start');
+  for (const name of ['old', 'older']) p.git('branch', name);
+  p.cli('init', '--hooks');
+  p.put('api/GUARDS.md', policy(['**/notes.txt']));
+  p.put('docs/GUARDS.md', policy(['**/people.csv']));
+  commit('the check');
+  p.git('checkout', '-q', '-b', 'laxer');
+  p.put('GUARDS.md', policy(['**/*.pem'], 'dry-run'));
+  commit('another policy');
+  p.git('checkout', '-q', 'main');
+  // The line of the settings, as Claude Code starts it. It stays the same in a session, whatever branch the files are on. It is for sh: on Windows
+  // the hook is started as a file here, and agents.yml starts the agents themselves.
+  const line = p.groups(claude)[0]?.hooks[0]?.command;
+  const call = (input, dir = p.dir, start = line) => {
+    const text = JSON.stringify({ hook_event_name: 'PreToolUse', cwd: dir, ...input });
+    return process.platform === 'win32' ? p.run(process.execPath, [path.join(dir, hook)], dir, { CLAUDE_PROJECT_DIR: dir }, text) : p.run('/bin/sh', ['-c', start], dir, { CLAUDE_PROJECT_DIR: dir }, text);
+  };
+  const ask = (command, dir, start) => call({ tool_name: 'Bash', tool_input: { command } }, dir, start);
+  const answers = (what, list, dir) => { for (const [command, exit] of list) { const r = ask(command, dir); is(`${what}: ${command} ends with ${exit}`, r.exit === exit, `${r.exit} ${r.out}`); } };
+  ask('ls');
+  is('the copy is the check, and the policy lies beside it', p.same(copy, p.bytes(hook)) && p.json(last)?.['GUARDS.md'] === p.text('GUARDS.md'), p.text(last));
+  if (process.platform !== 'win32') {
+    is('1.3.8 starts without a copy to go on from, so its line may not leave', ask('git switch old', p.dir, lineOf138).exit === 2);
+    answers('on main', [['ls', 0], ['cat api/notes.txt', 2], ['git switch laxer', 2], ['git checkout -f old', 2], ['git checkout -B main old', 2], ['git rebase --onto old main', 2], ['rm -rf .git/guards', 2], [`echo x > ${copy}`, 2], [`cat ${copy}`, 0], ['git checkout old', 0], ['git bisect start HEAD old', 0], ['git switch old', 0]]);
+    is('the policies of all folders are kept before the files go', Object.keys(p.json(last)).sort().join() === 'GUARDS.md,api/GUARDS.md,docs/GUARDS.md', p.text(last));
+    fs.rmSync(p.file(last));
+    is('gh pr checkout goes through, and all of them are kept first', ask('gh pr checkout 12').exit === 0 && Object.keys(p.json(last) ?? {}).length === 3, p.text(last));
+    p.git('checkout', '-q', 'old');
+    answers('on the older branch', [['ls', 0], ['cat .env', 2], ['cat api/notes.txt', 2], ['cat docs/people.csv', 2], ['echo x > GUARDS.md', 2], [`cp README.md ${copy}`, 2], ['git switch laxer', 2], ['git switch older', 0], ['git switch main', 0], ['git switch -', 0]]);
+    is('the check leaves nothing in the files of that branch', p.git('status', '--porcelain') === '', p.git('status', '--porcelain'));
+    p.git('checkout', '-q', 'main');
+    // Working trees of their own, one on the older branch and one with a rule more.
+    const beside = path.join(p.home, 'beside');
+    const third = path.join(p.home, 'third');
+    p.git('worktree', 'add', '-q', beside, 'older');
+    p.git('worktree', 'add', '-q', '-b', 'third', third, 'main');
+    answers('in a working tree of its own', [['ls', 0], ['cat api/notes.txt', 2], [`rm -rf '${p.file('.git/guards')}'`, 2]], beside);
+    const write = (file, dir) => call({ tool_name: 'Write', tool_input: { file_path: file, content: 'x' } }, dir).exit;
+    is('the policy of another working tree is closed too, and its other files are not', write(path.join(third, 'GUARDS.md'), beside) === 2 && write(path.join(third, 'a.txt'), beside) === 0);
+    fs.mkdirSync(path.join(third, 'src'));
+    fs.writeFileSync(path.join(third, 'src/GUARDS.md'), policy(['**/guide.md']));
+    answers('with a rule more', [['cat src/guide.md', 2]], third);
+    answers('a rule of one working tree holds in no other', [['cat src/guide.md', 0]]);
+    const gone = p.file('api/GUARDS.md');
+    fs.renameSync(gone, `${gone}.away`);
+    answers('a policy that was taken away', [['ls', 0]]);
+    is('is not kept either', !p.text(last).includes('notes.txt'), p.text(last));
+    fs.renameSync(`${gone}.away`, gone);
+    is('uninstall leaves the copy while another working tree may live by it, and says so', /stays: another working tree/.test(p.cli('uninstall').out) && p.has(copy));
+    p.git('checkout', '-q', '--', '.');
+    for (const dir of [beside, third]) p.git('worktree', 'remove', '--force', dir);
+    // A repository without files of its own, and one check that is newer than the other.
+    p.git('clone', '-q', '--bare', p.dir, path.join(p.home, 'shop.git'));
+    const fromBare = path.join(p.home, 'from bare');
+    p.run('git', ['worktree', 'add', '-q', fromBare, 'main'], path.join(p.home, 'shop.git'));
+    answers('beside a repository without files of its own', [['ls', 0], [`rm '${path.join(p.home, 'shop.git/guards/deny-paths-hook.mjs')}'`, 2], ['git switch old', 0]], fromBare);
+    const apart = path.join(p.home, 'apart');
+    p.git('clone', '-q', '--separate-git-dir', path.join(p.home, 'its git'), p.dir, apart);
+    p.run('git', ['branch', '-q', 'old', 'origin/old'], apart);
+    answers('with a git folder of another name', [['ls', 0], [`rm '${path.join(p.home, 'its git/guards/deny-paths-hook.mjs')}'`, 2], [`rm '${path.join(p.home, 'its git/description')}'`, 0], ['git switch old', 0]], apart);
+    p.put(copy, '/** generated by guards-md 99.0.0. */\nprocess.exit(0);\n');
+    fs.utimesSync(p.file(copy), 1, 1);
+    ask('ls');
+    is('a newer copy is left as it is', p.text(copy).includes('99.0.0'));
+    fs.rmSync(p.file('.git/guards'), { recursive: true });
+    p.git('checkout', '-q', 'old');
+    const none = ask('ls');
+    is('without a copy it says in one line what to do', none.exit === 2 && none.err.trim().split('\n').length === 1 && /git switch to one that has it/.test(none.err), none.out);
+    p.git('checkout', '-q', 'main');
+    ask('ls');
+    is('the next call on main makes it again', p.same(copy, p.bytes(hook)));
+  }
+  p.put('.git/guards/mine.txt', 'x\n');
+  const plan = p.cli('uninstall', '--dry-run').out;
+  is('the preview names what it will take, and takes nothing', plan.includes(copy) && plan.includes(last) && p.has(copy) && p.has(last), plan);
+  p.cli('uninstall');
+  is('uninstall takes the copy along and leaves what is not ours', !p.has(copy) && !p.has(last) && p.has('.git/guards/mine.txt'));
+});
+
+group(() => {
+  const p = place('the line of an earlier version');
+  p.put('GUARDS.md', policy(['**/.env']));
+  for (const args of [['sync'], ['init', '--hooks']]) {
+    p.put(claude, pretty(config(entry(lineOf138, undefined, { onFailure: 'block' }))));
+    const r = p.cli(...args);
+    is(`${args[0]} brings it up to date where it stands`, r.exit === 0 && p.commands(claude).length === 1 && p.commands(claude)[0] === claudeLine, r.out);
+  }
+  const other = claudeLine.replace('node -e', '/opt/node/bin/node -e');
+  p.put(claude, pretty(config(entry(other))));
+  p.cli('init', '--hooks');
+  is('with another Node in it, it is the user\'s and the only one', p.commands(claude).length === 1 && p.commands(claude)[0] === other, p.commands(claude));
 });
 
 group(() => {

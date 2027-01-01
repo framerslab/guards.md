@@ -9,27 +9,27 @@ To set up a coding agent, use `npx guards-md init --hooks`; this package is for 
 It is not on Maven Central yet. Download the jar and put it into your project, for example in `libs/`:
 
 ```bash
-curl -LO https://github.com/framerslab/guards.md/releases/download/v1.3.8/guards-md-1.3.8.jar
+curl -LO https://github.com/framerslab/guards.md/releases/download/v1.4.0/guards-md-1.4.0.jar
 ```
 
 ```kotlin
 // Gradle
 dependencies {
-    implementation(files("libs/guards-md-1.3.8.jar"))
+    implementation(files("libs/guards-md-1.4.0.jar"))
 }
 ```
 
 ```scala
 // sbt
-Compile / unmanagedJars += file("libs/guards-md-1.3.8.jar")
+Compile / unmanagedJars += file("libs/guards-md-1.4.0.jar")
 
 // Scala CLI
-//> using jar libs/guards-md-1.3.8.jar
+//> using jar libs/guards-md-1.4.0.jar
 ```
 
 ## Use it
 
-Save this as `Example.java` next to the jar and run `java -cp guards-md-1.3.8.jar Example.java`.
+Save this as `Example.java` next to the jar and run `java -cp guards-md-1.4.0.jar Example.java`.
 
 ```java
 import md.guards.Guards;
@@ -79,11 +79,11 @@ The jar is also a small program:
 
 ```bash
 # Run the 69 test cases that every language version shares
-java -jar guards-md-1.3.8.jar verify-conformance
+java -jar guards-md-1.4.0.jar verify-conformance
 
 # Look for mistakes in every GUARDS.md of the repository
-java -jar guards-md-1.3.8.jar check . --json
+java -jar guards-md-1.4.0.jar check . --json
 
 # Take secrets out of what a command prints
-your-command | java -jar guards-md-1.3.8.jar redact
+your-command | java -jar guards-md-1.4.0.jar redact
 ```

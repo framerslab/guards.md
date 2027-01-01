@@ -1,33 +1,20 @@
 {
   "permissions": {
     "deny": [
-      "Read(**/.env)",
-      "Edit(**/.env)",
       "Read(./.env)",
+      "Edit(**/.env)",
       "Edit(./.env)",
-      "Read(**/.env.*)",
       "Edit(**/.env.*)",
-      "Read(./.env.*)",
       "Edit(./.env.*)",
-      "Read(**/*.pem)",
       "Edit(**/*.pem)",
-      "Read(./*.pem)",
       "Edit(./*.pem)",
-      "Read(**/*.key)",
       "Edit(**/*.key)",
-      "Read(./*.key)",
       "Edit(./*.key)",
-      "Read(**/*id_rsa*)",
       "Edit(**/*id_rsa*)",
-      "Read(./*id_rsa*)",
       "Edit(./*id_rsa*)",
-      "Read(**/*id_ed25519*)",
       "Edit(**/*id_ed25519*)",
-      "Read(./*id_ed25519*)",
       "Edit(./*id_ed25519*)",
-      "Read(**/*id_ecdsa*)",
       "Edit(**/*id_ecdsa*)",
-      "Read(./*id_ecdsa*)",
       "Edit(./*id_ecdsa*)",
       "Edit(./GUARDS.md)",
       "Edit(**/GUARDS.md)",
@@ -41,17 +28,11 @@
       "Edit(./.claude/agents/**)",
       "Edit(./.codex/**)",
       "Edit(./.opencode/**)",
-      "Read(!.env.example)",
       "Edit(!.env.example)",
-      "Read(!.env.sample)",
       "Edit(!.env.sample)",
-      "Read(!.env.template)",
       "Edit(!.env.template)",
-      "Read(!.env.*.example)",
       "Edit(!.env.*.example)",
-      "Read(!.env.*.sample)",
       "Edit(!.env.*.sample)",
-      "Read(!.env.*.template)",
       "Edit(!.env.*.template)"
     ]
   },
@@ -62,7 +43,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/.guards/deny-paths-hook.mjs'))\"",
+            "command": "node -e \"const d=process.env.CLAUDE_PROJECT_DIR||'.',i=p=>import(url.pathToFileURL(path.resolve(d,p)));guardsCopy=1;i('.guards/deny-paths-hook.mjs').catch(()=>i((''+child_process.execSync('git rev-parse --git-common-dir',{cwd:d,stdio:'pipe'})).trim()+'/guards/deny-paths-hook.mjs')).catch(()=>{console.error('GUARDS.md: no .guards in this branch. In a terminal, git switch to one that has it, or npx guards-md init --hooks');process.exitCode=2})\"",
             "onFailure": "block"
           }
         ]

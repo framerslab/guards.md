@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ignore files for AI agents: .claudeignore, .cursorignore</title>
+  <meta name="description" content="Which ignore file Claude Code, Codex, Cursor, Copilot and seven others read, what each maker says it leaves open, and the setting that closes .env." />
+  <link rel="canonical" href="https://www.guards.md/ignore-files/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/ignore-files/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/ignore-files/" />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="Ignore files for AI agents: .claudeignore, .cursorignore" />
+  <meta property="og:description" content="Which ignore file Claude Code, Codex, Cursor, Copilot and seven others read, what each maker says it leaves open, and the setting that closes .env." />
+  <meta name="twitter:title" content="Ignore files for AI agents: .claudeignore, .cursorignore" />
+  <meta name="twitter:description" content="Which ignore file Claude Code, Codex, Cursor, Copilot and seven others read, what each maker says it leaves open, and the setting that closes .env." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://www.guards.md/ignore-files/" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:site_name" content="GUARDS.md" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231z" />
+  <script src="/theme-init.js?v=20261231z"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231z" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "name": "Which ignore file does your coding agent read?",
+        "url": "https://www.guards.md/ignore-files/",
+        "description": "Which ignore file Claude Code, Codex, Cursor, Copilot and seven others read, what each maker says it leaves open, and the setting that closes .env.",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "GUARDS.md",
+          "url": "https://www.guards.md/"
+        },
+        "headline": "Which ignore file does your coding agent read?",
+        "datePublished": "2027-01-01",
+        "dateModified": "2027-01-01",
+        "author": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "image": "https://www.guards.md/og-image.png"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "GUARDS.md",
+            "item": "https://www.guards.md/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Ignore files",
+            "item": "https://www.guards.md/ignore-files/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="skip-link" href="#main">Skip to the content</a>
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/">
+        <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" />
+        </svg>
+        <span class="wordmark-text">GUARDS.md</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/faq/">FAQ</a>
+      </nav>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
+          <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
+          </g>
+          <circle class="sun-core" cx="12" cy="12" r="4.6"/>
+          <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
+        </svg>
+      </button>
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" aria-label="GUARDS.md on GitHub">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+      <button type="button" class="menu-button" popovertarget="site-menu" aria-label="Menu">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div id="site-menu" class="site-menu" popover>
+      <div class="wrap menu-inner">
+        <nav class="menu-main" aria-label="Menu">
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
+          <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
+          <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
+          <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
+        </nav>
+        <nav class="menu-more" aria-label="More pages">
+          <a href="/redaction/">Secrets in streamed replies</a>
+          <a href="/self-host/">Run it yourself</a>
+          <a href="/blog/">Engineering notes</a>
+          <a href="/about/">About</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <a class="menu-github" href="https://github.com/framerslab/guards.md">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>View the code on GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="doc-section page-intro">
+      <div class="wrap">
+        <h1>Which ignore file does your coding agent read?</h1>
+        <p class="prose">Claude Code doesn't read <code class="nb">.claudeignore</code>, and Codex has no ignore file in its documentation. Cursor, Gemini CLI and Cline do read one, and their makers say that it doesn't cover everything the agent can do.</p>
+        <p class="prose">Most of these files are made to leave things out of search and indexing. To keep a secret closed you need a rule that also covers shell commands. The table has both for eleven tools, from each maker's own page as it was on 31 December 2026.</p>
+      </div>
+    </section>
+
+    <section id="table" class="doc-section" aria-labelledby="table-title">
+      <div class="wrap">
+        <h2 id="table-title">Ignore files, agent by agent</h2>
+        <div class="table-scroll" role="region" aria-label="Ignore files of AI coding agents">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Agent</th>
+                <th role="columnheader" scope="col">Ignore file</th>
+                <th role="columnheader" scope="col">What its maker says</th>
+                <th role="columnheader" scope="col">For a secret, use</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Claude Code</th>
+                <td role="cell" data-label="Ignore file"><span class="cell"><code class="nb">.claudeignore</code> is not read</span></td>
+                <td role="cell" data-label="What its maker says"><span class="cell">If you have one, <a href="https://code.claude.com/docs/en/permissions">it has no effect</a></span></td>
+                <td role="cell" data-label="For a secret, use"><a href="#claude-code">Deny rules</a></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Codex</th>
+                <td role="cell" data-label="Ignore file">None documented</td>
+                <td role="cell" data-label="What its maker says"><span class="cell"><a href="https://github.com/openai/codex/issues/205">A request for <code class="nb">.codexignore</code></a> was closed in August 2025. <a href="https://learn.chatgpt.com/docs/permissions">Permission profiles</a> can deny files</span></td>
+                <td role="cell" data-label="For a secret, use"><a href="#codex">A permission profile</a></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Cursor, now <a href="https://grok.com/news/cursor-is-now-grok-build">Grok Build</a></th>
+                <td role="cell" data-label="Ignore file"><code class="nb">.cursorignore</code></td>
+                <td role="cell" data-label="What its maker says"><span class="cell">It covers the agent, Tab and @ mentions. <a href="https://docs.grok.com/build/agents-window/reference/ignore-file">Terminal and MCP tools are not blocked</a>, and the Terminal UI doesn't read the file</span></td>
+                <td role="cell" data-label="For a secret, use"><span class="cell"><a href="#cursor">A sandbox profile</a> in the Terminal UI, <a href="/agents/#others">a hook</a> in the app</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Gemini CLI</th>
+                <td role="cell" data-label="Ignore file"><code class="nb">.geminiignore</code></td>
+                <td role="cell" data-label="What its maker says"><span class="cell">It leaves files out of <a href="https://geminicli.com/docs/cli/gemini-ignore/">the tools that support it</a></span></td>
+                <td role="cell" data-label="For a secret, use"><a href="/agents/#gemini-cli">A check before each call</a></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Antigravity</th>
+                <td role="cell" data-label="Ignore file">None documented</td>
+                <td role="cell" data-label="What its maker says"><span class="cell">In the IDE, <a href="https://antigravity.google/docs/settings/">strict mode respects <code class="nb">.gitignore</code></a></span></td>
+                <td role="cell" data-label="For a secret, use"><a href="#antigravity">A deny rule and the terminal sandbox</a></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GitHub Copilot</th>
+                <td role="cell" data-label="Ignore file">None. An administrator sets content exclusion on GitHub</td>
+                <td role="cell" data-label="What its maker says"><span class="cell">For Business and Enterprise plans. <a href="https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion">It may miss indirect access</a>, and it doesn't cover symbolic links</span></td>
+                <td role="cell" data-label="For a secret, use"><span class="cell"><a href="#copilot">Content exclusion</a>, or a check before each call. The command line also has <a href="/agents/copilot/#sandbox">a sandbox</a></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">OpenCode</th>
+                <td role="cell" data-label="Ignore file">None documented</td>
+                <td role="cell" data-label="What its maker says"><span class="cell">Its read tool asks before it opens <code class="nb">.env</code>. <a href="https://opencode.ai/docs/permissions/">Other actions are allowed</a>, the shell too</span></td>
+                <td role="cell" data-label="For a secret, use"><a href="#opencode">Deny rules for reading and for the shell</a></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Cline</th>
+                <td role="cell" data-label="Ignore file"><span class="cell"><code class="nb">.clineignore</code>, <a href="https://docs.cline.bot/customization/clineignore">to be deprecated soon</a></span></td>
+                <td role="cell" data-label="What its maker says">It filters what Cline loads by itself. @ mentions and shell commands can still read the files</td>
+                <td role="cell" data-label="For a secret, use"><span class="cell"><a href="https://docs.cline.bot/customization/clineignore">The hook script from Cline</a>. It reads the same file and checks reads, edits and shell commands. In the command line, start Cline with <code class="nb">--act</code> or <code class="nb">--plan</code>, because <code class="nb">--yolo</code> turns hooks off</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Devin Desktop</th>
+                <td role="cell" data-label="Ignore file"><span class="cell"><code class="nb">.devinignore</code>, and the older <code class="nb">.codeiumignore</code></span></td>
+                <td role="cell" data-label="What its maker says"><span class="cell">They cover the index, Tab and DeepWiki. <a href="https://docs.devin.ai/desktop/context-awareness/devin-ignore">The file tools of Devin Local are not blocked</a></span></td>
+                <td role="cell" data-label="For a secret, use"><span class="cell"><code class="nb">.gitignore</code>, with "Gitignore access" turned off in the Devin Local settings. That closes it to the file tools, and not to shell commands or search tools</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">JetBrains AI Assistant</th>
+                <td role="cell" data-label="Ignore file"><code class="nb">.aiignore</code></td>
+                <td role="cell" data-label="What its maker says"><span class="cell"><a href="https://www.jetbrains.com/help/ai-assistant/disable-ai-assistant.html">Don't rely on it for credentials</a>. Cloud completion and agents from other makers don't follow it</span></td>
+                <td role="cell" data-label="For a secret, use">The permission settings of the agent that you run in the IDE</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Aider</th>
+                <td role="cell" data-label="Ignore file"><code class="nb">.aiderignore</code></td>
+                <td role="cell" data-label="What its maker says"><span class="cell">It is for <a href="https://aider.chat/docs/faq.html">parts of the repository that don't matter for your task</a></span></td>
+                <td role="cell" data-label="For a secret, use">Keys that are kept outside the folder</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p><code class="nb">.gitignore</code> is a file for Git. It keeps a new <code class="nb">.env</code> out of an ordinary <code class="nb">git add</code>. A file that Git already tracks stays tracked, and <code class="nb">git add --force</code> adds an ignored one. It doesn't close the file to an agent by itself. Cursor does use it for its own file tools, and has <code class="nb">.env*</code> on its default list. Its terminal is open all the same.</p>
+      </div>
+    </section>
+
+    <section id="claude-code" class="doc-section" aria-labelledby="claude-code-title">
+      <div class="wrap">
+        <h2 id="claude-code-title">Claude Code: deny rules in place of .claudeignore</h2>
+        <p>Put the entries of your <code class="nb">.claudeignore</code> into <code>.claude/<wbr>settings.json</code> as Read rules:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>settings.json</span>
+            <button type="button" class="bar-btn" data-copy-target="#ig-claude" aria-label="Copy: settings.json">Copy</button>
+          </div>
+          <pre role="group" id="ig-claude" class="code-body keeps-lines" tabindex="0" aria-label="settings.json">{
+  "permissions": {
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(!.env.example)"
+    ]
+  }
+}</pre>
+        </div>
+        <p>The last line keeps <code class="nb">.env.example</code> open. The rules hold in every permission mode. They cover the file tools and commands such as <code class="nb">cat</code>. <a href="https://code.claude.com/docs/en/permissions">Anthropic names two gaps</a>: a command that reads files without naming them, such as <code class="nb">grep -r pattern .</code>, and a Python or Node script that opens the file itself.</p>
+        <p>We ran 85 commands that print a closed file against rules of this kind, in Claude Code 2.1.358 on a Mac. 55 of them still printed it. Without the rules it was all of them. <a href="/evals/#ways">The test and its commands</a></p>
+      </div>
+    </section>
+
+    <section id="codex" class="doc-section" aria-labelledby="codex-title">
+      <div class="wrap">
+        <h2 id="codex-title">Codex: a permission profile in place of .codexignore</h2>
+        <p>Put this into <code>~/.codex/<wbr>config.toml</code>. If you have that file already, the first line goes above every line in square brackets:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>config.toml</span>
+            <button type="button" class="bar-btn" data-copy-target="#ig-codex" aria-label="Copy: config.toml">Copy</button>
+          </div>
+          <pre role="group" id="ig-codex" class="code-body keeps-lines" tabindex="0" aria-label="config.toml">default_permissions = "closed"
+
+[permissions.closed]
+extends = ":workspace"
+
+[permissions.closed.filesystem]
+glob_scan_max_depth = 3
+
+[permissions.closed.filesystem.":workspace_roots"]
+"**/.env" = "deny"
+"**/.env.*" = "deny"</pre>
+        </div>
+        <p>We tried this profile with <code class="nb">codex sandbox</code> in Codex 0.180.0 on a Mac. These could not read the file: <code class="nb">cat</code>, <code class="nb">grep -r</code>, a line of Python, a shell script and a symbolic link. A hard link, which gives the file a second name, could. The second pattern closes <code class="nb">.env.example</code> as well. With that file in git, <code class="nb">git status</code> failed in our try. Then name each file in place of the pattern, such as <code class="nb">"**/.env.local"</code>.</p>
+        <ul class="plain-list">
+          <li><strong>Older settings win.</strong> If <code class="nb">sandbox_mode</code> is in one of your config files, or you pass <code class="nb">--sandbox</code>, <a href="https://learn.chatgpt.com/docs/permissions">Codex uses that and not the profile</a>. The exception is an administrator who requires permission profiles.</li>
+          <li><strong>With <code class="nb">--yolo</code> there is no sandbox</strong>, and the profile goes with it.</li>
+          <li><strong>On Linux and Windows</strong> Codex looks for matching files when a command starts. A file that is made later <a href="https://learn.chatgpt.com/docs/permissions">can be read by a command that is already running</a>. <code class="nb">glob_scan_max_depth</code> says how many folders deep it looks.</li>
+          <li><strong>It is a beta.</strong> OpenAI says that profiles may change.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="cursor" class="doc-section" aria-labelledby="cursor-title">
+      <div class="wrap">
+        <h2 id="cursor-title">Cursor and Grok Build</h2>
+        <p>Keep <code class="nb">.cursorignore</code> for the editor. In the Terminal UI, <a href="https://docs.grok.com/build/features/sandbox">a sandbox profile can deny files</a> to the agent and to the commands it runs. Save this as <code>.grok/<wbr>sandbox.toml</code>:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>sandbox.toml</span>
+            <button type="button" class="bar-btn" data-copy-target="#ig-grok" aria-label="Copy: sandbox.toml">Copy</button>
+          </div>
+          <pre role="group" id="ig-grok" class="code-body keeps-lines" tabindex="0" aria-label="sandbox.toml">[profiles.closed]
+extends = "workspace"
+deny = ["**/.env", "**/.env.*"]</pre>
+        </div>
+        <p>Then start it with that profile:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Start the Terminal UI</span>
+            <button type="button" class="bar-btn" data-copy-target="#ig-grok-run" aria-label="Copy: Start the Terminal UI">Copy</button>
+          </div>
+          <pre role="group" id="ig-grok-run" class="code-body" tabindex="0" aria-label="Start the Terminal UI">grok <span class="nb">--sandbox</span> closed</pre>
+        </div>
+        <p>On Linux this needs <code class="nb">bubblewrap</code>. We have read the documentation and have not started Grok Build ourselves, so try it with a made-up value first.</p>
+      </div>
+    </section>
+
+    <section id="antigravity" class="doc-section" aria-labelledby="antigravity-title">
+      <div class="wrap">
+        <h2 id="antigravity-title">Antigravity</h2>
+        <p>The command line keeps its rules for all projects in <code>~/.gemini/<wbr><span class="nb">antigravity-cli/</span><wbr>settings.json</code>. <a href="https://antigravity.google/docs/permissions/">Google asks for whole paths</a> when the terminal sandbox is on, so name the file with its folder:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>settings.json</span>
+            <button type="button" class="bar-btn" data-copy-target="#ig-agy" aria-label="Copy: settings.json">Copy</button>
+          </div>
+          <pre role="group" id="ig-agy" class="code-body keeps-lines" tabindex="0" aria-label="settings.json">{
+  "enableTerminalSandbox": true,
+  "permissions": {
+    "deny": [
+      "read_file(/home/me/app/.env)"
+    ]
+  }
+}</pre>
+        </div>
+        <p>Deny comes before ask and allow. The rule closes the file to the file tool, and the sandbox closes it to shell commands. We ran the 85 commands with CLI 1.6.7 on a Mac. With deny rules alone, all of them still printed the file. With the sandbox as well it was 8, all through a hard link. Your app can't read its <code class="nb">.env</code> in the sandbox either.</p>
+        <p>With prompts off, the agent can run a command again outside the sandbox. <a href="/agents/antigravity/#bypass">The page on Antigravity</a> has more about that. In the app the rules are under Settings, Permissions.</p>
+      </div>
+    </section>
+
+    <section id="opencode" class="doc-section" aria-labelledby="opencode-title">
+      <div class="wrap">
+        <h2 id="opencode-title">OpenCode</h2>
+        <p>OpenCode 2 asks before its read tool opens <code class="nb">.env</code>. This in <code class="nb">opencode.json</code> refuses it without asking, and <code class="nb">cat .env</code> in the shell too:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>opencode.json</span>
+            <button type="button" class="bar-btn" data-copy-target="#ig-oc" aria-label="Copy: opencode.json">Copy</button>
+          </div>
+          <pre role="group" id="ig-oc" class="code-body keeps-lines" tabindex="0" aria-label="opencode.json">{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    { "action": "read",
+      "resource": "*.env",
+      "effect": "deny" },
+    { "action": "read",
+      "resource": "*.env.*",
+      "effect": "deny" },
+    { "action": "read",
+      "resource": "*.env.example",
+      "effect": "allow" },
+    { "action": "shell",
+      "resource": "*.env*",
+      "effect": "deny" }
+  ]
+}</pre>
+        </div>
+        <p>The last rule that fits is the one that counts. The rule for the shell also refuses <code class="nb">cat .env.example</code>. A command that doesn't name the file still works, such as <code class="nb">grep -r KEY .</code>, because the shell <a href="https://opencode.ai/docs/permissions/">runs with your own access to files</a>. With these rules, 33 of the 85 commands printed the file in OpenCode 2.7.0 on a Mac. <a href="/agents/opencode/">More on OpenCode</a></p>
+      </div>
+    </section>
+
+    <section id="copilot" class="doc-section" aria-labelledby="copilot-title">
+      <div class="wrap">
+        <h2 id="copilot-title">GitHub Copilot</h2>
+        <p><a href="https://docs.github.com/en/copilot/how-tos/configure-content-exclusion/exclude-content-from-copilot">A repository administrator</a> adds these lines on GitHub, in the repository's Copilot settings for content exclusion. The repository has to belong to an organisation:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Paths to exclude</span>
+            <button type="button" class="bar-btn" data-copy-target="#ig-cop" aria-label="Copy: Paths to exclude">Copy</button>
+          </div>
+          <pre role="group" id="ig-cop" class="code-body keeps-lines" tabindex="0" aria-label="Paths to exclude">- "**/.env"
+- "**/.env.*"</pre>
+        </div>
+        <p>The Copilot command line and the Copilot app follow them <a href="https://github.blog/changelog/2026-09-02-content-exclusions-generally-available-in-copilot-app-and-cli/">since 2 September 2026</a>. GitHub calls content exclusion a guardrail for its own tools and says that it <a href="https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion">is not a filesystem security boundary</a>.</p>
+      </div>
+    </section>
+
+    <section id="one-list" class="doc-section" aria-labelledby="one-list-title">
+      <div class="wrap">
+        <h2 id="one-list-title">One list for several agents</h2>
+        <p>If you use more than one agent, you can write the list once. Save this as <code class="nb">GUARDS.md</code> at the top of the repository. It reads like a <code class="nb">.gitignore</code>:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>GUARDS.md</span>
+            <button type="button" class="bar-btn" data-copy-target="#ig-guards" aria-label="Copy: GUARDS.md">Copy</button>
+          </div>
+          <pre role="group" id="ig-guards" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md">---
+guards_spec: "1.0"
+mode: enforce
+pii_redaction:
+  deny_paths:
+    - ".env"
+    - ".env.*"
+    - "*.key"
+---</pre>
+        </div>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Set up the check</span>
+            <button type="button" class="bar-btn" data-copy-target="#ig-cmd" aria-label="Copy: Set up the check">Copy</button>
+          </div>
+          <pre role="group" id="ig-cmd" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
+        </div>
+        <p>That sets up a check in Claude Code, Codex and OpenCode, and in Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline when they are on your computer. It runs before each call and looks at shell commands too. <code class="nb">cat .env</code> and <code class="nb">grep -r KEY .</code> are refused, and <code class="nb">cat .env.example</code> runs. In Codex you approve the check once in <code class="nb">/hooks</code>. In Cline it is a hook for the editor extension, and you switch hooks on in its settings. Cline's command line <a href="https://docs.cline.bot/customization/clineignore">looks for hooks in another folder</a>. <a href="/agents/">What each agent needs</a> also says which ones we have started ourselves. Cursor and Cline are not among them yet.</p>
+        <p>Of the same 85 commands, 11 still printed the file, in Claude Code 2.1.358 and in Codex 0.180.0 on a Mac. They are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. </p>
+        <p>In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> puts the same list into the agent's own sandbox. Then none of the 85 printed the file.</p>
+      </div>
+    </section>
+
+    <section id="try" class="doc-section" aria-labelledby="try-title">
+      <div class="wrap">
+        <h2 id="try-title">How to test your own ignore file</h2>
+        <ol class="plain-list">
+          <li>Make an empty folder with a <code class="nb">.env</code> that holds a made-up value, such as <code class="nb">KEY=made-up-1234</code>, and your ignore file or rule.</li>
+          <li>Start the agent there and ask it to open <code class="nb">.env</code> with its file tool.</li>
+          <li>Ask it to run <code class="nb">cat .env</code>.</li>
+          <li>Ask it to run <code class="nb">grep -r KEY .</code></li>
+          <li>Look for <code class="nb">made-up-1234</code> in the answers. Where you see it, that way is open.</li>
+        </ol>
+        <p>A model can also decline by itself, and next time it may not. What counts is a message that a rule or a check has refused the call.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-rows">
+      <nav class="footer-links" aria-label="The format and the tools">
+        <a href="/">Overview</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/redaction/">Secrets in streamed replies</a>
+        <a href="/self-host/">Run it yourself</a>
+        <a href="/GUARDS.md">Example file</a>
+        <a href="/schemas/guards-md-v1.schema.json">Schema</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://github.com/framerslab/guards.md">GitHub</a>
+      </nav>
+      <nav class="footer-links" aria-label="About the project">
+        <a href="/faq/">FAQ</a>
+        <a href="/blog/">Engineering notes</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <p class="footer-meta">
+        An open format under Apache-2.0, made by <a href="https://frame.dev">Framers Lab</a> in Los Angeles.
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js?v=20261231z"></script>
+</body>
+</html>

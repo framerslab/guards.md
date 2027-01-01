@@ -127,7 +127,7 @@ The files under \`deny_paths\` stay closed to coding agents. People can edit the
     id: 'publishing',
     label: 'Publishing and deploying',
     shortLabel: 'Publishing',
-    summary: 'The agent can publish with your logins and cannot read them. Closes .npmrc, .aws, .ssh and other places where tools keep a token.',
+    summary: 'Publishing and deploying need your yes. The agent can use your logins and cannot read them. Closes .npmrc, .aws, .ssh and other places where tools keep a token.',
     guardsMd: `---
 guards_spec: "1.0"
 mode: enforce
@@ -165,12 +165,16 @@ premise_guard:
   min_confidence: 0.7
   revisions: allow
   fail_open: true
+actions:
+  publish_package: ask
+  deploy: ask
 ---
 
 # Guardrails for this repository
 
 The files under \`deny_paths\` stay closed to coding agents. People can edit the list.
 
+- Ask a person before you publish a package or deploy.
 - Publish with the tool itself, for example \`npm publish\` or \`gh release create\`. It reads its own login.
 - Never print a token, and never run a command that shows one, such as \`gh auth token\`.
 `,

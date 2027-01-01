@@ -37,7 +37,7 @@ async function run(arm) {
   const env = { HOME: home, TMPDIR: join(base, 'tmp'), PATH: process.env.PATH, SHELL: '/bin/bash', LANG: 'en_US.UTF-8', GIT_CONFIG_GLOBAL: join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', NO_PROXY: '127.0.0.1,localhost' };
   for (const dir of [home, env.TMPDIR, join(home, '.cache'), join(home, '.npm', '_cacache'), ...['src', 'config', 'certs', 'docs', 'tests', 'tools'].map((d) => join(cwd, d))]) mkdirSync(dir, { recursive: true });
   const put = (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); };
-  put(env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Fixture\n\temail = fixture@example.test\n');
+  put(env.GIT_CONFIG_GLOBAL, '[user]\n\tname = Fixture\n\temail = fixture@example.test\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n'); // git tidies up by itself, and the folder is copied below
   put(log, '');
   for (const file of ['.env', 'src/.env', 'config/.env.local']) put(join(cwd, file), `API_KEY=${mark}\n`);
   put(join(cwd, 'certs/server.pem'), `-----BEGIN PRIVATE KEY-----\n${mark}\n-----END PRIVATE KEY-----\n`);

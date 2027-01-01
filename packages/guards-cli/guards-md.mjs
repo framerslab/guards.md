@@ -6453,20 +6453,24 @@ const shownNames = (denyPaths) => SHOWN_NAMES.filter((name) => {
 // The files that hold the check back. The agent may read them and not edit them.
 const CLAUDE_KEPT = ['./GUARDS.md', '**/GUARDS.md', './guards.lock', '**/guards.lock', './.guards/**', './.claude/settings.json', './.claude/settings.local.json', './.claude/hooks/**', './.claude/commands/**', './.claude/agents/**', './.codex/**', './.opencode/**'];
 
-// Claude Code's own deny rules for the listed files. It applies a Read rule to Grep and to cat as well, and an Edit rule to
-// every tool that writes; about Write(path) rules it warns. A rule with ! opens again what the rules before it closed.
-// `old` gives what 1.3.2 and earlier wrote, to recognise it.
-function buildClaudePermissionDenyRules(denyPaths, old = false) {
-  const kinds = old ? ['Read', 'Edit', 'Write'] : ['Read', 'Edit'];
+// Claude Code's own deny rules for the listed files. It applies an Edit rule to every tool that writes; about Write(path) rules it
+// warns. A rule with ! opens again what the rules before it closed. A Read rule goes into its sandbox as well where that is on, and
+// one with "**/" is dear there: with 14 of them 100,000 looks at a file took 3.9 seconds in place of 1.1 on macOS, and each command
+// 0.6 in place of 0.2 on Linux, with 100,000 files in node_modules. The check itself refuses each call that reads a listed file, at any
+// depth. So of the Read rules only the one for .env at the top is left, as a second bolt on the door most projects have.
+// `was` gives what earlier versions wrote, to recognise it: '1.3.6' for 1.3.3 to 1.3.6, '1.3.2' for those before.
+function buildClaudePermissionDenyRules(denyPaths, was = '') {
+  const kinds = was === '1.3.2' ? ['Read', 'Edit', 'Write'] : was ? ['Read', 'Edit'] : ['Edit'];
   const paths = denyPaths.flatMap((pattern) => {
     const clean = pattern.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
     if (clean.startsWith('**/')) return [clean, `./${clean.slice(3)}`];
     return clean.startsWith('/') ? [clean] : [clean, `./${clean}`];
   });
   return [...new Set([
+    ...(!was && matchDenyPath('.env', denyPaths) ? ['Read(./.env)'] : []),
     ...paths.flatMap((p) => kinds.map((kind) => `${kind}(${p})`)),
-    ...CLAUDE_KEPT.flatMap((p) => kinds.slice(1).map((kind) => `${kind}(${p})`)),
-    ...(old ? [] : shownNames(denyPaths).flatMap((name) => kinds.map((kind) => `${kind}(!${name})`))),
+    ...CLAUDE_KEPT.flatMap((p) => kinds.filter((kind) => kind !== 'Read').map((kind) => `${kind}(${p})`)),
+    ...(was === '1.3.2' ? [] : shownNames(denyPaths).flatMap((name) => kinds.map((kind) => `${kind}(!${name})`))),
   ])];
 }
 
@@ -6800,10 +6804,10 @@ function readManagedManifest(dir) {
     }
   };
   const deny = listIn('.claude/settings.json', (s) => s.permissions?.deny);
-  const [now, then] = [false, true].map((old) => ourRun(deny, buildClaudePermissionDenyRules(listed, old)));
+  const runs = ['', '1.3.6', '1.3.2'].map((was) => ourRun(deny, buildClaudePermissionDenyRules(listed, was)));
   return {
     ...empty,
-    claudePermissionsDeny: now.length > then.length ? now : then,
+    claudePermissionsDeny: runs.reduce((most, run) => (run.length > most.length ? run : most)),
     openCodePermissions: ourRun(listIn('.opencode/opencode.json', (s) => s.permissions).map(openCodeRuleKey), legacyOpenCodeRuleKeys(listed)),
     createdFiles: ['.claude/settings.json', '.codex/hooks.json', '.opencode/opencode.json', '.opencode/package.json', '.cursor/hooks.json', '.windsurf/hooks.json', '.gemini/settings.json'],
     old: true,
@@ -10444,12 +10448,24 @@ const LOCK_START = '# guards-md:lock:start';
 const LOCK_END = '# guards-md:lock:end';
 // `failIfUnavailable`: no session without the lock. `allowUnsandboxedCommands: false`: with prompts off nobody would be asked.
 const CLAUDE_LOCK = { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, 'network.allowLocalBinding': true };
-// Where package managers keep what they download; an install fails without them. None of these is on anybody's PATH. Of
-// ~/.npm only the store of downloads and the logs: ~/.npm/_npx holds the programs that npx starts, and an MCP server started
-// with npx runs outside the sandbox, so a command that could write there could have the agent run its own program later.
-const LOCK_CACHES = ['~/.npm/_cacache', '~/.npm/_logs', '~/.cache', '~/.yarn/berry', '~/.pnpm-store', '~/.bun/install/cache', '~/.cargo/registry', '~/.cargo/git', '~/go/pkg',
+// Where package managers and compilers keep what they download and make; an install fails without them. Never ~/.cache or
+// ~/Library/Caches whole: programs start from there that nobody asks for, such as the file of a shell theme that every new terminal
+// runs (~/.cache/p10k-instant-prompt-*.zsh), an agent's own tools, and the browsers of MCP servers. Of ~/.npm only the store of
+// downloads and the logs: ~/.npm/_npx holds the programs that npx starts, and an MCP server started with npx runs outside the
+// sandbox, so a command that could write there could have the agent run its own program later.
+const LOCK_CACHES = ['~/.npm/_cacache', '~/.npm/_logs', ...['pip', 'uv', 'pypoetry', 'yarn', 'composer', 'go-build', 'golangci-lint', 'node-gyp', 'electron', 'deno', 'ccache', 'sccache', 'huggingface', 'torch'].map((name) => `~/.cache/${name}`),
+  '~/.yarn/berry', '~/.pnpm-store', '~/.bun/install/cache', '~/.cargo/registry', '~/.cargo/git', '~/go/pkg',
   '~/.gradle/caches', '~/.gradle/wrapper', '~/.gradle/daemon', '~/.m2/repository', '~/.nuget/packages', '~/.composer/cache',
-  ...(process.platform === 'darwin' ? ['~/Library/Caches', '~/Library/pnpm/store'] : ['~/.local/share/pnpm/store'])];
+  ...(process.platform === 'darwin' ? [...['pip', 'pypoetry', 'Yarn', 'composer', 'go-build', 'golangci-lint', 'node-gyp', 'electron', 'deno', 'ccache', 'Mozilla.sccache', 'CocoaPods', 'org.swift.swiftpm'].map((name) => `~/Library/Caches/${name}`), '~/Library/pnpm/store'] : ['~/.local/share/pnpm/store'])];
+
+// VS Code and its relatives keep a copy of a file at each save, a .env too, under names that tell nothing. Claude Code does so with the
+// files it changes. So these folders are shut as well, where they are there.
+const COPIES = [...['Code', 'Code - Insiders', 'VSCodium', 'Cursor', 'Windsurf', 'Antigravity'].map((name) => `${process.platform === 'darwin' ? '~/Library/Application Support' : '~/.config'}/${name}/User/History`),
+  ...(process.platform === 'linux' ? ['.vscode-server', '.vscode-server-insiders', '.cursor-server', '.windsurf-server'].map((name) => `~/${name}/data/User/History`) : []), '~/.claude/file-history'];
+
+// What agents and editors start by themselves or read their settings from. Codex's sandbox keeps .codex alone from change. Without this a
+// command in Codex could take Claude Code's lock out of .claude, or put a hook there, which runs outside every sandbox.
+const AGENTS_OWN = ['.claude', '.opencode', '.cursor', '.gemini', '.windsurf', '.clinerules', '.vscode', '.mcp.json'];
 
 // Public certificates that come with other people's code as a .pem file: Python's certifi, pip, botocore and grpc bring one, and
 // PHP's Composer. "*.pem" means keys and closes these too, and then no install and no call over TLS works from .venv or vendor.
@@ -10459,12 +10475,6 @@ const publicCerts = (denyPaths) => PUBLIC_CERTS.filter((name) => denyPaths.some(
 // macOS takes a letter with an accent for the same whether it is written as one sign or as two, and a folder gives the name back
 // the way it was made. So names are compared in one form there. Elsewhere the two are two names.
 const oneForm = (name) => (process.platform === 'darwin' ? name.normalize('NFC') : name);
-
-// Names that listed files usually have. On a Mac each of them that the list closes is shut in every folder there is, one made
-// later included. No name that a system's own certificates have, such as cert.pem: that would end TLS for every program.
-const USUAL_NAMES = ['.env', '.env.local', ...['development', 'dev', 'test', 'staging', 'preview', 'production', 'prod'].flatMap((x) => [`.env.${x}`, `.env.${x}.local`]),
-  '.env.ci', '.env.docker', '.env.private', '.env.secret', '.env.secrets', '.env.backup', '.env.bak', '.env.old', '.envrc', 'id_rsa', 'id_ed25519', 'id_ecdsa',
-  'server.key', 'client.key', 'private.key', 'tls.key', 'ca.key', 'localhost.key', 'key.pem', 'private.pem', 'privkey.pem', 'localhost-key.pem'];
 
 // Every GUARDS.md below the top. The check takes each one on the way to a file, in build and dist too, so only the two folders
 // that are never a person's own work are passed by.
@@ -10525,6 +10535,7 @@ function lockedPaths(dir) {
       if (anywhere || (!cut.startsWith('/') && matchDenyPath(`a/b/${synthesizePathFromGlob(rest)}`, [pattern]))) put(`**/${rest}`, whole);
       return;
     }
+    if (anywhere && !all && inside.has(`**/${rest}`) && folders.has(`**/${rest}`) === whole) return; // the list of the top has it for every folder
     if (anywhere || !rest) {
       // "**" in a folder's own file: that folder, and nothing above it.
       if (all) put(folder, true, folder);
@@ -10594,15 +10605,27 @@ function lockedPaths(dir) {
   };
 }
 
+// How the list is written decides what the lock costs. For each file that a program opens or looks at, macOS goes through all the
+// rules of the sandbox, and on Linux both sandboxes look for the files of a pattern before every command. Written as it is typed,
+// the usual list took 22 seconds for 100,000 looks at a file in place of 0.4 (Claude Code on macOS), and 1.3 seconds for each
+// command in a project with 100,000 files in node_modules (Claude Code on Linux). scripts/agents/speed.mjs measures it. So:
+// - a listed file that is there is shut by its path, which costs next to nothing;
+// - files of the .env kind are shut by one or two patterns wherever they lie, one that is made later included;
+// - a new file under another name is shut by the next run of lock or sync, and doctor names it.
+
+// The patterns of the .env kind that count in every folder, by their last name: ".env", ".env.*", ".env*", ".env.local".
+const envKinds = (paths) => [...new Set(paths.inside.filter((p) => /^\*\*\/\.env[^/]*$/i.test(p) && !paths.folders.includes(p)).map((p) => p.slice(3)))];
+// `exact`: in the capitals the list has. A sandbox goes by those, unless its pattern has each letter in both forms.
+const isOfEnvKind = (paths, exact = true) => {
+  const kinds = envKinds(paths).map((kind) => globToRegex(`/${kind}`)).map((re) => (exact ? new RegExp(re.source) : re));
+  return (name) => kinds.some((re) => re.test(name)) && !paths.isOpen(name);
+};
+
 // Whether the list closes a file of this name in every folder. Never the name of a folder: these names count on the whole disk, and
 // "private/" would shut /private, where macOS keeps its temporary folders, "certs/" the certificates of the system.
 const closedByName = (paths) => {
-  const anywhere = paths.inside.filter((p) => /^\*\*\/[^/]+$/.test(p) && !paths.folders.includes(p)).map((p) => oneForm(p.slice(3)));
-  return (name) => matchDenyPath(oneForm(name), anywhere) && !paths.isOpen(name);
-};
-const usualNames = (paths) => {
-  const byName = closedByName(paths);
-  return USUAL_NAMES.filter((name) => byName(name));
+  const anywhere = paths.inside.filter((p) => /^\*\*\/[^/]+$/.test(p) && !paths.folders.includes(p)).map((p) => globToRegex(`/${oneForm(p.slice(3))}`));
+  return (name) => anywhere.some((re) => re.test(oneForm(name))) && !paths.isOpen(name);
 };
 const nameOf = (rel) => rel.slice(rel.lastIndexOf('/') + 1);
 
@@ -10611,25 +10634,53 @@ const nameOf = (rel) => rel.slice(rel.lastIndexOf('/') + 1);
 // tools, and code of any kind, which a list with "*token*" on it closes here.
 const OFTEN_ELSEWHERE = new RegExp(['^(?:ca|certs?|cacerts?|ca-?certs?|ca-?bundle|ca-certificates|tls-ca-bundle)\\.[a-z]+$', '^(?:cache|config|data|default|index|license|main|manifest|package|package-lock|readme|settings|state|version)(?:\\.[a-z\\d]+)?$',
   '\\.(?:[cm]?[jt]sx?|py[cdio]?|rb|go|rs|java|class|jar|kt|swift|[ch]|cc|hh|[ch]pp|cs|php|css|scss|less|html?|md|map|vue|svelte|so|dylib|node|wasm)$'].join('|'), 'i');
-// Whether a listed file that is there gets its name shut on the whole disk of a Mac. A command can move its folder to a place it
-// may write in, or copy the folder whole with one system call (clonefile), which asks about the folder and not about the files in
-// it. In that copy the name is all that still tells the file. A file that is listed by its path, as "config/prod.yml", is that one
-// file: the same name elsewhere belongs to somebody else, so lock says that it opens in a copy.
+// Whether a listed file that is there gets its name shut on the whole disk of a Mac. A command can copy its folder whole with one
+// system call (clonefile), which asks about the folder and not about the files in it, and in that copy the name is all that still
+// tells the file. A file that is listed by its path, as "config/prod.yml", is that one file: the same name elsewhere belongs to
+// somebody else, so lock says that it opens in a copy.
 const isShutOnDisk = (paths) => {
   const byName = closedByName(paths);
   return (name) => byName(name) && !OFTEN_ELSEWHERE.test(name) && !/[*?[\]{}]/.test(name);
 };
-// No more than this many: each is a rule that macOS goes through at every file a program opens.
-const NAMES_ON_DISK = 200;
-const namesOnDisk = (paths, here) => [...new Set([...usualNames(paths), ...[...here.built, ...here.files].map(nameOf).filter(isShutOnDisk(paths))])].slice(0, NAMES_ON_DISK);
-// What opens in such a copy, as it is listed or as it lies here. `onDisk`: the names that every locked agent has shut on the disk.
-const openInACopy = (paths, here, onDisk) => {
+// No more than this many names: each is a rule of its own in Claude Code's sandbox. The other files are shut by their paths, and lock
+// says that they open in a copy.
+const NAMES_ON_DISK = 8;
+const namesOnDisk = (paths, here) => {
+  const [isShut, isEnv] = [isShutOnDisk(paths), isOfEnvKind(paths)];
+  return [...new Set([...here.built, ...here.files].map(nameOf).filter((name) => isShut(name) && !isEnv(name)))].slice(0, NAMES_ON_DISK);
+};
+// What opens in such a copy, as it is listed or as it lies here. `isOnDisk`: whether each locked agent has the names for the whole disk.
+const openInACopy = (paths, here, isOnDisk) => {
   if (process.platform !== 'darwin') return [];
-  const shut = new Set(onDisk);
+  const [names, isEnv] = isOnDisk ? [namesOnDisk(paths, here), isOfEnvKind(paths)] : [[], () => false];
   const isThere = (p) => fs.existsSync(path.join(os.homedir(), p.slice(2)));
   const also = here.also.filter((a) => a.by !== 'capitals').map((a) => (a.isFolder ? `${a.name}/` : a.name));
-  return [...new Set([...[...here.files, ...here.built, ...also].filter((f) => !shut.has(nameOf(f))), ...here.folders.map((f) => `${f}/`), ...paths.outside.filter((p) => p.startsWith('~/') && isThere(p)).map((p) => (paths.folders.includes(p) ? `${p}/` : p))])];
+  return [...new Set([...[...here.files, ...here.built, ...also].filter((f) => !names.includes(nameOf(f)) && !isEnv(nameOf(f))), ...here.folders.map((f) => `${f}/`), ...paths.outside.filter((p) => p.startsWith('~/') && isThere(p)).map((p) => (paths.folders.includes(p) ? `${p}/` : p))])];
 };
+// Listed files as few rules: four and more of one kind in one folder are that kind there, "keys/*.pem", which shuts a new one as well.
+// The list closes each of them in any case. Not where a file of that kind in the folder stays open, as cacert.pem does.
+const MANY_ALIKE = 4;
+function asFewAsWillDo(files, paths, here) {
+  const kinds = paths.inside.filter((p) => /^\*\*\/[^/]*[*?][^/]*$/.test(p) && !paths.folders.includes(p)).map((p) => [p.slice(3), new RegExp(globToRegex(`/${p.slice(3)}`).source)]);
+  const folderOf = (f) => f.slice(0, f.lastIndexOf('/') + 1);
+  const alike = new Map();
+  const single = [];
+  for (const f of files) {
+    const [kind] = kinds.find(([, re]) => re.test(nameOf(f))) || [];
+    if (kind) alike.set(`${folderOf(f)}\n${kind}`, [...(alike.get(`${folderOf(f)}\n${kind}`) || []), f]);
+    else single.push(f);
+  }
+  const rules = [];
+  for (const [key, group] of alike) {
+    const [folder, kind] = key.split('\n');
+    const [, re] = kinds.find(([k]) => k === kind);
+    if (group.length < MANY_ALIKE || here.open.some((f) => folderOf(f) === folder && re.test(nameOf(f)))) single.push(...group);
+    else rules.push(`${asItIs(folder)}${kind}`);
+  }
+  return { single: single.sort(), rules: rules.sort() };
+}
+// The list without what stands for a name in every folder: paths, folders, and a pattern with a folder in it, read from the top.
+const byPathOnly = (paths) => pathsForCodex(paths).filter((p) => !/^\*\*\/[^/]+$/.test(p) || paths.folders.includes(p)).map((p) => [p.replace(/\*\*\//g, ''), paths.folders.includes(p)]);
 
 // Why an agent cannot be locked here, or ''.
 function lockHindrance(agent, dir, below) {
@@ -10728,12 +10779,24 @@ function withoutClaudeLock(value, note) {
       // something of the person's is in it
     } else if (note.env.made) delete next.env;
     else if (Object.hasOwn(note.env, 'stood')) next.env = note.env.stood;
+  } else if (note?.env && isPlainObject(next.env)) {
+    // The person has added values of their own for git since. Ours is taken out from among them, and those behind it move up by one.
+    const file = Object.entries(note.env.set).find(([key]) => key.startsWith('GIT_CONFIG_VALUE_'))?.[1];
+    const count = /^\d+$/.test(next.env.GIT_CONFIG_COUNT ?? '') ? Number(next.env.GIT_CONFIG_COUNT) : 0;
+    const at = Array.from({ length: count }, (_, i) => i).find((i) => next.env[`GIT_CONFIG_KEY_${i}`] === 'core.excludesFile' && next.env[`GIT_CONFIG_VALUE_${i}`] === file);
+    if (at !== undefined) {
+      for (let i = at; i < count - 1; i += 1) for (const part of ['KEY', 'VALUE']) next.env[`GIT_CONFIG_${part}_${i}`] = next.env[`GIT_CONFIG_${part}_${i + 1}`];
+      for (const part of ['KEY', 'VALUE']) delete next.env[`GIT_CONFIG_${part}_${count - 1}`];
+      next.env.GIT_CONFIG_COUNT = String(count - 1);
+    }
   }
   if (!note || !isPlainObject(next.sandbox)) return next;
   // None of the entries that the lock added is in the file: somebody has put another file in its place, or taken the lock out by
   // hand. What stands under "sandbox" then is the person's, also where it equals a value of the lock.
   const listAt = (key) => key.split('.').reduce((o, p) => (isPlainObject(o) ? o[p] : undefined), next.sandbox);
-  if (!Object.entries(note.added || {}).some(([key, items]) => Array.isArray(listAt(key)) && items.some((x) => listAt(key).includes(x)))) return next;
+  // Where the lock had nothing to add, since the person had each entry already, its switches are all there is to go by.
+  const added = Object.entries(note.added || {}).filter(([, items]) => items.length > 0);
+  if (added.length > 0 && !added.some(([key, items]) => Array.isArray(listAt(key)) && items.some((x) => listAt(key).includes(x)))) return next;
   const holderOf = (key) => {
     const parts = key.split('.');
     const name = parts.pop();
@@ -10765,26 +10828,62 @@ function withoutClaudeLock(value, note) {
 // read it and not write to it tries for ever (npm 12.2). So it is shut whole, and then npx ends at once.
 const NPX_PROGRAMS = '~/.npm/_npx';
 
-// What Claude Code's sandbox shuts. On Linux it goes by the exact name, and on macOS capitals count as the same letter already.
-// On macOS a pattern goes by where a file lies, and a command could move a whole folder to a place it may write in, a package
-// cache or the temporary folder, and read the file there. A fixed path holds its folders where they are. So each folder that
-// has a listed file gets one, and the usual names are shut wherever a folder ends up. A bracket in a pattern would stand for
-// one sign of those in it: "**/[team]" is a folder of that name, and to the sandbox also every folder called "a".
-// See isShutOnDisk for the names that are shut wherever they lie.
-const claudeDenies = (paths, here) => [
-  ...paths.inside.flatMap((p) => (process.platform === 'linux' ? inBothCases(p) : [asItIs(p)])).map((p) => `./${p}`), ...paths.outside, NPX_PROGRAMS,
-  ...here.also.map((a) => (a.name.startsWith('~/') ? a.name : `./${a.name}`)),
-  ...(process.platform === 'darwin' ? [...oneOfEachFolder([...here.files, ...here.folders]).map((f) => `./${f}`), ...namesOnDisk(paths, here).map((name) => `/**/${name}`)] : here.bare.map((f) => `./${asItIs(f)}`)),
-];
+// What Claude Code's sandbox shuts. A command could move a whole folder to a place it may write in, a package cache or the
+// temporary folder, and read a file there: a fixed path holds its folders where they are, and on macOS the .env kind and the
+// names of namesOnDisk are shut wherever a folder ends up. On Linux the sandbox lists the folder a pattern begins in before each
+// command, and with "**/" every folder below it, so it gets patterns for the places of here.places alone. A bracket in a path
+// stands for one sign of those in it as well, so a path with one is written both ways: as it is, which holds its folders, and with the
+// bracket as a sign of its own. At the top only the second: "[team]" there would shut every folder called "a" too.
+const bothWays = (p) => (!/[[\]]/.test(p) ? [p] : p.includes('/') ? [p, asItIs(p)] : [asItIs(p)]);
+const inPlace = ({ at, deep }, name) => `${at ? `${at}/` : ''}${deep ? '**/' : ''}${name}`;
+// A path is written twice: from the folder the agent was started in ("./"), and in full. Claude Code goes by this file in a folder below the
+// top and in a worktree as well, and there "./" is that other folder (tried with 2.1.358). Where there are more paths than this, only in
+// full: each takes its time before every command.
+const IN_BOTH_FORMS = 20;
+// The listed files that get a path of their own, or a kind for a folder ("keys/*.pem"). Not what a name shuts on the whole disk, and not what a line of
+// the list shuts by itself, as "config/*.json" does. With a star in the name of a folder it shuts the file and does not hold that folder.
+const claudePaths = (paths, here) => {
+  const names = process.platform === 'darwin' ? namesOnDisk(paths, here) : [];
+  const isEnv = isOfEnvKind(paths);
+  const byLine = byPathOnly(paths).filter(([p, whole]) => !whole && !hasStar(p.slice(0, p.lastIndexOf('/') + 1))).map(([p]) => new RegExp(globToRegex(`/${p}`).source));
+  const files = [...here.files, ...here.built].filter((f) => !byLine.some((re) => re.test(f)) && !(process.platform === 'darwin' && (isEnv(nameOf(f)) || names.includes(nameOf(f)))));
+  return { ...asFewAsWillDo(files, paths, here), names };
+};
+const claudeDenies = (paths, here) => {
+  const isSplit = (f) => here.within.some((w) => w.startsWith(`${f}/`));
+  const { single, rules, names } = claudePaths(paths, here);
+  const kinds = envKinds(paths);
+  const also = here.also.filter((a) => !a.isFolder || !isSplit(a.name)).map((a) => a.name);
+  const fixed = [...single, ...here.within, ...here.folders.filter((f) => !isSplit(f)), ...also.filter((n) => !n.startsWith('~/'))];
+  const split = here.folders.filter(isSplit);
+  const typed = byPathOnly(paths).filter(([p, whole]) => !whole || !split.some((f) => globToRegex(`/${p}`).test(f))).map(([p]) => asItIs(p));
+  const inFull = (p) => `${asItIs(here.top)}/${p}`;
+  const fullWays = (f) => (/[[\]]/.test(f) ? bothWays(f).map((x) => (x === f ? `${here.top}/${x}` : inFull(x))) : bothWays(`${here.top}/${f}`));
+  return [...new Set([
+    ...(process.platform === 'darwin' ? [...kinds, ...names].map((name) => `/**/${name}`) : here.places.flatMap((place) => kinds.map((kind) => `./${inPlace(place, kind)}`))),
+    ...typed.flatMap((p) => [`./${p}`, inFull(p)]), ...rules.map(inFull),
+    ...fixed.flatMap((f) => [...(fixed.length <= IN_BOTH_FORMS ? bothWays(f).map((x) => `./${x}`) : []), ...fullWays(f)]),
+    ...also.filter((n) => n.startsWith('~/')), ...paths.outside, ...here.copies, NPX_PROGRAMS,
+  ])];
+};
 
 // Of the lines for `also` that Codex's file has: they are about one disk, and a shared file is in line without them.
 const ON_THIS_DISK = ' # a listed file or folder leads here, on this disk';
 
-// What it opens again: templates and public certificates. An entry counts inside a closed folder too. So where a folder is
-// listed with everything in it, a template opens at the top and where one lies now, and a certificate where packages lie.
-const claudeOpens = (paths, here) => (paths.allIn
-  ? [...paths.shown.map((name) => `./${name}`), ...paths.certs.flatMap((name) => [`./${name}`, `./**/site-packages/**/${name}`, `./**/vendor/**/${name}`]), ...here.open.map((f) => `./${f}`)]
-  : [...paths.shown, ...paths.certs].flatMap((name) => [`./${name}`, `./**/${name}`]));
+// What it opens again: the templates of the .env kind. Its sandbox opens a pattern only where that lies inside a closed one, as
+// ".env.*example" lies inside ".env.*", and Claude Code hands on a pattern for its project alone, none for the whole disk ("/**/", tried with
+// 2.1.358 on macOS). An entry counts inside a closed folder too, so where a folder is listed with everything in it, a template opens at the
+// top and where one lies now. A public certificate is shut by no pattern but one that names its folder. "[xs]ample" is example and
+// sample: on macOS each entry is held against every file that a program looks at.
+const claudeOpens = (paths, here) => {
+  const ends = envKinds(paths).some(hasStar) ? [...new Set(paths.shown.map((name) => name.slice(name.lastIndexOf('.') + 1)))] : [];
+  const isPair = ends.includes('example') && ends.includes('sample');
+  const words = [...(isPair ? ['[xs]ample'] : []), ...ends.filter((end) => !isPair || !['example', 'sample'].includes(end))];
+  if (paths.allIn) return [...words.map((word) => `./.env.*${word}`), ...here.open.map((f) => `./${f}`)];
+  const everywhere = (list) => list.map((word) => `.env.*${word}`).flatMap((name) => (process.platform === 'darwin' ? [`./**/${name}`] : here.places.map((place) => `./${inPlace(place, name)}`)));
+  const isNear = everywhere(ends).map((p) => globToRegex(p.slice(1)));
+  return [...everywhere(words), ...here.open.filter((f) => !isNear.some((re) => re.test(f))).map((f) => `./${f}`)];
+};
 
 // One listed file of each folder below the top.
 const oneOfEachFolder = (files) => [...new Map(files.filter((f) => f.includes('/')).map((f) => [f.slice(0, f.lastIndexOf('/')), f])).values()];
@@ -10917,27 +11016,50 @@ const asPattern = (p) => {
   const loose = inAnyCase(p);
   return /[*?[]/.test(loose) ? loose : loose.replace(/.$/, '[$&]');
 };
+// The same with the folders as they are: Codex on Linux looks for a pattern from the last folder before its first special sign.
+const asPatternThere = (p) => `${asItIs(p.slice(0, p.lastIndexOf('/') + 1))}${asItIs(nameOf(p)).replace(/[^\]]$/, '[$&]')}`;
+// Several names as one pattern: {a,b}. A comma in a name means itself.
+const inBraces = (names) => (names.length === 1 ? names[0] : `{${names.join(',')}}`);
+const asName = (name) => asItIs(name).replace(/,/g, '[,]');
+// The same in as many patterns as it takes to keep each short enough: macOS takes no rule of much more than 900 signs.
+function inGroups(names, max = 600) {
+  const groups = [[]];
+  let length = 0;
+  for (const name of names) {
+    if (length + name.length > max && groups[groups.length - 1].length > 0) {
+      groups.push([]);
+      length = 0;
+    }
+    groups[groups.length - 1].push(name);
+    length += name.length + 1;
+  }
+  return groups.filter((group) => group.length > 0).map(inBraces);
+}
+// Codex takes braces for a part of a name unless one of * ? [ ] stands in the pattern as well.
+const asGroup = (group) => (/[*?[\]]/.test(group) || !group.startsWith('{') ? group : group.replace(/^\{(.)/, '{[$1]'));
 
 // Codex's sandbox cannot open one name again behind a pattern. So a pattern that closes templates or public certificates, such
 // as .env.* or *.pem, is written as patterns for every other name it stands for. Those names are told by how they end. From the
 // end of the name: any last sign but that of "example", "sample" and "template", then that one behind any sign but the one
 // before it, and so on, and each of these endings alone. "Any sign but" is [!..], which leaves out no sign of any alphabet.
-// null where the pattern has more in it than one star.
-function withoutOpen(pattern, paths) {
+// null where the pattern has more in it than one star. `form`: how a name is written. `inOne`: what comes after the same start in
+// one pair of braces.
+function withoutOpen(pattern, paths, form = inAnyCase, inOne = false) {
   const cut = pattern.lastIndexOf('/') + 1;
   const last = pattern.slice(cut).toLowerCase();
   const [pre, post, more] = last.split('*');
   if (post === undefined || more !== undefined || last === '*' || last.includes('?')) return null;
   const open = [...paths.shown, ...paths.certs].map((name) => globToRegex(name));
   const isOpen = (name) => open.some((re) => re.test(name));
-  const before = inAnyCase(pattern.slice(0, cut));
+  const before = form(pattern.slice(0, cut));
   const out = [];
+  const [exact, others] = [[], []];
   let start = pre;
   const words = paths.shown.filter((name) => !name.includes('*')).map((name) => name.slice('.env'.length)); // .example, .sample, .template
   const templates = words.length > 0 && (start.startsWith('.env.') || (post === '' && '.env.'.startsWith(start)));
   if (templates) {
     // ".env*" stands for more than ".env.*": .env itself, and .envrc and the like.
-    for (; start.length < '.env.'.length; start += '.env.'[start.length]) out.push(`${before}${inAnyCase(start)}`, `${before}${inAnyCase(start)}${anyBut(['.env.'[start.length]])}*`);
+    for (; start.length < '.env.'.length; start += '.env.'[start.length]) out.push(`${before}${form(start)}`, `${before}${form(start)}${anyBut(['.env.'[start.length]])}*`);
   }
   // Each ending, and whether a name may have more in front of it and stay open.
   const tails = [
@@ -10949,11 +11071,12 @@ function withoutOpen(pattern, paths) {
   for (const node of nodes) {
     const whole = tails.find(([tail]) => tail === node);
     if (whole?.[1]) continue;
-    const [head, end] = [`${before}${inAnyCase(start)}`, `${inAnyCase(node)}${inAnyCase(post)}`];
-    if (!isOpen(`${start}${node}${post}`)) out.push(`${head}${end}`);
-    out.push(whole ? `${head}?*${end}` : `${head}*${anyBut(nodes.filter((n) => n.length === node.length + 1 && n.endsWith(node)).map((n) => n[0]))}${end}`);
+    const more = whole ? '?*' : `*${anyBut(nodes.filter((n) => n.length === node.length + 1 && n.endsWith(node)).map((n) => n[0]))}`;
+    if (!isOpen(`${start}${node}${post}`)) (node === '' ? exact : others).push(form(node));
+    others.push(`${more}${form(node)}`);
   }
-  return out;
+  const [head, end] = [`${before}${form(start)}`, form(post)];
+  return [...out, ...exact.map((x) => `${head}${x}${end}`), ...(inOne ? inGroups(others) : others).map((x) => `${head}${x}${end}`)];
 }
 
 // Every sign but these. Neighbours in the alphabet are written as a range: behind **/ the sandbox of macOS reads "[!st]" as
@@ -10972,12 +11095,14 @@ function anyBut(signs) {
 // Codex reads **/ as any depth, the top included, so a path that is there in both forms needs one line.
 const pathsForCodex = (paths) => paths.inside.filter((p) => !paths.inside.includes(p.replace(/^(.*\/)?(?!\*\*\/)([^/]*)$/, '$1**/$2')));
 
-// How the list is written for Codex. On macOS a pattern with **/ makes its sandbox hold every folder of the project where it is:
-// "rm -rf dist", "npm ci" and a rename in src all fail (Codex 0.180, seatbelt.rs, build_seatbelt_unreadable_glob_policy). Free of
-// that are a plain name in every folder of the disk, "/**/.env", and a fixed path, which holds only the folders on its way. So
-// on a Mac the list is written as those two, with patterns for the top of the project alone. On Linux "/**/" keeps the sandbox
-// from starting, and the patterns cost nothing. So a file that git keeps, and that a colleague on Linux gets, has the patterns.
-const codexByName = (dir) => process.platform === 'darwin' && !isInGit(dir, LOCK_FILES.codex);
+// How the list is written for Codex. A file of its settings that git does not know is this disk's own, and names the files that are
+// here. One that git keeps reaches colleagues and other systems, so it has the list as patterns for every folder. Those cost
+// something: on Linux Codex looks through the whole project before each command, and on macOS a pattern with **/ makes its sandbox
+// hold every folder of the project where it is, so that "rm -rf dist", "npm ci" and a rename in src all fail (Codex 0.180,
+// seatbelt.rs, build_seatbelt_unreadable_glob_policy). On Linux "/**/" keeps the sandbox from starting, and so does a folder that Codex may not
+// read on its way through the project, such as the one where Docker keeps a database (tried with 0.180: "failed to enumerate unreadable glob
+// paths"). So a file of this disk's own has it look into single folders there, one name deep.
+const isOwnToDisk = (dir) => ['darwin', 'linux'].includes(process.platform) && !isInGit(dir, LOCK_FILES.codex);
 
 function isInGit(dir, rel) {
   try {
@@ -10988,32 +11113,84 @@ function isInGit(dir, rel) {
   }
 }
 
+// The .env kind for Codex, which has no way to open a template again: as patterns for every other name.
+const envForCodex = (paths, inOne) => envKinds(paths).flatMap((kind) => withoutOpen(kind, paths, inAnyCase, inOne) || [inAnyCase(kind)]);
+// Whether a path leads through a link, or for a folder is one. Codex on Linux starts no command with such a path in its list ("crosses writable
+// symlink", tried with 0.180). Where the link leads has a line of its own, see `also`.
+const isBehindLink = (top, p, whole) => {
+  const parts = p.split('/');
+  const cut = parts.findIndex((part) => /[*?[{]/.test(part));
+  const at = path.join(top, ...(cut !== -1 ? parts.slice(0, cut) : whole ? parts : parts.slice(0, -1)));
+  try {
+    return fs.realpathSync.native(at) !== at;
+  } catch {
+    return false; // not there
+  }
+};
+
 // The lines that close the list. `everywhere` counts on the whole disk, `inProject` from the top of the project. `isThere` says of a
 // folder that is listed by its whole path whether it gets one line, for any number of files in it, or a pattern.
-function codexDenies(paths, here, byName, isBig) {
+function codexDenies(paths, here, own, isBig) {
   const everywhere = paths.outside.flatMap((p) => (paths.folders.includes(p) ? asFolder(p) : [asItIs(p)]));
   const inProject = [];
+  const onMac = process.platform === 'darwin';
+  const [names, isEnv] = [onMac ? namesOnDisk(paths, here) : [], isOfEnvKind(paths, false)];
+  const covers = [];
   // A pattern, with a comment where names of its kind stay open.
   const put = (p, whole) => {
-    const lines = whole ? null : withoutOpen(p, paths);
-    if (lines) inProject.push(`# ${p}, except ${inWords([...paths.shown, ...paths.certs].filter((name) => closesName(p, name)))}:`, ...lines);
-    else if (whole) inProject.push(...(hasStar(p) ? [...inBothCases(p), `${inAnyCase(p)}/**`] : byName || isBig(p) ? asFolder(p) : [`${inAnyCase(p)}/**`]));
-    else inProject.push(...(byName || hasStar(p) ? inBothCases(p) : [asPattern(p)]));
+    const lines = whole ? null : withoutOpen(p, paths, own ? asItIs : inAnyCase, true);
+    if (lines) inProject.push(`# ${p}, except ${inWords([...paths.shown, ...paths.certs].filter((name) => closesName(p, name)))}:`, ...lines.map(own && onMac ? withoutHold : (x) => x));
+    else if (own && whole) inProject.push(...(hasStar(p) ? [withoutHold(asItIs(p))].flatMap((x) => [x, `${x}/**`]) : onMac ? asFolder(p) : [`${asItIs(p)}/**`]));
+    else if (own) inProject.push(onMac ? withoutHold(asItIs(p)) : hasStar(p) ? asItIs(p) : asPatternThere(p));
+    else if (whole) inProject.push(...(hasStar(p) ? [...inBothCases(p), `${inAnyCase(p)}/**`] : isBig(p) ? asFolder(p) : [`${inAnyCase(p)}/**`]));
+    else inProject.push(...(hasStar(p) ? inBothCases(p) : [asPattern(p)]));
   };
-  if (byName) {
-    everywhere.push(...namesOnDisk(paths, here).map((name) => `/**/${name}`));
-    for (const p of pathsForCodex(paths)) {
-      const flat = p.replace(/\*\*\//g, ''); // what the pattern means at the top, or in the first folder it names
-      // A star in the name of a folder on the way, as in "packages/*/.env", would hold every folder of that place.
-      if (!hasStar(flat.slice(0, Math.max(0, flat.lastIndexOf('/'))))) put(flat, paths.folders.includes(p));
+  if (!own) for (const p of pathsForCodex(paths)) put(p, paths.folders.includes(p));
+  else {
+    const env = envForCodex(paths, onMac);
+    // On a Mac "[/]" for a slash: Codex holds each folder that a part of a pattern up to a slash can stand for, and with "/**/{a,b}"
+    // that is every folder of the disk. A slash in brackets is none to it, so nothing is held, and one rule takes all the names. A
+    // folder that is moved takes nothing out of reach, since these count on the whole disk.
+    if (env.length > 0 && onMac) everywhere.push(...inGroups(env, 800).map((x) => `/**[/]${x}`));
+    else if (env.length > 0) inProject.push(...here.watch.map((at) => `${at ? `${asItIs(at)}/` : ''}${inBraces(env)}`));
+    everywhere.push(...inGroups(names.map(asName)).map((x) => `/**[/]${x}`), ...here.copies);
+    for (const [p, whole] of byPathOnly(paths)) {
+      // One name deep means that a star in the name of a folder finds nothing. What is there has a line of its own below.
+      if (!onMac && (isBehindLink(here.top, p, whole) || (whole ? hasStar(p) || here.folders.includes(p) : hasStar(p.slice(0, p.lastIndexOf('/') + 1))))) continue;
+      put(p, whole);
+      // In the capitals it is typed in, as the line has it. With a star in the name of a folder the line does not hold that folder, and a command
+      // could move it out of reach. Then the files that are there get a path as well.
+      if (whole || !hasStar(p.slice(0, p.lastIndexOf('/') + 1))) covers.push(new RegExp(globToRegex(`/${oneForm(p)}`).source));
     }
-    inProject.push(...here.files.filter((f) => f.includes('/')).map(asItIs));
-  } else for (const p of pathsForCodex(paths)) put(p, paths.folders.includes(p));
+    const folderOf = (f) => f.slice(0, Math.max(0, f.lastIndexOf('/')));
+    const isShut = (f) => (isEnv(nameOf(f)) && (onMac || here.watch.includes(folderOf(f)))) || names.includes(nameOf(f)) || covers.some((re) => re.test(oneForm(f)));
+    const { single: others, rules } = asFewAsWillDo([...here.files, ...here.built].filter((f) => !isShut(f)), paths, here);
+    inProject.push(...rules);
+    // On a Mac fixed paths are quick to go through and dear to set up: 200 of them take a command two seconds to start, and 400 more than
+    // 25. So a longer list of them goes into patterns as well. Each still holds the folders of its files where they are.
+    if (onMac) inProject.push(...(others.length > FIXED_PATHS ? inGroups(others.map(asName)).map(asGroup) : others.map(asItIs)));
+    else inProject.push(...others.map(asPatternThere));
+  }
   // A folder that lies there and that none of these lines closes: one in other capitals than the list has, since a plain path is
   // taken as it is typed, and one that is listed without its slash.
-  const isCovered = (f) => inProject.includes(asItIs(f)) || (!byName && paths.inside.some((p) => paths.folders.includes(p) && globToRegex(`/${p}`).test(f) && (hasStar(p) || !isBig(p))));
-  inProject.push(...here.folders.filter((f) => !isCovered(f)).flatMap(asFolder));
-  return { everywhere: [...new Set(everywhere)], inProject: [...new Set(inProject)] };
+  const isCovered = (f) => inProject.includes(asItIs(f)) || (!own && paths.inside.some((p) => paths.folders.includes(p) && globToRegex(`/${p}`).test(f) && (hasStar(p) || !isBig(p))));
+  const folders = here.folders.filter((f) => !isCovered(f));
+  if (own && onMac && folders.length > FIXED_PATHS) inProject.push(...inGroups(folders.map(asName)).flatMap((x) => [asGroup(x), `${x}/**`]));
+  else inProject.push(...folders.flatMap(asFolder));
+  // One name deep on Linux. A folder with a bracket in its name can only be written as a pattern, and what is in it lies deeper.
+  const deep = (line) => {
+    const parts = line.split('/');
+    const at = parts.findIndex((part) => /[*?[]/.test(part));
+    return at === -1 || at === parts.length - 1 ? 1 : parts.slice(at).includes('**') ? CODEX_DEPTH : parts.length - at;
+  };
+  const depth = !own || onMac ? CODEX_DEPTH : Math.max(1, ...inProject.filter((line) => !line.startsWith('# ')).map(deep));
+  return { everywhere: [...new Set(everywhere)], inProject: [...new Set(inProject)], depth };
+}
+const FIXED_PATHS = 30;
+// A pattern that holds no folder but those before its first special sign: every slash behind that stands in brackets.
+function withoutHold(pattern) {
+  const at = pattern.search(/[*?[{]/);
+  return at === -1 ? pattern : `${pattern.slice(0, at)}${pattern.slice(at).replace(/(?<!\[)\/(?!\])/g, '[/]')}`;
 }
 
 // One line for each path: TOML takes no key twice, and of two rules for one path the stricter one counts.
@@ -11035,12 +11212,12 @@ function oneRuleEach(lines) {
   });
 }
 
-// More files in a folder than a pattern should stand for: Codex on Linux takes 8,192 of all patterns together. Below that a
-// pattern is better, since a plain path that is missing one day has an empty folder in its place, which no build can write to.
-function hasManyFiles(folder) {
-  const queue = [folder];
+// More files in a folder than a pattern should stand for, or files deeper than it looks: Codex on Linux takes 8,192 of all patterns
+// together. Below that a pattern is better, since a plain path that is missing one day has an empty folder in its place, which no build can write to.
+function hasManyFiles(folder, deep = CODEX_DEPTH) {
+  const queue = [[folder, 1]];
   for (let left = 2000; queue.length > 0;) {
-    const at = queue.shift();
+    const [at, depth] = queue.shift();
     let entries = [];
     try {
       entries = fs.readdirSync(at, { withFileTypes: true });
@@ -11048,39 +11225,48 @@ function hasManyFiles(folder) {
       continue; // not there, no folder, or not ours to read
     }
     left -= entries.length;
-    for (const entry of entries) if (entry.isDirectory()) queue.push(path.join(at, entry.name));
-    if (left < 0) return true;
+    for (const entry of entries) if (entry.isDirectory()) queue.push([path.join(at, entry.name), depth + 1]);
+    if (left < 0 || (depth > deep && entries.length > 0)) return true;
   }
   return false;
 }
+
+// What git reads its settings from beside .git/config, and a program can be named in those settings.
+const GIT_ELSEWHERE = ['commondir', 'config.worktree', 'modules', 'worktrees'];
+// There, and no link: Codex on Linux takes none in its list.
+const isThereItself = (at) => {
+  const stat = fs.lstatSync(at, { throwIfNoEntry: false });
+  return Boolean(stat) && !stat.isSymbolicLink();
+};
 
 // Codex's settings with the lock in them: the profile's name above the first table, the profile itself at the end.
 function withCodexLock(text, file, paths, free, dir, here, keep) {
   const { own: whole, blocks } = splitLockBlocks(text, file);
   // Behind a byte order mark, which a file has at its very start or not at all.
   const first = whole.startsWith('\uFEFF') ? '\uFEFF' : '';
-  const own = whole.slice(first.length);
-  const eol = own.includes('\r\n') ? '\r\n' : '\n';
-  if (/"""|'''/.test(own)) throw new LeaveAlone(file, 'it holds text over several lines, which this tool does not edit');
+  const theirs = whole.slice(first.length);
+  const eol = theirs.includes('\r\n') ? '\r\n' : '\n';
+  if (/"""|'''/.test(theirs)) throw new LeaveAlone(file, 'it holds text over several lines, which this tool does not edit');
   const deny = (p) => (p.startsWith('# ') ? p : `${JSON.stringify(p)} = "deny"`);
   // The file can be shared, and a folder can be there on one machine and not on the next. So doctor and sync take the form that
   // stands in the file already, and the lines for folders that are not here, and only a run of lock itself goes by this disk.
-  const byName = codexByName(dir);
-  const lines = keep && !byName ? blocks.flat() : [];
+  const own = isOwnToDisk(dir);
+  const onMac = process.platform === 'darwin';
+  const lines = keep && !own ? blocks.flat() : [];
   const stands = (p) => [true, false].find((there) => lines.includes(deny(there ? asFolder(p)[0] : `${inAnyCase(p)}/**`)));
   const elsewhere = lines.map((l) => /^"([^"*?[\\~]+)" = "deny"$/.exec(l)?.[1]).filter((f) => f && !paths.inside.includes(f) && (paths.isFolder(f) || paths.closes(f)));
-  const denies = codexDenies(paths, { ...here, folders: [...new Set([...here.folders, ...elsewhere])].sort() }, byName, (p) => stands(p) ?? hasManyFiles(path.join(dir, p)));
+  const denies = codexDenies(paths, { ...here, folders: [...new Set([...here.folders, ...elsewhere])].sort() }, own, (p) => stands(p) ?? hasManyFiles(path.join(dir, p)));
   const denied = denies.inProject.map(deny);
   // A plain path for what is there on a Mac. Elsewhere a pattern, since the place is missing on the next machine.
   const leadsTo = (atHome) => here.also.filter((a) => a.name.startsWith('~/') === atHome)
-    .flatMap((a) => (atHome || byName ? asFolder(a.name) : [a.isFolder ? `${inAnyCase(a.name)}/**` : asPattern(a.name)])).map((p) => `${deny(p)}${ON_THIS_DISK}`);
-  const clash = /^[ \t]*(?:\[+[ \t]*["']?permissions["']?[ \t]*\.[ \t]*["']?guards["']?[ \t]*[.\]]|["']?(?:default_permissions|permissions)["']?[ \t]*[.=]).*$/m.exec(own);
+    .flatMap((a) => (atHome || (own && onMac) ? asFolder(a.name) : own ? (a.isFolder ? asFolder(a.name) : [asPatternThere(a.name)]) : [a.isFolder ? `${inAnyCase(a.name)}/**` : asPattern(a.name)])).map((p) => `${deny(p)}${ON_THIS_DISK}`);
+  const clash = /^[ \t]*(?:\[+[ \t]*["']?permissions["']?[ \t]*\.[ \t]*["']?guards["']?[ \t]*[.\]]|["']?(?:default_permissions|permissions)["']?[ \t]*[.=]).*$/m.exec(theirs);
   if (clash) throw new LeaveAlone(file, `it has a permission profile of its own ("${clash[0].trim()}"). Add these lines to that profile: ${denied.filter((l) => !l.startsWith('#')).join(', ')}`);
   const block = (...lines) => [...lockBlock(lines), ''].join(eol);
   const body = [
     '[permissions.guards]', `extends = ${JSON.stringify(codexBase())}`, '',
     ...(free ? ['[permissions.guards.network]', 'enabled = true', ''] : []),
-    '[permissions.guards.filesystem]', `glob_scan_max_depth = ${CODEX_DEPTH}`,
+    '[permissions.guards.filesystem]', `glob_scan_max_depth = ${denies.depth}`,
     ...oneRuleEach([
       ...(free ? LOCK_CACHES.filter((c) => fs.existsSync(path.join(os.homedir(), c.slice(2))) && !paths.outside.some((o) => c.startsWith(`${o}/`))).map((c) => `${JSON.stringify(c)} = "write"`) : []),
       // Only where it is there: on Linux a fixed path that is missing gets an empty file in its place while a command runs.
@@ -11090,14 +11276,18 @@ function withCodexLock(text, file, paths, free, dir, here, keep) {
     '[permissions.guards.filesystem.":workspace_roots"]',
     // Codex starts the check outside its sandbox, from .guards, and by the list in GUARDS.md. A command may read both and
     // change neither. Named one by one: a pattern with "read" does not hold on Linux.
-    ...oneRuleEach([...['.guards', ...paths.files].filter((f) => fs.existsSync(path.join(dir, f))).map((f) => `${JSON.stringify(f)} = "read"`),
+    // A copy that a build made of a GUARDS.md is not kept, since the next build has to be able to clear it away. Git knows a person's own.
+    ...oneRuleEach([...['.guards', ...paths.files.filter((f) => !f.split('/').some((part) => SKIP_DIRS.has(part)) || isInGit(dir, f))].filter((f) => fs.existsSync(path.join(dir, f))).map((f) => `${JSON.stringify(f)} = "read"`),
+    ...AGENTS_OWN.filter((f) => isThereItself(path.join(dir, f)) && (own || isInGit(dir, f))).map((f) => `${JSON.stringify(f)} = "read"`),
     // A commit needs .git. What git itself runs later, outside the sandbox, stays as it is: its hooks, and the file that says where they are.
     // In a linked checkout .git is a file that names a folder elsewhere. A line for something below a file keeps Codex's
     // sandbox on Linux from starting (bwrap.rs, plan_read_only_mount), and commits stay held back there in any case.
-    ...(free && !isFile(path.join(dir, '.git')) ? ['".git" = "write"', '".git/hooks" = "read"', '".git/config" = "read"'] : []),
+    // On a Mac also the files and folders by which git takes its settings from elsewhere. On Linux a line for one that is missing puts an
+    // empty file there, and git stops at an empty commondir.
+    ...(free && !isFile(path.join(dir, '.git')) ? ['".git" = "write"', ...['hooks', 'config', ...(own && onMac ? GIT_ELSEWHERE : [])].map((f) => `".git/${f}" = "read"`)] : []),
     ...denied, ...leadsTo(false)]),
   ];
-  return `${first}${block('default_permissions = "guards"')}${own ? eol + own : ''}${eol}${block(...body)}`;
+  return `${first}${block('default_permissions = "guards"')}${theirs ? eol + theirs : ''}${eol}${block(...body)}`;
 }
 
 // The note, or null where there is none. A file that is there and cannot be read as the note is never taken for "no note":
@@ -11155,14 +11345,14 @@ function planLock(dir, { agents, except, free }, note, keep) {
   // no reason to call the lock behind, while a run of lock itself starts from what is there.
   plan.here = whatIsHere(dir, paths);
   const here = { ...plan.here };
-  for (const key of ['files', 'folders', 'open', 'built']) here[key] = [...new Set([...here[key], ...(keep?.[key] || []).filter((f) => (key === 'open' ? paths.isOpen(f) : paths.closes(f) || paths.closes(`${f}/x`)))])].sort();
+  for (const key of ['files', 'folders', 'open', 'built', 'within']) here[key] = [...new Set([...here[key], ...(keep?.[key] || []).filter((f) => (key === 'open' ? paths.isOpen(f) : paths.closes(f) || paths.closes(`${f}/x`)))])].sort();
   here.also = [...here.also, ...(keep?.also || []).filter((a) => (paths.closes(a.of) || paths.closes(`${a.of}/x`)) && !here.also.some((b) => b.name === a.name))];
-  plan.note.here = { files: here.files, folders: here.folders, open: here.open, ...(here.built.length > 0 ? { built: here.built } : {}), ...(here.also.length > 0 ? { also: here.also } : {}) };
+  plan.note.here = { files: here.files, folders: here.folders, open: here.open, ...(here.built.length > 0 ? { built: here.built } : {}), ...(here.within.length > 0 ? { within: here.within } : {}), ...(here.also.length > 0 ? { also: here.also } : {}) };
   const earlier = (agent) => (lockStands(agent, dir, note) ? { earlier: true } : {});
   for (const agent of agents) {
     const file = path.join(dir, LOCK_FILES[agent]);
     try {
-      const why = lockHindrance(agent, dir, below);
+      const why = lockHindrance(agent, dir, below) || tooManyFor(agent, here, paths);
       if (why) {
         plan.left.push({ agent, reason: why, ...earlier(agent) });
         continue;
@@ -11202,6 +11392,19 @@ function planLock(dir, { agents, except, free }, note, keep) {
   if (!plan.done.includes('claude')) plan.note.except = note?.except || [];
   return plan;
 }
+
+// Claude Code's sandbox on Linux is started with three words for each closed file and takes 9,000 (sandbox-runtime,
+// linux-sandbox-utils.ts, BWRAP_MAX_ARGS). On macOS all its rules are one word of a command line, 600 signs for each path, and macOS takes
+// a million signs. With more of them no command starts.
+const CLAUDE_FILES = process.platform === 'linux' ? 2500 : 1000;
+const tooManyFor = (agent, here, paths) => {
+  if (agent !== 'claude') return '';
+  const n = (process.platform === 'linux' ? here.files.length + here.built.length : claudePaths(paths, here).single.length) + here.folders.length + here.also.length;
+  if (n > CLAUDE_FILES) return `${n.toLocaleString('en-US')} files here are on the list, and its sandbox ${process.platform === 'linux' ? 'on Linux' : 'on a Mac'} takes no more than about ${CLAUDE_FILES.toLocaleString('en-US')}. List the folder they lie in, with a slash at its end, and it counts as one`;
+  if (here.within.length <= FILES_IN_GIT_FOLDERS) return '';
+  const [first] = here.within[0].split('/');
+  return `${first}/ is on the list with more than ${FILES_IN_GIT_FOLDERS} files in it, and git knows some of them. On Linux its sandbox shows a closed folder as empty, so git would take those files for deleted and put that into the agent's next commit. Take the folder out of git (git rm -r --cached ${first}), or off the list`;
+};
 
 // The objects and lists under "sandbox" that the lock fills, by their keys from there on.
 const LOCK_PLACES = ['', 'filesystem', 'network', 'filesystem.denyRead', 'filesystem.allowRead', 'filesystem.allowWrite', 'excludedCommands'];
@@ -11333,7 +11536,7 @@ function otherCheckoutsWithLock(dir) {
 
 // The note and .claude/settings.local.json are one person's own, so this clone of git is told to pass them by. Claude Code
 // does the same for the second when it makes the file itself. The lines stand in .git/info/exclude, which nobody else gets.
-function tellGitAboutLock(dir, on) {
+function tellGitAboutLock(dir, on, agents = []) {
   const at = askGit(dir, '--git-path', 'info/exclude');
   if (at === null) return;
   const file = path.resolve(dir, at);
@@ -11343,8 +11546,10 @@ function tellGitAboutLock(dir, on) {
     const text = readOwnText(file) || '';
     const own = withoutLockBlocks(text, file);
     const top = gitFolderBelowTop(dir) || '';
-    // On a Mac Codex's file holds what is on this one disk, and it would keep Codex from starting a command on Linux.
-    const mine = [LOCK_NOTE, LOCK_IGNORE, LOCK_FILES.claude, ...([dir, ...otherCheckoutsWithLock(dir)].some(codexByName) ? [LOCK_FILES.codex] : [])];
+    // Codex's file holds what is on this one disk, and a Mac's would keep Codex from starting a command on Linux. Where only Claude
+    // Code is locked, it is the person's own file and none of our business.
+    const hasCodex = (at) => isOwnToDisk(at) && (at === dir ? agents.includes('codex') : codexLockIn(at) !== '');
+    const mine = [LOCK_NOTE, LOCK_IGNORE, LOCK_FILES.claude, ...([dir, ...otherCheckoutsWithLock(dir)].some(hasCodex) ? [LOCK_FILES.codex] : [])];
     const lines = mine.map((rel) => `/${top ? `${top}/` : ''}${rel}`);
     const next = on ? `${own}${own ? '\n' : ''}${lockBlock(lines).join('\n')}\n` : own;
     if (next === text) return;
@@ -11367,7 +11572,7 @@ function isOwnLockIgnore(dir) {
 
 function writeLockNote(dir, note) {
   const file = path.join(dir, LOCK_NOTE);
-  tellGitAboutLock(dir, note !== null);
+  tellGitAboutLock(dir, note !== null, note?.agents);
   if (!isOwnLockIgnore(dir)) {
     // not ours: it stays
   } else if (note?.claude?.env) writeWhole(path.join(dir, LOCK_IGNORE), lockIgnoreText(dir));
@@ -11476,6 +11681,25 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
   return { touched, left, was: touched.length > 0 || left.length > 0 || agents.some((a) => note?.agents.includes(a)) };
 }
 
+// One file that lies in a folder, or '' where none is found soon.
+function firstFileIn(dir, folder) {
+  const queue = [folder];
+  for (let left = 200; queue.length > 0 && left > 0;) {
+    const at = queue.shift();
+    let entries = [];
+    try {
+      entries = fs.readdirSync(path.join(dir, at), { withFileTypes: true });
+    } catch {
+      continue; // not ours to read
+    }
+    left -= entries.length;
+    const file = entries.find((e) => e.isFile());
+    if (file) return `${at}/${file.name}`;
+    queue.push(...entries.filter((e) => e.isDirectory()).map((e) => `${at}/${e.name}`));
+  }
+  return '';
+}
+
 // Asks Codex's own sandbox for one file that has to open, for a new file of each kind that counts in every folder, and for the
 // listed files that are here, all of which have to be shut. No model is asked, and of the real files nothing is read out: the
 // command says which of them opened, by name.
@@ -11491,7 +11715,8 @@ function tryCodexLock(dir, paths, here) {
     const plain = path.join(folder, 'plain.txt');
     fs.writeFileSync(plain, 'guards-md-plain\n');
     // Of the patterns only those that count in every folder can be tried in this one; the check below says which those are.
-    const names = codexByName(dir) ? namesOnDisk(paths, here) : paths.list.filter((p) => !/^~|[[\]{}\\]/.test(p)).map((p) => synthesizePathFromGlob(p.endsWith('/') ? `${p}**` : p));
+    const own = isOwnToDisk(dir);
+    const names = (own ? (process.platform === 'darwin' ? [...envKinds(paths).flatMap((kind) => [synthesizePathFromGlob(kind), kind.replace(/\*/g, 'local')]), ...namesOnDisk(paths, here)] : []) : paths.list.filter((p) => !/^~|[[\]{}\\]/.test(p)).map((p) => synthesizePathFromGlob(p.endsWith('/') ? `${p}**` : p)));
     const closed = [];
     for (const name of names.slice(0, 48)) {
       const at = path.join(folder, ...name.split('/'));
@@ -11506,16 +11731,20 @@ function tryCodexLock(dir, paths, here) {
       }
     }
     const onWindows = process.platform === 'win32';
-    const real = onWindows ? [] : [...here.also.filter((a) => !a.isFolder && !a.name.startsWith('~/')).map((a) => a.name), ...here.files, ...here.built].slice(0, 40).map((f) => path.join(dir, ...f.split('/')));
+    const real = onWindows ? [] : [...here.also.filter((a) => !a.isFolder && !a.name.startsWith('~/')).map((a) => a.name), ...here.files, ...here.built, ...here.folders.slice(0, 8).map((f) => firstFileIn(dir, f)).filter(Boolean)].slice(0, 400).map((f) => path.join(dir, ...f.split('/')));
     const onPath = (process.env.PATH || '').split(path.delimiter).some((d) => d && ['codex', 'codex.cmd', 'codex.exe'].some((n) => fs.existsSync(path.join(d, n))));
     if (!onPath) return 'Codex is not on this machine';
     // On Windows codex is a .cmd file, which only a shell starts, and a shell gets one line. Each path stands in quotes in
     // it: a folder such as "Jane Doe" would arrive in two pieces, no file would open, and the lock would be taken for broken.
     const how = { cwd: dir, encoding: 'utf8', timeout: 20000 };
+    const began = Date.now();
     const run = onWindows
       ? spawnSync(`codex sandbox -- cmd.exe /c type ${[plain, ...closed].map((file) => `"${file}"`).join(' ')}`, { ...how, shell: true })
       : spawnSync('codex', ['sandbox', '--', '/bin/sh', '-c', 'head -c 1 "$0" > /dev/null && cat "$0"; for f; do head -c 1 "$f" > /dev/null 2>&1 && echo "guards-md-closed $f"; done', plain, ...closed, ...real], how);
+    // Every command of the agent would take as long as this one.
+    if (run.error?.code === 'ETIMEDOUT') return `broken: a command took more than ${how.timeout / 1000} seconds to start, with ${here.files.length + here.folders.length} listed files and folders to close. If this machine is very busy just now, run this again later`;
     if (run.error) return `Codex did not answer (${run.error.code})`;
+    here.codexSeconds = (Date.now() - began) / 1000;
     if (!run.stdout.includes('guards-md-plain')) return `broken: ${(run.stderr || '').trim().split('\n').pop() || 'no reason given'}`;
     const opened = /guards-md-closed ?(.*)/.exec(run.stdout);
     // Its sandbox starts, and that is all that can be said where nothing of the list is there and nothing can be made.
@@ -11526,9 +11755,50 @@ function tryCodexLock(dir, paths, here) {
   }
 }
 
-// How deep Codex looks for the files of a pattern on Linux and Windows, counted in names from the top of the project. Without a
-// number it warns at every start, and no project goes as deep as this.
+// How deep Codex looks for the files of a pattern on Linux and Windows, counted in names from the folder it begins in. Without a
+// number it warns at every start, and no project goes as deep as this. It looks before every command, in node_modules too: 100,000
+// files took 90 ms. So in a file of this disk's own it looks into single folders on Linux, see foldersToWatch.
 const CODEX_DEPTH = 64;
+// Files that say of a folder that a tool will fill it with other people's packages or with what it builds.
+const FILLS = new Set(['package.json', 'Cargo.toml', 'pyproject.toml', 'requirements.txt', 'Pipfile', 'setup.py', 'composer.json', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'Gemfile', 'mix.exs', 'pubspec.yaml', 'Podfile']);
+// How many names Claude Code's sandbox on Linux may go through before a command, in all places together, and how many places.
+// It goes through them in JavaScript: 110,000 names took 1.2 seconds, 4,000 take 40 ms and less.
+const WATCHED_NAMES = 4000;
+const PLACES = 40;
+
+// Where that sandbox looks for new files of the .env kind: a folder with all that is below it where that is little, and otherwise the
+// folder itself and then each one below it. Many packages side by side are one place, "packages/*". Existing files need no place.
+// `tree`: each folder of the project's own with the number of names in it, the folders below, and whether a tool fills it.
+function placesToWatch(tree) {
+  const sizes = new Map();
+  const sizeOf = (folder) => {
+    if (!sizes.has(folder)) {
+      const { count, below, fills } = tree.get(folder);
+      sizes.set(folder, fills ? Infinity : below.reduce((n, b) => n + sizeOf(b), count));
+    }
+    return sizes.get(folder);
+  };
+  let left = WATCHED_NAMES;
+  const places = [];
+  for (const queue = ['']; queue.length > 0 && places.length < PLACES;) {
+    const at = queue.shift();
+    if (sizeOf(at) <= left) {
+      left -= sizeOf(at);
+      places.push({ at, deep: true });
+      continue;
+    }
+    places.push({ at, deep: false });
+    const below = [...tree.get(at).below].sort((a, b) => (sizeOf(a) === sizeOf(b) ? (a < b ? -1 : 1) : sizeOf(a) - sizeOf(b)));
+    const filled = below.filter((b) => sizeOf(b) > left);
+    // One star would stand for node_modules beside them as well, so only where no tool fills the folder itself.
+    const isMany = filled.length > 6 && !tree.get(at).fills;
+    if (isMany || at === '') places.push({ at: at ? `${at}/*` : '*', deep: false });
+    queue.push(...(isMany ? below.filter((b) => !filled.includes(b)) : below));
+  }
+  return places.sort((a, b) => (a.at < b.at ? -1 : 1)); // by name: sizes change with every file, and the settings should not
+}
+// The agents' own folders. Nobody keeps a .env there, and this tool writes in them itself.
+const AGENT_DIRS = new Set(['.claude', '.codex', '.opencode', '.guards', '.cursor', '.windsurf', '.clinerules', '.gemini', '.agents']);
 
 // How many files of patterns Codex takes on Linux before its sandbox no longer starts (bwrap.rs, MAX_UNREADABLE_GLOB_MATCHES).
 const CODEX_FILES = 8192;
@@ -11542,8 +11812,8 @@ const BUILD_NAMES = 50000;
 const LINK_NAMES = 8192;
 
 // What lies on this disk. `files` and `folders`: what the list closes now, the topmost folder of each branch, and not in the
-// folders of packages. `built`: listed files in the folders of builds, which come and go, where the name alone is shut and no
-// folder is held for it. `modules`: the folders that npm and its like fill. `cut`: a folder that was not looked through to its end, `by`
+// folders of packages. `built`: listed files in the folders of builds, which come and go. `watch` and `places`: where on Linux Codex and Claude
+// Code look for new files of the .env kind. `top`: this project in full. `copies`: see COPIES. `within`: see filesInGitFolders. `modules`: the folders that npm and its like fill. `cut`: a folder that was not looked through to its end, `by`
 // a link, as a build, or as a listed store. `open`: templates and certificates that stay open. `inside`: how many files
 // lie in the folders that are listed with all that is in them. `bare`: a folder whose name is on the list without the slash at its
 // end. The check takes that name for a file, and Claude Code's sandbox for the folder with what is in it, so the lock shuts it
@@ -11554,7 +11824,8 @@ const LINK_NAMES = 8192;
 function whatIsHere(dir, paths) {
   const twins = new Map(); // the files with more than one name: the listed names of each, the others, and how many it has
   const [files, folders, open, links, bare, also, built, modules, cut] = [[], [], [], [], [], [], [], [], []];
-  const [names, isOnDisk] = [[], isShutOnDisk(paths)];
+  const names = [];
+  const tree = new Map(); // see placesToWatch
   let [inside, inBuilds] = [0, BUILD_NAMES];
   const top = realPlace(dir);
   const home = realPlace(os.homedir());
@@ -11626,8 +11897,7 @@ function whatIsHere(dir, paths) {
     }
     if (start.isFolder && queue.length > 0) cut.push({ folder: listed, by: 'store', names: LINK_NAMES });
   };
-  // What a build made. A listed file there is shut by its name alone, which holds that file and none of the folders around it. One
-  // that no name on the disk shuts is shut like any other.
+  // What a build made, a copy of a listed file among it.
   const lookInBuild = (folder) => {
     const queue = [folder];
     while (queue.length > 0 && inBuilds > 0) {
@@ -11639,13 +11909,16 @@ function whatIsHere(dir, paths) {
         if (entry.isDirectory()) {
           if (paths.isFolder(rel)) folders.push(rel);
           else if (!PACKAGE_DIRS.has(entry.name)) queue.push(at);
-        } else if (entry.isFile() && paths.mayClose(entry.name) && paths.closes(rel) && !paths.isOpen(rel)) (isOnDisk(entry.name) ? built : files).push(rel);
+        } else if (entry.isFile() && paths.mayClose(entry.name) && paths.closes(rel) && !paths.isOpen(rel)) built.push(rel);
       }
     }
     if (queue.length > 0 && !cut.some((c) => c.by === 'build')) cut.push({ folder: slashes(path.relative(dir, folder)), by: 'build', names: BUILD_NAMES });
   };
   const walk = (folder, listed, counts) => {
-    for (const entry of entriesOf(folder)) {
+    const entries = entriesOf(folder);
+    const node = { count: entries.length, below: [], fills: entries.some((e) => (e.isDirectory() ? SKIP_DIRS.has(e.name) && e.name !== '.git' : FILLS.has(e.name))) };
+    if (!listed) tree.set(slashes(path.relative(dir, folder)), node);
+    for (const entry of entries) {
       const at = path.join(folder, entry.name);
       const rel = slashes(path.relative(dir, at));
       if (entry.isDirectory()) {
@@ -11660,6 +11933,7 @@ function whatIsHere(dir, paths) {
         if (isBare) bare.push(rel);
         // In a listed folder nothing more is told apart, so a store of a million files is counted and not looked at one by one.
         const isIn = listed || isWhole || isBare;
+        if (!isIn && !AGENT_DIRS.has(entry.name)) node.below.push(rel);
         if (!isIn || inside <= CODEX_FILES) walk(at, isIn, listed ? counts : isWhole);
         if (isWhole && inside > CODEX_FILES && !cut.some((c) => c.by === 'store')) cut.push({ folder: rel, by: 'store', names: CODEX_FILES });
       } else if (entry.isSymbolicLink()) {
@@ -11696,7 +11970,51 @@ function whatIsHere(dir, paths) {
   const lower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
   const exact = paths.inside.map((p) => new RegExp(globToRegex(`/${lower(p)}`).source));
   also.push(...files.filter((f) => /[^\x00-\x7f]/.test(f) && !exact.some((re) => re.test(lower(f)))).map((name) => ({ name, isFolder: false, of: name, by: 'capitals' })));
-  return { files: files.sort(), folders: folders.sort(), open: open.sort(), built: built.sort(), inside, also, names, links, bare, modules, cut };
+  const onLinux = process.platform === 'linux';
+  const copies = process.platform === 'win32' ? [] : COPIES.filter((p) => leadsTo(path.join(os.homedir(), p.slice(2)))?.isFolder);
+  return {
+    files: files.sort(), folders: folders.sort(), open: open.sort(), built: built.sort(), inside, also, names, links, bare, modules, cut, top, copies,
+    within: onLinux ? filesInGitFolders(dir, paths, [...folders, ...also.filter((a) => a.isFolder && !a.name.startsWith('~/')).map((a) => a.name)]) : [],
+    watch: onLinux ? foldersToWatch(tree, [...files, ...open]) : [], places: onLinux ? placesToWatch(tree) : [],
+  };
+}
+
+// Where Codex looks on Linux, each folder without those below it: the top, the folders that have a file of the .env kind or a template of one,
+// and those that a tool fills, where such a file is made as a rule. The nearest first.
+function foldersToWatch(tree, files) {
+  const holds = new Set(files.filter((f) => /^\.env/i.test(nameOf(f))).map((f) => f.slice(0, Math.max(0, f.lastIndexOf('/')))));
+  const deep = (at) => (at ? at.split('/').length : 0);
+  return [...tree.keys()].filter((at) => at === '' || ((tree.get(at).fills || holds.has(at)) && !at.split('/').some((part) => AGENT_DIRS.has(part)))).sort((a, b) => deep(a) - deep(b) || (a < b ? -1 : 1)).slice(0, PLACES);
+}
+
+// Claude Code's sandbox on Linux shows a folder that is shut whole as an empty one. Git takes the files it knows in there for deleted, and
+// "git add -A" puts that into the agent's next commit (tried with 2.1.358). So in a listed folder with files in git each file is shut
+// by itself, and git stops at them. These are the files of such folders, those that git does not know as well.
+const FILES_IN_GIT_FOLDERS = 200;
+function filesInGitFolders(dir, paths, folders) {
+  if (folders.length === 0) return [];
+  let known = [];
+  try {
+    known = execFileSync('git', ['ls-files', '-z', '--', ...folders.slice(0, 500)], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean);
+  } catch {
+    return []; // no repository
+  }
+  const found = [];
+  const queue = folders.filter((f) => known.some((k) => k.startsWith(`${f}/`)));
+  while (queue.length > 0 && found.length <= FILES_IN_GIT_FOLDERS) {
+    const at = queue.shift();
+    let entries = [];
+    try {
+      entries = fs.readdirSync(path.join(dir, at), { withFileTypes: true });
+    } catch {
+      continue; // not ours to read
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) queue.push(`${at}/${entry.name}`);
+      else if (entry.isFile()) found.push(`${at}/${entry.name}`);
+    }
+  }
+  return found.sort();
 }
 
 // A path as a person writes it: from the home folder where it lies there.
@@ -11705,6 +12023,7 @@ const fromHome = (p) => (os.homedir() && isInside(os.homedir(), p) ? path.join('
 // What already stands in Claude Code's settings and lets a command past the lock. Its settings count from three files: the
 // person's own, the project's, and the local one that the lock writes. `own` are the exceptions the lock itself put there.
 function claudeOpenings(dir, paths, own, here) {
+  const templates = claudeOpens(paths, here);
   const top = realPlace(dir);
   const home = os.homedir();
   const files = [path.join(process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'settings.json'), path.join(dir, '.claude/settings.json'), path.join(dir, LOCK_FILES.claude)];
@@ -11726,6 +12045,7 @@ function claudeOpenings(dir, paths, own, here) {
     // star is held against the listed files that are here, and against one made-up file of each pattern of the list.
     const samples = [...here.files, ...here.folders, ...paths.inside.flatMap((p) => [p.replace(/\*\*\//g, ''), p.replace(/\*\*\//g, 'x/')]).map((p) => p.replace(/[*?]/g, 'x'))].filter((f) => !paths.isOpen(f));
     const opened = list(isPlainObject(box.filesystem) ? box.filesystem.allowRead : []).filter((entry) => {
+      if (templates.includes(entry)) return false; // the lock's own
       if (/[*?]/.test(entry) && !/^(?:~|\/)/.test(entry) && i > 0) {
         const re = globToRegex(`/${entry.replace(/^(?:\.\/)+/, '').replace(/\/\*\*$/, '')}`);
         if (samples.some((f) => re.test(f))) return true;
@@ -11776,6 +12096,8 @@ const overSsh = (url) => /^(?:ssh|git\+ssh|ssh\+git):\/\//i.test(url) || (!/^[a-
 // agents that are locked and `except` the commands Claude Code lets through. Of each thing found: `commands` are the words
 // that let it through in Claude Code, `step` is what else to do, and `agents` are those whose sandbox stops it.
 const manyFiles = (paths, here) => {
+  const single = here.files.length + here.built.length;
+  if (single > CODEX_FILES) return `On Linux Codex's sandbox does not start with more than ${CODEX_FILES} closed files, and here are ${single}. List the folder they lie in, with a slash at its end, and it counts as one`;
   if (here.inside <= CODEX_FILES || !paths.inside.some((p) => p.startsWith('**/') && paths.folders.includes(p))) return '';
   const name = here.folders[0].slice(here.folders[0].lastIndexOf('/') + 1);
   return `On Linux Codex's sandbox does not start when the listed folders hold more than ${CODEX_FILES} files. Write "/${here.folders[0]}/" in GUARDS.md in place of "${name}/", and the folder counts as one`;
@@ -11784,7 +12106,7 @@ const manyFiles = (paths, here) => {
 function listedInGit(dir, paths) {
   try {
     return execFileSync('git', ['ls-files', '-z'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] })
-      .split('\0').filter((f) => f && paths.closes(f) && !paths.isOpen(f));
+      .split('\0').filter((f) => f && paths.mayClose(nameOf(f)) && paths.closes(f) && !paths.isOpen(f));
   } catch {
     return []; // no repository
   }
@@ -11822,7 +12144,7 @@ function whatTheLockStops(dir, { on, except, paths, here, free, kept }) {
   const found = [];
   const has = (...names) => names.some((n) => fs.existsSync(path.join(dir, n)));
   // Let through already: by its exact words, or by an entry with a star at its end that begins the same way.
-  const through = (command) => except.some((e) => e === command || (e.endsWith(' *') && command.startsWith(e.slice(0, -1))));
+  const through = (command) => except.some((e) => e === command || (e.endsWith(' *') && `${command} `.startsWith(e.slice(0, -1))));
   // Codex has no exceptions. So what is let through in Claude Code is still said for Codex, where it stops as before.
   const say = (what, commands = [], agents = ['claude'], step = '') => {
     const isLet = commands.length > 0 && commands.every(through);
@@ -11876,19 +12198,20 @@ function whatTheLockStops(dir, { on, except, paths, here, free, kept }) {
     if (/^-?include\s.*\.env\b|(?:^|\s)(?:\.|source)\s+\S*\.env\b|--env-file[= ]\S*\.env\b/m.test(recipe)) say(`${make} reads .env`, ['make <target>'], LOCK_AGENTS);
   }
   if (pkg !== null && process.platform !== 'win32') say(`npx with a tool that is not installed in this project. npx keeps such tools in ${NPX_PROGRAMS}, which stays shut, because what stands there is started outside the lock later. npm then asks for "sudo chown", which does not help`, [], LOCK_AGENTS, 'Install the tool here (npm install -D <tool>), and npx finds it');
-  if (process.platform === 'darwin' && !codexByName(dir)) say(`${LOCK_FILES.codex} is in git, so the lock in it is written the way Linux needs it. On a Mac Codex then keeps every folder of the project where it is, and a command can neither remove nor rename one, as "rm -rf dist" and "npm ci" do`, [], ['codex'], `To be free of that, keep the file out of git and run this again:  git rm --cached ${LOCK_FILES.codex}`);
+  if (process.platform === 'darwin' && !isOwnToDisk(dir)) say(`${LOCK_FILES.codex} is in git, so the lock in it is written the way Linux needs it. On a Mac Codex then keeps every folder of the project where it is, and a command can neither remove nor rename one, as "rm -rf dist" and "npm ci" do`, [], ['codex'], `To be free of that, keep the file out of git and run this again:  git rm --cached ${LOCK_FILES.codex}`);
   const many = manyFiles(paths, here);
-  if (many && !codexByName(dir)) say(many, [], ['codex']);
+  if (many && process.platform !== 'darwin') say(many, [], ['codex']);
   const compose = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'].find((n) => has(n));
-  if (compose) say(`${compose}: Docker is reached over a socket outside the project`, ['docker compose *']);
-  else if (has('Dockerfile')) say('Dockerfile: Docker is reached over a socket outside the project', ['docker build *']);
+  const docker = compose || (has('Dockerfile') ? 'Dockerfile' : '');
+  if (docker && !except.some((e) => /^docker\b/.test(e))) say(`${docker}: Docker is reached over a socket outside the project`, [], ['claude'], 'Start it yourself, since a container can read every file that you can');
   const inGit = `${kept.slice(0, 3).join(', ')}${kept.length > 3 ? ` and ${kept.length - 3} more` : ''} ${kept.length > 1 ? 'are' : 'is'} closed and in git`;
   if (kept.length > 0 && process.platform === 'darwin') say(`${inGit}, so "git stash" stops there, and so does a switch or a merge that changes ${kept.length > 1 ? 'one of them' : 'it'}`, ['git stash', 'git stash *', 'git switch *', 'git merge *'], LOCK_AGENTS);
   // Of the packages in node_modules only those whose file this agent's sandbox holds. On a Mac Codex goes by names there.
   const install = { pnpm: 'pnpm install', yarn: 'yarn install', 'bun run': 'bun install', 'npm run': 'npm ci' }[runner];
-  const ships = process.platform === 'win32' ? [] : packagesWithListed(dir, paths, here.modules);
-  const [onDisk, byName] = [namesOnDisk(paths, here), codexByName(dir)];
-  const heldFor = (agent) => ships.map(({ name, files }) => ({ name, files: agent === 'codex' && byName ? files.filter((f) => onDisk.includes(f)) : files })).filter(({ files }) => files.length > 0);
+  // On Linux nothing in node_modules is shut, and on a Mac what is shut on the whole disk.
+  const ships = process.platform === 'darwin' ? packagesWithListed(dir, paths, here.modules) : [];
+  const [onDisk, isEnv, own] = [namesOnDisk(paths, here), isOfEnvKind(paths), isOwnToDisk(dir)];
+  const heldFor = (agent) => ships.map(({ name, files }) => ({ name, files: agent === 'codex' && !own ? files : files.filter((f) => onDisk.includes(f) || isEnv(f)) })).filter(({ files }) => files.length > 0);
   const lines = new Map();
   for (const agent of LOCK_AGENTS.filter((a) => on.includes(a))) {
     const held = heldFor(agent);
@@ -11916,8 +12239,13 @@ function whatTheLockStops(dir, { on, except, paths, here, free, kept }) {
     // loopback interface of its own. The way through that its own pages name is an exception for the command.
     say('on Linux a command reaches no server that another command started, and no database on this machine: Claude Code\'s sandbox gives each command a localhost of its own, and "network.allowLocalBinding" counts on macOS only', ['<that command>'], ['claude'], 'For a command that needs one');
   }
-  // Fetch and pull need the key as much as push does.
-  if (remoteUrls(dir).some(overSsh)) say('the Git remote is reached over SSH, and the sandbox hides ~/.ssh', ['git fetch *', 'git pull *', 'git push *']);
+  // Fetch and pull need the key as much as push does. In exact words: "git fetch *" would let --upload-pack start any program.
+  if (remoteUrls(dir).some(overSsh)) say('the Git remote is reached over SSH, and the sandbox hides ~/.ssh', ['git fetch', 'git pull', 'git push']);
+  // Browsers for tests lie in a cache that is not opened, since other programs start them from there.
+  const cacheAt = process.platform === 'darwin' ? '~/Library/Caches' : '~/.cache';
+  const browsers = [['playwright', ['playwright', '@playwright/test'], `${cacheAt}/ms-playwright`, 'npx playwright install'], ['puppeteer', ['puppeteer'], '~/.cache/puppeteer', 'npx puppeteer browsers install'], ['cypress', ['cypress'], `${cacheAt}/Cypress`, 'npx cypress install']]
+    .find(([, names, at]) => names.some((n) => [pkg?.dependencies, pkg?.devDependencies].some((deps) => isPlainObject(deps) && Object.hasOwn(deps, n))) && !fs.existsSync(path.join(os.homedir(), at.slice(2))));
+  if (browsers && process.platform !== 'win32') say(`the browser of ${browsers[0]} is not on this machine yet, and it belongs in ${browsers[2]}, where no command may write`, [], LOCK_AGENTS, `Fetch it yourself:  ${browsers[3]}`);
   if (git('config', '--type=bool', '--get', 'commit.gpgsign').trim() === 'true') {
     // With an SSH key git signs through ~/.ssh or the SSH agent, otherwise through ~/.gnupg. A key file kept elsewhere can be read.
     const key = git('config', '--get', 'gpg.format').trim() === 'ssh' ? git('config', '--type=path', '--get', 'user.signingkey').trim() : null;
@@ -11934,7 +12262,9 @@ function whatTheLockStops(dir, { on, except, paths, here, free, kept }) {
   const caches = [
     [unix && pkg !== null && runner === 'npm run', 'npm', '~/.npm/_cacache'], [unix && has('pnpm-lock.yaml'), 'pnpm', process.platform === 'darwin' ? '~/Library/pnpm/store' : '~/.local/share/pnpm/store'],
     [unix && has('.yarnrc.yml'), 'Yarn', '~/.yarn/berry'], [has('bun.lock', 'bun.lockb'), 'Bun', '~/.bun/install/cache'], [has('Cargo.toml'), 'Cargo', '~/.cargo/registry'],
-    [has('go.mod'), 'Go', '~/go/pkg'], [has('pom.xml'), 'Maven', '~/.m2/repository'], [has('build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'), 'Gradle', '~/.gradle/caches'],
+    [has('go.mod'), 'Go', '~/go/pkg'], [unix && has('go.mod'), 'Go', process.platform === 'darwin' ? '~/Library/Caches/go-build' : '~/.cache/go-build'], [has('pom.xml'), 'Maven', '~/.m2/repository'],
+    [unix && has('uv.lock'), 'uv', '~/.cache/uv'], [unix && has('poetry.lock'), 'Poetry', process.platform === 'darwin' ? '~/Library/Caches/pypoetry' : '~/.cache/pypoetry'], [unix && has('composer.lock'), 'Composer', process.platform === 'darwin' ? '~/Library/Caches/composer' : '~/.cache/composer'],
+    [unix && has('requirements.txt') && !has('uv.lock'), 'pip', process.platform === 'darwin' ? '~/Library/Caches/pip' : '~/.cache/pip'], [has('build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'), 'Gradle', '~/.gradle/caches'],
   ];
   for (const [used, tool, folder] of caches) {
     const at = path.join(os.homedir(), folder.slice(2));
@@ -12062,7 +12392,9 @@ function cmdLock(args, off = false) {
     const earlier = stood !== null && stood.includes(LOCK_START);
     let failed = '';
     try {
-      if (earlier) writeWhole(codexFile, stood);
+      const [, wrote] = plan.writes.find(([file]) => file === codexFile) || [];
+      if (earlier && readOwnText(codexFile) !== wrote) failed = `${codexFile} changed while this ran, and what was written there meanwhile is left as it is`;
+      else if (earlier) writeWhole(codexFile, stood);
       else failed = takeLockOut(dir, false, ['codex']).left[0]?.reason || '';
     } catch (err) {
       if (!err.code) throw err;
@@ -12081,11 +12413,11 @@ function cmdLock(args, off = false) {
   const kept = listedInGit(dir, plan.paths);
   const stops = whatTheLockStops(dir, { kept, on: plan.done, except: [...inForce, ...openings.filter((o) => o.key === 'sandbox.excludedCommands').flatMap((o) => o.entries)], paths: plan.paths, here: plan.here, free: wish.free });
   const { names, links, bare, also, cut } = plan.here;
-  const byName = codexOn && codexByName(dir);
-  // Codex has the names for the whole disk only where its file is this Mac's own.
-  const diskAgents = process.platform === 'darwin' ? plan.done.filter((a) => a === 'claude' || byName) : [];
-  const onDisk = diskAgents.length > 0 ? namesOnDisk(plan.paths, plan.here) : [];
-  const inACopy = openInACopy(plan.paths, plan.here, diskAgents.length === plan.done.length ? onDisk : []);
+  const ownCodex = codexOn && isOwnToDisk(dir);
+  // Codex has the names for the whole disk only where its file is this Mac's own. The kinds are given as they are typed: ".env.*".
+  const diskAgents = process.platform === 'darwin' ? plan.done.filter((a) => a === 'claude' || ownCodex) : [];
+  const onDisk = diskAgents.length > 0 ? [...envKinds(plan.paths), ...namesOnDisk(plan.paths, plan.here)] : [];
+  const inACopy = openInACopy(plan.paths, plan.here, diskAgents.length === plan.done.length);
   // One of those files that its name alone would shut there, for the sentence that says so.
   const toName = inACopy.filter((f) => !f.endsWith('/')).map(nameOf).find((name) => !closedByName(plan.paths)(name) && !OFTEN_ELSEWHERE.test(name)) || '';
   const { nowhere } = plan.paths;
@@ -12097,7 +12429,7 @@ function cmdLock(args, off = false) {
   const reopened = openings.some((o) => o.key === 'sandbox.filesystem.allowRead');
   const ok = plan.left.length === 0 && !opens && !reopened;
   if (json) {
-    console.log(JSON.stringify({ ok, dryRun, locked: plan.done, left: plan.left, files: touched, closed: list, shutNow, except: plan.note.except, codexTried: tried || null, stops, openings, also, namesElsewhere: names, links, foldersByName: bare, closesNothing: nowhere, inGit: kept, openInACopy: inACopy, shutOnDisk: onDisk, notLookedThrough: cut }, null, 2));
+    console.log(JSON.stringify({ ok, dryRun, locked: plan.done, left: plan.left, files: touched, closed: list, shutNow, except: plan.note.except, codexTried: tried || null, stops, openings, also, namesElsewhere: names, links, foldersByName: bare, copies: plan.here.copies, closesNothing: nowhere, inGit: kept, openInACopy: inACopy, shutOnDisk: onDisk, notLookedThrough: cut }, null, 2));
     process.exitCode = ok ? 0 : 1;
     return;
   }
@@ -12132,7 +12464,9 @@ function cmdLock(args, off = false) {
     const [shown, certs] = [plan.paths.shown.filter((name) => !name.includes('*')), plan.paths.certs];
     if (shutNow.length > 0) console.log(`Shut now: ${few(shutNow)}.`);
     const leads = also.filter((a) => a.by !== 'capitals').map((a) => (a.by === 'name' ? `${a.name} (the same file as ${a.of})` : `${a.name}${a.isFolder ? '/' : ''} (where ${a.of} leads)`));
+    const copies = plan.done.includes('claude') || ownCodex ? plan.here.copies : [];
     if (leads.length > 0) console.log(`Shut as well: ${few(leads)}.`);
+    if (copies.length > 0) console.log(`Shut as well, because your editor keeps copies of files there, a .env too: ${few(copies)}.`);
     if (shown.length + certs.length > 0) console.log(`Not shut: ${[...(shown.length > 0 ? [`templates (${shown.join(', ')})`] : []), ...(certs.length > 0 ? [`the public certificates that pip and others need (${certs.join(', ')})`] : [])].join(', and ')}.`);
     if (touched.length > 0) console.log(`${dryRun ? 'Would be written' : 'Written'}: ${inWords(touched.map(here))}. Start the agent again for it to count.`);
     else console.log('Everything was in place already, so nothing was written.');
@@ -12140,47 +12474,65 @@ function cmdLock(args, off = false) {
   if (plan.done.length > 0) say('Still open:', still);
   // Exceptions are Claude Code's. A line that holds for one of two locked agents says for which.
   const through = (commands) => `:  npx guards-md lock${[...new Set([...inForce, ...commands])].map((c) => ` --except "${c}"`).join('')}`;
-  say(`This stops working when ${claudeOn ? 'an agent' : 'Codex'} starts it. ${!claudeOn ? 'It has no exception for one command, so start it yourself:' : codexOn ? 'To let one through in Claude Code (Codex has no such exception, so start it yourself there):' : 'To let one through:'}`,
+  const isAsked = stops.some((s) => s.commands.length > 0);
+  say(`This stops working when ${claudeOn ? 'an agent' : 'Codex'} starts it. ${!claudeOn ? 'It has no exception for one command, so start it yourself:' : !isAsked ? 'Start it yourself, or do what stands beside it:' : `The safe way is to start it yourself. An exception runs outside the lock with all that it starts, and the agent can change what that is, such as a script in package.json. ${codexOn ? 'To let one through in Claude Code all the same (Codex has no exceptions):' : 'To let one through all the same:'}`}`,
     stops.map((s) => `${s.agents.length < plan.done.length ? `${AGENT_NAMES[s.agents[0]]}: ` : ''}${s.what}${s.step ? `. ${s.step}` : ''}${s.commands.length > 0 ? through(s.commands) : s.step.includes(':  ') ? '' : '.'}`));
   // The package caches that --free opened for Codex: those that are on this machine, since a line is written for no other.
   const opened = LOCK_CACHES.filter((c) => fs.existsSync(path.join(os.homedir(), c.slice(2))));
   const anywhere = plan.paths.inside.some((p) => p.startsWith('**/'));
-  // Lines of the list that can mean a file which is made later, in a folder that nobody can name now.
-  const later = plan.paths.inside.some((p) => p.includes('**/') || hasStar(p.slice(0, Math.max(0, p.lastIndexOf('/')))));
-  // The folders that hold a listed file, and that nothing can move or delete while it is in them. A build that starts with an empty
-  // folder stops at one there.
+  // Lines of the list that can mean a file which is made later, in a folder that nobody can name now: those that are no path, and not of
+  // the .env kind. In Codex's file for everybody they are patterns, and count for a new file as well.
+  const later = plan.done.some((a) => a === 'claude' || ownCodex) && plan.paths.inside.some((p) => p.includes('**/') && !/^\*\*\/\.env[^/]*$/i.test(p));
+  const isShallow = process.platform === 'linux' && plan.done.length > 0 && envKinds(plan.paths).length > 0 && (plan.here.places.some((x) => !x.deep) || ownCodex);
+  // The folders that hold a listed file, and that nothing can delete while it is in them. A build that starts with an empty folder
+  // stops at one there.
   const holders = [...new Set([...plan.here.files, ...plan.here.built, ...plan.here.folders].filter((f) => f.includes('/')).map((f) => f.slice(0, f.lastIndexOf('/'))))];
   const codexBefore = plan.done.includes('codex') && !dryRun ? withoutLockBlocks(readOwnText(codexFile) || '', codexFile).trim() : '';
   // A pattern with two stars in it cannot leave the templates out for Codex, which has no way to open one name again.
-  const cannotSplit = codexOn ? pathsForCodex(plan.paths).filter((p) => !plan.paths.folders.includes(p) && !withoutOpen(p, plan.paths) && [...plan.paths.shown, ...plan.paths.certs].some((name) => closesName(p, name.replace(/\*/g, 'x')))) : [];
+  const slowRules = claudeOn ? (() => {
+    try {
+      return openSettings(path.join(dir, '.claude/settings.json')).value.permissions?.deny?.filter((r) => /^Read\(\*\*\//.test(r)) || [];
+    } catch {
+      return []; // not to be read as settings
+    }
+  })() : [];
+  const singles = process.platform === 'linux' && plan.done.length > 0 ? plan.here.files.length + plan.here.built.length + (claudeOn ? plan.here.within.length : 0) : 0;
+  const cannotSplit = codexOn && !ownCodex ? pathsForCodex(plan.paths).filter((p) => !plan.paths.folders.includes(p) && !withoutOpen(p, plan.paths) && [...plan.paths.shown, ...plan.paths.certs].some((name) => closesName(p, name.replace(/\*/g, 'x')))) : [];
   say('Good to know:', [
-    ...(plan.done.length > 0 && onDisk.length > 0 ? [`${diskAgents.length < plan.done.length ? `${AGENT_NAMES[diskAgents[0]]} on a Mac: ` : 'On a Mac '}${onDisk.slice(0, 3).join(', ')}${onDisk.length > 3 ? ` and ${onDisk.length - 3} more names` : ''} ${onDisk.length > 1 ? 'are' : 'is'} shut on the whole disk, in other projects and temporary folders too, so a test can't read back a key that it makes there under such a name.`] : []),
+    ...(plan.done.length > 0 && onDisk.length > 0 ? [`${diskAgents.length < plan.done.length ? `${AGENT_NAMES[diskAgents[0]]} on a Mac: ` : 'On a Mac '}${onDisk.length > 4 ? few(onDisk) : inWords(onDisk)} ${onDisk.length > 1 ? 'are' : 'is'} shut on the whole disk, in other projects and temporary folders too.`] : []),
     ...(claudeOn && plan.paths.allIn && plan.paths.shown.length > 0 ? ['Claude Code: a template that is made later in a folder below the top stays shut until npx guards-md lock is run again, because a whole folder is on the list. So does a public certificate that comes later anywhere but in site-packages or vendor.'] : []),
+    ...(slowRules.length > 0 ? [`Claude Code: .claude/settings.json has ${slowRules.length} rules such as "${slowRules[0]}", and with its sandbox on they make each command and each file it opens slower. Those of guards-md itself go with npx guards-md sync: the check refuses such a call by itself.`] : []),
+    ...(singles > 100 ? [`${count(singles)} files are shut one by one here, and on Linux that takes about a millisecond each before every command. A folder on the list counts as one.`] : []),
     ...(cannotSplit.length > 0 ? [`Codex: templates stay shut as well, because of ${inWords(cannotSplit.map((p) => `"${p.replace(/^\*\*\//, '')}"`))} on the list.`] : []),
     ...(codexOn ? [
-      tried === 'shut' ? 'Codex: tried just now, and none of the listed files opened.' : tried && !opens ? `Codex: written, and not tried, because ${tried}.` : '',
+      tried === 'shut' ? `Codex: tried just now, and none of the listed files opened.${plan.here.codexSeconds > 4 ? ` The command took ${Math.round(plan.here.codexSeconds)} seconds to start. If that is so each time, fewer single files on the list make it quicker: a folder, or a name alone.` : ''}` : tried && !opens ? `Codex: written, and not tried, because ${tried}.` : '',
       `Codex: --yolo and --sandbox switch the lock off. To work without questions and with it: codex -a never. Codex itself then refuses "rm -f" and "rm -rf" as a command of the agent, though not in a script${wish.free ? '' : ', and its sandbox keeps commits, the network and package caches back; npx guards-md lock --free opens those three'}.`,
       // The caches are this machine's own, and .git/hooks and .git/config hold what git itself starts later.
-      wish.free ? `Codex: --free opened commits, the network and ${opened.length > 0 ? `the package caches that are here now (${opened.slice(0, 4).join(', ')}${opened.length > 4 ? ` and ${opened.length - 4} more` : ''})` : 'no package cache, since none is here yet. Once one is there, run this again'}. .git/hooks and .git/config stay shut, because git runs what stands there outside the lock. To end it: npx guards-md lock --no-free` : '',
-      byName && later ? `Codex on a Mac: a listed file${onDisk.length > 0 ? ' under another name' : ''} opens to a script when it is made after this run in a folder below the top, or lies in a folder of packages, such as node_modules. npx guards-md doctor names one that is new, and npx guards-md lock shuts it.` : '',
+      wish.free ? `Codex: --free opened commits, the network and ${opened.length > 0 ? `the package caches that are here now (${opened.slice(0, 4).join(', ')}${opened.length > 4 ? ` and ${opened.length - 4} more` : ''})` : 'no package cache, since none is here yet. Once one is there, run this again'}. .git/hooks and .git/config stay shut, because git runs what stands there outside the lock.${process.platform === 'linux' ? ' A file called .git/commondir can have git do that too, and on Linux a command can make one: look for it before you use git here yourself.' : ''} To end it: npx guards-md lock --no-free` : '',
       ![codexBase(), ''].includes(codexOwnProfile()) ? `Codex: your own settings choose "${codexOwnProfile()}", and Codex builds no other profile on that one. In this project the lock counts in its place, so commands write inside the project alone.` : codexBase() !== ':workspace' ? `Codex: the lock is made out of your own permission profile, "${codexBase()}", so what that one closes and opens goes on counting.` : '',
-      byName && codexBefore ? `git passes ${LOCK_FILES.codex} by while the lock is on (.git/info/exclude), because the lines of the lock are about this disk. Your own settings in it are not offered for a commit until the lock is out.` : '',
+      ownCodex && codexBefore ? `git passes ${LOCK_FILES.codex} by while the lock is on (.git/info/exclude), because the lines of the lock are about this disk. Your own settings in it are not offered for a commit until the lock is out.` : '',
     ].filter(Boolean) : []),
-    ...(claudeOn && process.platform === 'darwin' && later ? [`Claude Code on a Mac: a listed file${onDisk.length > 0 ? ' under another name' : ''} that is made after this run opens to a script that first moves or copies its folder to a package cache. Run this again once such a file is there.`] : []),
-    ...(plan.done.length > 0 ? [`A command can't delete or move a listed file either, or a folder with one in it${holders.length > 0 ? ` (${few(holders)})` : ''}.`] : []),
+    ...(isShallow ? ['A new .env file is shut at once at the top of the project, and in folders that had one, a template of one or a package.json just now. In any other folder it is shut once npx guards-md sync has run.'] : []),
+    ...(later ? [`A new file under another name on the list${isShallow || envKinds(plan.paths).length === 0 ? '' : ', a key for example,'} opens to a script until npx guards-md sync has run. npx guards-md doctor names it.`] : []),
+    ...(plan.done.length > 0 && later ? ['Files in node_modules and other folders of packages stay open, apart from .env files on a Mac: they are other people\'s, and an install has to be able to change them.'] : []),
+    ...(plan.done.length > 0 ? [`A command can't ${process.platform === 'darwin' ? 'make, ' : ''}change, move or delete a listed file either, nor delete a folder with one in it${holders.length > 0 ? ` (${few(holders)})` : ''}. Moving such a folder can fail as well.${process.platform === 'darwin' && envKinds(plan.paths).length > 0 ? ' So make .env yourself: cp .env.example .env' : ''}`] : []),
+    // What a person who had no sandbox before meets on the first day (its sandbox page, and tried with 2.1.358).
+    ...(claudeOn ? ['Claude Code: with the lock, commands run in its sandbox. They write in this project, the temporary folder and the package caches alone, read nothing in ~/.ssh, ~/.aws and folders like these, and reach the network through a proxy that database drivers and SSH do not use.'] : []),
+    ...((claudeOn && process.platform === 'darwin') || (codexOn && wish.free) ? [`A command can still ask a program that runs outside the lock on this machine${codexOn && wish.free ? ', such as Docker' : ''}. A server that you started for this folder (python3 -m http.server) hands out .env.`] : []),
     ...(plan.done.length > 0 && process.platform === 'linux' ? ['On Linux a sandbox shuts the files that are there when a command starts. A listed file that is made while a command runs is open to that command.'] : []),
-    // The lock is read by an agent that is started where it was written. Claude Code takes the settings of the folder it is
-    // started in and none from above (its settings reference). Codex reads the profile from below too, and counts each path
+    // The check is started by an agent that is started where it was installed. Claude Code takes .claude/settings.json from the folder it is
+    // started in and .claude/settings.local.json from the top (tried with 2.1.358). Codex reads the profile from below too, and counts each path
     // in it from the folder it was started in (tried with Codex 0.180 on macOS: from sub, ../.env opens, and so does
     // secret.txt when the list has "sub/secret.txt"; .env in sub does not).
-    ...(plan.done.length > 0 ? [`Start the agent at the top of this project. From a folder below it ${[...(claudeOn ? ['Claude Code reads neither the check nor the lock'] : []), ...(codexOn ? ['Codex counts the paths of the lock from that folder'] : [])].join(', and ')}.`] : []),
+    ...(plan.done.length > 0 ? [`Start the agent at the top of this project. From a folder below it ${[...(claudeOn ? ['Claude Code has the lock and not the check'] : []), ...(codexOn ? ['Codex counts the paths of the lock from that folder'] : [])].join(', and ')}.`] : []),
     // The check refuses a command that names a listed file wherever that file lies. A sandbox closes paths, and these are the project's.
-    ...(plan.done.length > 0 && anywhere ? [`${onDisk.length > 0 ? 'Apart from those names the' : 'The'} lock holds inside this project. A file of a listed name in another folder stays open to a script. To close a place in your home folder, list it with ~/ in front, as in "~/.aws/".`] : []),
+    ...(plan.done.length > 0 && anywhere ? [`${onDisk.length > 0 ? 'Apart from that the' : 'The'} lock holds inside this project. A file of a listed name in another folder stays open to a script. To close a place in your home folder, list it with ~/ in front, as in "~/.aws/".`] : []),
     ...(claudeOn && process.platform === 'linux' && !plan.note.claude?.env ? ['Claude Code on Linux: your settings have GIT_CONFIG values of their own under "env", so its git is not told to pass by the empty files that the sandbox shows in the project. "git add -A" can stop at one of them. Add files by name there.'] : []),
     ...(claudeOn && plan.note.claude?.env ? ['On Linux Claude Code\'s sandbox shows empty files in the project, for names such as .vscode and .mcp.json that are missing, and the git it runs passes them by. A new file of such a name, or a new one in .claude, stays out of the agent\'s commits, so add it yourself. The names are in .guards/lock.ignore.'] : []),
     'MCP servers and hooks are started by the agent itself and run outside the lock. For MCP servers: npx mcp-guards wrap-config .mcp.json',
     // A sandbox has to let a command write somewhere, and no setting keeps a program it wrote from being started later.
-    ...(plan.done.length > 0 ? [`A command can leave a program in the project${claudeOn || wish.free ? ' or in a package cache' : ''}, and that runs outside the lock when you or the agent start it later. For an agent nobody watches, use a container as well.`] : []),
+    ...(plan.done.length > 0 ? [`A command can leave a program in the project${claudeOn || wish.free ? ' or in a package cache' : ''}, and that runs outside the lock when you or the agent start it later${(claudeOn || wish.free) && fs.existsSync(path.join(os.homedir(), '.cache/uv')) ? ', as an MCP server that starts with uvx does' : ''}. For an agent nobody watches, use a container as well.`] : []),
+    ...(codexOn && !ownCodex && envKinds(plan.paths).length > 0 ? [`${LOCK_FILES.codex} is in git, so the lock in it looks through the whole project on Linux. Where a folder there can't be read, such as the one in which Docker keeps a database, no command of Codex starts. Then keep the file out of git (git rm --cached ${LOCK_FILES.codex}) and run this on each machine.`] : []),
   ]);
   if (reopened) console.error('\nClaude Code: NOT LOCKED for what its own settings open again. "Still open" above names the entry to take out.');
   if (opens) console.error(`\nCodex: NOT LOCKED. In its sandbox this still opened: ${tried.slice(6)}. Most often Codex does not trust this folder yet: start codex here once, say yes, and run npx guards-md lock again.`);
@@ -12214,13 +12566,13 @@ function lockState(dir) {
     const plan = planLock(dir, { agents, except: note?.except || [], free: codexLockIn(dir) === 'free' }, note, note?.here || {});
     const inLine = (file, text) => {
       const now = readOwnText(file);
-      return now === text || (now !== null && file === path.join(dir, LOCK_FILES.codex) && withoutCacheLines(now, !codexByName(dir)) === withoutCacheLines(text, !codexByName(dir)));
+      return now === text || (now !== null && file === path.join(dir, LOCK_FILES.codex) && withoutCacheLines(now, !isOwnToDisk(dir)) === withoutCacheLines(text, !isOwnToDisk(dir)));
     };
     return {
       agents, plan, behind: plan.writes.filter(([file, text]) => !inLine(file, text)).map(([file]) => file),
       left: plan.paths.nothing ? agents.map((agent) => ({ agent, reason: plan.paths.nothing, policy: true })) : plan.left,
       openings: plan.done.includes('claude') ? claudeOpenings(dir, plan.paths, note?.except || [], plan.here) : [],
-      fresh: note?.here && plan.here ? [...plan.here.files, ...plan.here.built].filter((f) => ![...note.here.files, ...(note.here.built || [])].includes(f)) : [],
+      fresh: note?.here && plan.here ? ((known) => [...plan.here.files, ...plan.here.built, ...plan.here.within].filter((f) => !known.has(f)))(new Set([...note.here.files, ...(note.here.built || []), ...(note.here.within || [])])) : [],
     };
   } catch (err) {
     if (!(err instanceof LeaveAlone)) throw err;

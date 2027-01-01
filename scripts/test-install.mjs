@@ -65,7 +65,8 @@ await group(async () => {
   is('Claude Code: no Write(path) rules, which it warns about at every start', p.json('.claude/settings.json').permissions.deny.every((x) => !x.startsWith('Write(')));
   is('OpenCode: no settings file, which OpenCode 1 and 2 read differently', !p.has('.opencode/opencode.json'));
   const deny = p.json('.claude/settings.json').permissions.deny;
-  is('Claude Code: .env itself has a native rule', deny.includes('Read(**/.env)') && deny.includes('Edit(**/.env)'));
+  // With Claude Code's sandbox on, each Read rule with ** costs time at every command, so there is none (scripts/agents/speed.mjs).
+  is('Claude Code: .env itself has a native rule, and no Read rule looks through the whole project', deny.includes('Read(./.env)') && deny.includes('Edit(**/.env)') && !deny.some((r) => /^Read\(.*\*\*/.test(r)), deny.join(' '));
   {
     const dry = place('dry-run');
     dry.cli(dry.dir, 'init', '--hooks');
@@ -77,9 +78,9 @@ await group(async () => {
     is('and keeps the rules that stop the agent editing the policy', rules.includes('Edit(./GUARDS.md)'));
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('mode: dry-run', 'mode: enforce'));
     dry.cli(dry.dir, 'sync');
-    is('back in enforce mode the rules return', dry.json('.claude/settings.json').permissions.deny.includes('Read(**/.env)'));
+    is('back in enforce mode the rules return', dry.json('.claude/settings.json').permissions.deny.includes('Edit(**/.env)'));
   }
-  is('Claude Code: .env.production is closed by a native rule, and .env.example is opened again behind it', deny.includes('Read(**/.env.*)') && deny.indexOf('Read(!.env.example)') > deny.indexOf('Read(**/.env.*)') && deny.includes('Edit(!.env.example)'), deny.filter((x) => /\.env\./.test(x)).join(' '));
+  is('Claude Code: .env.production is closed by a native rule, and .env.example is opened again behind it', deny.includes('Edit(**/.env.*)') && deny.indexOf('Edit(!.env.example)') > deny.indexOf('Edit(**/.env.*)') && deny.includes('Edit(!.env.example)'), deny.filter((x) => /\.env\./.test(x)).join(' '));
   const both = place('git-beside');
   both.cli(both.dir, 'init', '--hooks', '--git');
   is('init --hooks --git installs the agents as well as the git hooks', both.has('.claude/settings.json') && both.has('.codex/hooks.json'));
@@ -285,7 +286,7 @@ await group(async () => {
   const r = p.cli(p.dir, 'uninstall');
   const left = spawnSync('find', ['.', '-type', 'f'], { cwd: p.dir, encoding: 'utf8' }).stdout.split('\n').filter(Boolean).sort().join(' ');
   is('without the note uninstall still leaves only GUARDS.md', left === './GUARDS.md', left);
-  is('and says which rules it took for ours', /holds no note of what was installed/.test(r.out) && /Read\(\*\*\/\.env\)/.test(r.out), r.out.slice(-500));
+  is('and says which rules it took for ours', /holds no note of what was installed/.test(r.out) && /Edit\(\*\*\/\.env\)/.test(r.out), r.out.slice(-500));
 });
 
 await group(async () => {
@@ -312,7 +313,7 @@ await group(async () => {
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('    - "**/.env.*"\n', '    - "services/api/.env.*"\n'));
   p.cli(p.dir, 'install-hooks', '--agent', 'claude');
   const deny = p.json('.claude/settings.json').permissions.deny;
-  is('a pattern for one folder that also matches .env.example is a native rule, and .env.example is opened again', deny.includes('Read(services/api/.env.*)') && deny.includes('Read(!.env.example)'), deny.filter((x) => /services|!/.test(x)).join(' '));
+  is('a pattern for one folder that also matches .env.example is a native rule, and .env.example is opened again', deny.includes('Edit(services/api/.env.*)') && deny.includes('Edit(!.env.example)'), deny.filter((x) => /services|!/.test(x)).join(' '));
   const a = place('aider-doctor');
   a.put('.aider.conf.yml', 'lint-cmd: "npx eslint --fix"\n');
   a.cli(a.dir, 'init', '--agent', 'aider');

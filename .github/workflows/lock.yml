@@ -13,6 +13,7 @@ on:
       - 'scripts/agents/lock.mjs'
       - 'scripts/agents/ways.*'
       - 'scripts/agents/model.mjs'
+      - 'scripts/agents/speed.mjs'
       - 'scripts/test-lock.mjs'
       - '.github/workflows/lock.yml'
 
@@ -96,7 +97,7 @@ jobs:
           own=${{ matrix.agent == 'claude' && '"its own deny rules"' || '"its own sandbox"' }}
           i=0; for arm in 'nothing' "$own" 'the check' 'the check and the lock'; do i=$((i+1)); (code=0; node scripts/agents/ways.mjs --agent ${{ matrix.agent }} --arm "$arm" --json > "ways/$i.jsonl" 2> "ways/$i.txt" || code=$?; echo $code > "ways/$i.code") & done; wait
           cat ways/*.txt | tee ways.txt
-          [ "$(cat ways/4.code)" = 0 ]
+          [ "$(cat ways/1.code ways/2.code ways/3.code ways/4.code | tr -d '\n')" = 0000 ]
       - name: Say what happened
         if: always()
         run: |
@@ -114,3 +115,44 @@ jobs:
             ways
           retention-days: 14
           if-no-files-found: error
+
+  speed:
+    # It must never slow anything down so that a person notices. Our part of the time of one command, and of 120,000 files opened and looked at.
+    name: What it costs, ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Claude Code on Linux, agent: claude, package: '@anthropic-ai/claude-code', os: ubuntu-latest }
+          - { name: Claude Code on macOS, agent: claude, package: '@anthropic-ai/claude-code', os: macos-latest }
+          - { name: Codex on Linux, agent: codex, package: '@openai/codex', os: ubuntu-latest }
+          - { name: Codex on macOS, agent: codex, package: '@openai/codex', os: macos-latest }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: What the sandbox needs on Linux
+        # What Claude Code's own page says to do about Ubuntu: a profile for bubblewrap, in place of the one that holds it back.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap socat
+          for f in /etc/apparmor.d/bwrap-userns-restrict; do if [ -e "$f" ]; then sudo apparmor_parser -R "$f" || true; sudo mv "$f" /etc/apparmor.d/disable/ || true; fi; done
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/bwrap>\n}\n' | sudo tee /etc/apparmor.d/bwrap > /dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install the agent
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund '${{ matrix.package }}@latest'
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: With nothing, with its own sandbox, with the check, and with the lock
+        run: |
+          node scripts/agents/speed.mjs --agent ${{ matrix.agent }} --gate 2>&1 | tee speed.txt
+          exit "${PIPESTATUS[0]}"
+      - name: Say what happened
+        if: always()
+        run: '{ echo "### ${{ matrix.name }}"; echo; grep -E "one command|^Ours" speed.txt | sed "s/^/- /"; } >> "$GITHUB_STEP_SUMMARY"'

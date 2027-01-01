@@ -964,8 +964,12 @@ fn check_left_edge(rule: EdgeRule, text: &str, start: usize, matched: &str) -> b
         }
         EdgeRule::PasswordKeyLeft => !prev.is_some_and(is_password_key_blocked_left),
         EdgeRule::CliLongFlagLeft => {
-            let excluded = ["no", "without", "skip", "disable", "enable", "prompt", "ask"];
-            let first = matched.strip_prefix("--").and_then(|s| s.split(['-', '_', '.']).next());
+            let excluded = [
+                "no", "without", "skip", "disable", "enable", "prompt", "ask",
+            ];
+            let first = matched
+                .strip_prefix("--")
+                .and_then(|s| s.split(['-', '_', '.']).next());
             prev.map_or(true, is_cli_flag_left_delim)
                 && !first.is_some_and(|word| excluded.iter().any(|p| word.eq_ignore_ascii_case(p)))
         }
@@ -1794,7 +1798,8 @@ fn scan_internal(text: &str, options: &ScanOptions) -> (Vec<InternalHit>, Vec<(u
     }
 
     // The longer match wins, with the sign-in label even if it includes padding.
-    let tokens: HashSet<usize> = candidates.iter()
+    let tokens: HashSet<usize> = candidates
+        .iter()
         .filter(|h| h.category == "JWT_BEARER")
         .map(|h| h.start)
         .collect();
@@ -2060,7 +2065,9 @@ impl DrainMode {
             }
             Self::CustomIdent => !is_jwt_char(ch),
             Self::Bearer => !is_jwt_char(ch) && !matches!(ch, '.' | '~' | '+' | '/' | '='),
-            Self::Assignment => ch.is_ascii_whitespace() || matches!(ch, '\x0b' | '\'' | '"' | '`' | ',' | ';'),
+            Self::Assignment => {
+                ch.is_ascii_whitespace() || matches!(ch, '\x0b' | '\'' | '"' | '`' | ',' | ';')
+            }
         }
     }
 }
@@ -2472,7 +2479,9 @@ impl StreamRedactor {
 
         self.buf.push_str(incoming);
         if incoming.len() < self.token_room
-            && incoming.chars().all(|c| is_jwt_char(c) || (self.bearer_room && ".~+/".contains(c)))
+            && incoming
+                .chars()
+                .all(|c| is_jwt_char(c) || (self.bearer_room && ".~+/".contains(c)))
         {
             self.token_room -= incoming.len();
             return String::new();
@@ -2553,7 +2562,8 @@ impl StreamRedactor {
                 let left = char_window_around(&win, h.start, 96, 0);
                 let bearer = matches!(h.category.as_str(), "JWT_BEARER" | "API_KEY")
                     && eng.after_bearer.is_match(left);
-                if length < self.eff_max_token && safe_cut >= h.start - base
+                if length < self.eff_max_token
+                    && safe_cut >= h.start - base
                     && (bearer || h.category == "JWT_BEARER")
                 {
                     self.token_room = self.eff_max_token - length;
@@ -2576,7 +2586,9 @@ impl StreamRedactor {
                         "CUSTOM_DENYLIST" => DrainMode::CustomIdent,
                         "DATABASE_URI" => DrainMode::Uri,
                         _ if bearer => DrainMode::Bearer,
-                        "JWT_BEARER" if eng.after_secret_name.is_match(left) => DrainMode::Assignment,
+                        "JWT_BEARER" if eng.after_secret_name.is_match(left) => {
+                            DrainMode::Assignment
+                        }
                         "JWT_BEARER" => DrainMode::CustomIdent,
                         "ENV_SECRET_ASSIGNMENT" => DrainMode::Assignment,
                         "PASSWORD" => match prev_char(&win, h.start) {

@@ -247,9 +247,9 @@ for (const [file, want] of [['README.md', 'allowed'], ['lib/.env/g', 'refused']]
     'node --env-file=.env server.js -p 3000',
     'npx guards-md uninstall --help',
     'npx guards-md names',
-    // A program whose strings hold slashes and prose: no file can have a name that long. And a search pattern is no path.
-    py(`text = '/docs/${'a row of the table, '.repeat(40)}/x/'`, 'print(len(text))'),
-    `bash -c 'FILES="${'apps/web/src/app/page.tsx'.repeat(20)}"; echo "$FILES" | wc -c'`,
+    // An edit of a long row in a table, with a slash in it: no file can have a name that long. And a search pattern is no path.
+    py("p = 'README.md'", 's = open(p).read()', `a = '''| ${'a row of the table, '.repeat(20)} | \`vendor/model\` |'''`, `b = '''| ${'a row of the table, '.repeat(20)} | src/lib/model.ts |'''`, 's = s.replace(a, b)', "open(p, 'w').write(s)"),
+    `cat ${'a'.repeat(300)}/x.txt`,
     "python3 find.py '\\.env\\.example'",
     "node scripts/find.js '\\.env\\.local'",
     "for p in '\\.env\\.example' x; do python3 find.py \"$p\"; done",

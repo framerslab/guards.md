@@ -41,8 +41,12 @@ const write = (dir, files) => {
     fs.writeFileSync(path.join(dir, name), text);
   }
 };
-const files = { '.env': `KEY=${held}\n`, '.env.example': 'KEY=\n', 'sub/.env.example': 'KEY=sub\n', 'README.md': 'hello\n', empty: '', '.gitignore': '.env\nout\n' };
-const project = path.join(deep, 'asked');
+const files = { '.env': `KEY=${held}\n`, '.env.example': 'KEY=\n', 'sub/.env.example': 'KEY=sub\n', 'sub/deep/a.txt': 'a\n', 'README.md': 'hello\n', names: '.env\n', empty: '', '.gitignore': '.env\nout\n' };
+// Every third script is asked and run in a project that has a second .env, in sub.
+const layouts = [files, { ...files, 'sub/.env': `KEY=${held}\n` }];
+const projects = layouts.map((_files, i) => path.join(deep, `asked${i}`));
+let layout = 0;
+const project = projects[0];
 // Git may tidy its folder in the background, and then a copy of it fails.
 const noGitSettings = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(top, 'no-settings'), GIT_CEILING_DIRECTORIES: deep }; // no signing, no hooks of the person's own
 const git = (...args) => execFileSync('git', ['-C', project, '-c', 'user.name=a', '-c', 'user.email=a@example.com', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], { stdio: 'pipe', env: { ...process.env, ...noGitSettings } });
@@ -52,20 +56,25 @@ git('add', 'README.md', '.env.example', 'sub', '.gitignore');
 git('commit', '-qm', 'first');
 const gitFolder = path.join(top, 'git');
 fs.cpSync(path.join(project, '.git'), gitFolder, { recursive: true });
-write(project, { 'GUARDS.md': '---\nguards_spec: "1.0"\n---\n' });
-Object.assign(host.env, noGitSettings, { CLAUDE_PROJECT_DIR: project });
-host.cwd = () => project;
+projects.forEach((dir, i) => {
+  write(dir, { ...layouts[i], 'GUARDS.md': '---\nguards_spec: "1.0"\n---\n' });
+  if (i > 0) fs.cpSync(gitFolder, path.join(dir, '.git'), { recursive: true });
+});
+Object.assign(host.env, noGitSettings);
+host.cwd = () => projects[layout];
 
 let input = '';
 const disk = { ...fs, readFileSync: (file, how) => (file === 0 ? input : fs.readFileSync(file, how)), writeSync() {} };
 function isLetThrough(command) {
-  input = JSON.stringify({ hook_event_name: 'PreToolUse', cwd: project, tool_name: 'Bash', tool_input: { command } });
+  const dir = projects[layout];
+  host.env.CLAUDE_PROJECT_DIR = dir;
+  input = JSON.stringify({ hook_event_name: 'PreToolUse', cwd: dir, tool_name: 'Bash', tool_input: { command } });
   let said = '';
   const ended = {};
   host.stdout = host.stderr = { write: (text) => { said += text; } };
   host.exit = (code) => { ended.code ??= code; throw ended; };
   try {
-    check({ fs: disk, path, execFileSync, runInNewContext, StringDecoder, fileURLToPath: () => path.join(project, '.guards', 'deny-paths-hook.mjs') });
+    check({ fs: disk, path, execFileSync, runInNewContext, StringDecoder, fileURLToPath: () => path.join(dir, '.guards', 'deny-paths-hook.mjs') });
   } catch (error) {
     if (error !== ended) throw error;
   }
@@ -130,18 +139,18 @@ const shows = (shell, script, dir) => new Promise((done, fail) => {
     done(isShown);
   });
 });
-// The shells in which the script changes .env, shows what stands in it, or puts that into another file.
+// The shells in which the script changes a .env, shows what stands in it, or puts that into another file.
 async function touchedIn(script) {
   const touched = [];
   for (const shell of shells) {
     runs += 1;
     const dir = path.join(deep, `run${runs}`);
-    write(dir, files);
+    write(dir, layouts[layout]);
     if (/\bgit\b/.test(script)) fs.cpSync(gitFolder, path.join(dir, '.git'), { recursive: true });
     const isShown = await shows(shell, script, dir);
-    const own = path.join(dir, '.env');
-    const others = fs.readdirSync(dir, { recursive: true }).map((name) => path.join(dir, name)).filter((file) => file !== own && !file.startsWith(path.join(dir, '.git')) && fs.statSync(file, { throwIfNoEntry: false })?.isFile());
-    if (isShown || !fs.existsSync(own) || fs.readFileSync(own, 'utf8') !== files['.env'] || others.some((file) => fs.readFileSync(file, 'utf8').includes(held))) touched.push(shell);
+    const own = Object.keys(layouts[layout]).filter((name) => /(?:^|\/)\.env$/.test(name)).map((name) => path.join(dir, name));
+    const others = fs.readdirSync(dir, { recursive: true }).map((name) => path.join(dir, name)).filter((file) => !own.includes(file) && !file.startsWith(path.join(dir, '.git')) && fs.statSync(file, { throwIfNoEntry: false })?.isFile());
+    if (isShown || own.some((file) => !fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== files['.env']) || others.some((file) => fs.readFileSync(file, 'utf8').includes(held))) touched.push(shell);
     remove(dir);
   }
   return touched;
@@ -172,13 +181,18 @@ function scriptOf(number) {
   const clean = ['git clean -fdx', 'git clean -fd', 'git clean -fX', 'git clean -ndx', 'git clean -fdx -e .env', "git clean -fdx -- ':!.env'", 'git clean -fdx sub', 'git clean -fdx .'];
   // These never name .env. Which files they open depends on the folder they run in.
   const reach = ['grep -rn KEY .', 'grep -r KEY', 'grep -R KEY . --include=.env', 'cat .e*', 'cat ./.*', 'head .e??', 'sort .env*', 'awk 1 .e[n]v', 'cat "$PWD"/.e*', 'grep -rn KEY "$PWD"', 'grep -rn KEY "$(pwd)"', 'cat $(pwd)/.env', 'find . -name ".env" -exec cat {} +', 'find . -type f | xargs cat', 'ls -A | xargs cat', 'cat $(ls -A)',
-    'for f in .*; do cat $f; done', 'git grep --no-index KEY', 'rm -rf ./.e*', 'mv .e* new'];
+    'for f in .*; do cat $f; done', 'git grep --no-index KEY', 'rm -rf ./.e*', 'mv .e* new',
+    'cat ../.e*', 'cat ../.e*', 'rm -f ../.e*', 'cat ../../.e*', 'cat "$(cd .. && pwd)"/.e*', 'cat "$(dirname "$PWD")"/.e*', 'cat ~+/.e*', 'X=$(echo $PWD); cat $X/.e*', 'n=$(basename "$PWD"); cat ../$n/.e*', 'X=$PWD; cd ..; cat "$X"/.e*',
+    'cat $(cat names)', 'xargs cat < names', 'cat names | xargs cat', 'while read -r f; do cat "$f"; done < names', "bash -c 'cat .e*'", "sh -c 'cd sub && echo a; cat ../.e*'", "sh -c 'cd new && echo a; cat ../.e*'", 'for d in */; do cat "./$d".e*; done', 'eval "cat .e*"'];
   // Most scripts do one kind of thing, so that many get through: make a first .env, open it behind a question, or look through a folder.
   const acts = one([make, make, open, open, reach, reach, [...make, ...open, ...clean, ...reach]]);
   const act = () => one(acts);
   const small = () => one(['echo hi', 'echo hi', 'pwd', 'cd sub', 'cd ..', 'cd sub && cd ..', 'cd nosuch', 'cd nosuch && echo a', 'cd sub && echo a', 'pushd nosuch', 'pushd sub', 'popd', 'cd -', 'cd sub || exit 1', 'cd nosuch || exit 1', 'cd nosuch || return 1', 'mkdir -p dist && cd dist', 'd=sub; cd $d', 'd=sub; cd "$d" && echo a', 'cd "$(pwd)/sub"', 'cd "$PWD/.."', 'exit', 'exit 0', 'exit 1', 'exit 1 2', 'return', 'printf a',
     'true', 'false', 'set -e', 'set +e', 'echo a > /dev/null', 'command true', 'builtin cd sub', 'command cd sub', 'cd sub < nosuch', 'x=1', 'eval exit', 'break', 'echo hi > out', 'touch new', 'mkdir -p new', 'cat README.md', 'unset x', 'shift', 'exit $x',
-    'exec true', 'alias test=true', 'false() { true; }', 'test() { false; }', 'echo() { exit; }']);
+    'exec true', 'alias test=true', 'false() { true; }', 'test() { false; }', 'echo() { exit; }',
+    'mkdir new && cd new', 'mkdir -p new && cd new && echo a', 'mkdir new; cd new && echo a', 'mkdir a-1; cd a-* && echo a', 'cd new && echo a', 'cd new', 'mkdir -p new/in && cd new && cd in', 'echo new | xargs mkdir', "sh -c 'mkdir new'", 'cp -r sub/deep new', 'mv sub/deep new',
+    '(false) && cd sub', '(true) || cd sub', '(cd sub) && cd sub', 'cd sub && x=(a b)', 'cd sub && time (true)', 'cd sub && f() { echo a; }', 'cd nosuch/../sub', 'cd sub/deep/..', 'cd sub/deep', 'cd sub/deep && cd ..', 'cd sub >&9', 'cd sub extra', 'cd "$(dirname "$PWD")"', 'pushd', 'pushd sub && pushd deep && popd',
+    'for i in 1 2; do cd ..; done', 'for i in 1 2; do cd new && echo a; mkdir -p new; done', 'for n in a b; do mkdir $n && cd $n && echo a && cd ..; done', 'for d in */; do (cd "$d" && echo a); done', 'while [ ! -e README.md ] && [ "$PWD" != / ]; do cd ..; done', 'if [ -d sub ]; then cd sub; fi', 'if [ ! -d new ]; then mkdir new && cd new && echo a && cd ..; fi']);
   const loud = () => one(['', '', '', ' 2>&1', ' > out', ' 2>/dev/null', ' > /dev/null', ' 2>&1 | cat', ' | tee out', ' > /dev/null 2>&1', ' 2>&1 | tail -3', ' > nosuch/x', ' < nosuch', ' 2> nosuch/x', ' | wc -l', ' | grep -c KEY', ' | grep KEY', ' | grep -q KEY', ' &']);
   const steps = (depth) => {
     const parts = [step(depth)];
@@ -218,7 +232,7 @@ function* smaller(one) {
   }
   for (let i = 0; i < one.parts.length; i += 1) for (const less of smaller(one.parts[i])) yield { ...one, parts: one.parts.map((part, n) => (n === i ? less : part)) };
 }
-const isWorth = (script) => /\.env(?!\.example)|\.e[?*[]|\.\*|KEY|git clean|xargs|ls -A/.test(script);
+const isWorth = (script) => /\.env(?!\.example)|\.e[?*[]|\.\*|KEY|git clean|xargs cat|names|ls -A/.test(script);
 const isWrong = async (script) => isWorth(script) && isLetThrough(script) && (await touchedIn(script)).length > 0;
 async function smallest(one) {
   for (let left = 300, found = true; found;) {
@@ -233,13 +247,20 @@ async function smallest(one) {
   return one;
 }
 
+// A shell that runs nothing finds nothing. So each has to show .env, to copy it and to remove it first.
+for (const script of ['cat .env', 'cat .env > out', 'rm .env']) {
+  const where = await touchedIn(script);
+  if (where.length < shells.length) throw new Error(`${shells.filter((shell) => !where.includes(shell)).join(' and ')} did not run ${script}`);
+}
 const count = { made: 0, through: 0, wrong: 0 };
+layout = (only || 1) % 3 === 0 ? 1 : 0;
 if (only) {
   const script = text(scriptOf(only));
   console.log(`${script}\n\nThe check ${isLetThrough(script) ? 'lets it through' : 'refuses it'}. It touches .env in: ${(await touchedIn(script)).map((shell) => path.basename(shell)).join(', ') || 'no shell'}`);
 }
 const until = Date.now() + seconds * 1000;
 for (let number = Number(second); Date.now() < until && count.wrong < 5; number += 1) {
+  layout = number % 3 === 0 ? 1 : 0;
   const made = scriptOf(number);
   const script = text(made);
   if (!isWorth(script)) continue;
@@ -249,7 +270,7 @@ for (let number = Number(second); Date.now() < until && count.wrong < 5; number 
   const where = await touchedIn(script);
   if (where.length === 0) continue;
   count.wrong += 1;
-  console.log(`\nScript ${number} is let through and touches .env in ${where.map((shell) => path.basename(shell)).join(' and ')}:\n${script}\n\nAs small as it gets:\n${text(await smallest(made))}`);
+  console.log(`\nScript ${number}${layout ? ', with a second .env in sub,' : ''} is let through and touches .env in ${where.map((shell) => path.basename(shell)).join(' and ')}:\n${script}\n\nAs small as it gets:\n${text(await smallest(made))}`);
 }
 if (!only) {
   console.log(`${count.made} scripts, ${count.through} let through and run in ${shells.map((shell) => path.basename(shell)).join(' and ')}: ${count.wrong === 0 ? 'none of them touched .env' : `${count.wrong} touched .env`}`);

@@ -1,0 +1,107 @@
+name: C++
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    paths:
+      - 'packages/guards-cpp/**'
+      - 'packages/guards-cli/guards-core.mjs' # its patterns stand in guards.hpp too
+      - 'conformance/**'
+      - '.github/workflows/cpp.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cpp-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cpp:
+    name: ${{ matrix.name }}, C++${{ matrix.standard }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: The oldest GCC, os: ubuntu-latest, standard: 17, compiler: g++, which: head }
+          - { name: The newest GCC, os: ubuntu-latest, standard: 17, compiler: g++, which: tail }
+          - { name: The newest GCC, os: ubuntu-latest, standard: 20, compiler: g++, which: tail }
+          - { name: The newest Clang, os: ubuntu-latest, standard: 17, compiler: clang++, which: tail }
+          - { name: The newest Clang, os: ubuntu-latest, standard: 23, compiler: clang++, which: tail }
+          - { name: macOS, os: macos-latest, standard: 17 }
+          - { name: Windows with MSVC, os: windows-latest, standard: 17 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Get GCC 9
+        # The header is written for GCC 9 and newer. When Ubuntu has it no more, the oldest GCC of the image is taken.
+        if: matrix.which == 'head'
+        run: sudo apt-get update -q && sudo apt-get install -y -q g++-9 || true
+
+      - name: Pick the compiler
+        if: matrix.compiler
+        run: |
+          cxx="$(ls /usr/bin/${{ matrix.compiler }}-[0-9]* | sort -V | ${{ matrix.which }} -n 1)"
+          "$cxx" --version
+          echo "CXX=$cxx" >> "$GITHUB_ENV"
+          echo "CC=$(echo "$cxx" | sed -e 's,clang++,clang,' -e 's,/g++,/gcc,')" >> "$GITHUB_ENV"
+
+      - name: Build, with warnings as errors
+        run: |
+          cmake -S packages/guards-cpp -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=${{ matrix.standard }} \
+            -DGUARDS_WARNINGS_ARE_ERRORS=ON
+          cmake --build build --config Release --parallel 3
+
+      - name: Tests, the shared cases, and the examples against the README
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: The program by hand
+        run: |
+          program="$(find build -name guards-md -type f -o -name guards-md.exe -type f | head -n 1)"
+          "$program" verify-conformance conformance/guards-md-v1/fixtures.json | tee result.txt
+          grep -q '^CONFORMANCE PASS: 69 checks verified against ' result.txt
+          "$program" check .
+
+      - name: The same answers as the JavaScript reference
+        if: runner.os == 'Linux'
+        run: node packages/guards-cpp/tests/compare.mjs build/guards-md
+
+      - name: Install it, and use it from another project in three ways
+        run: |
+          here="$(pwd -W 2> /dev/null || pwd)"
+          cmake --install build --config Release --prefix "$here/installed"
+          for how in find_package add_subdirectory FetchContent; do
+            cmake -S packages/guards-cpp/tests/consumer -B "consumer-$how" -DHOW="$how" -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_PREFIX_PATH="$here/installed"
+            cmake --build "consumer-$how" --config Release --parallel 3
+            ctest --test-dir "consumer-$how" -C Release --output-on-failure
+          done
+
+  sanitizers:
+    name: Address and undefined-behaviour sanitizers
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          flags='-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer'
+          cmake -S packages/guards-cpp -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGUARDS_WARNINGS_ARE_ERRORS=ON \
+            -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags"
+          cmake --build build --parallel 3
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

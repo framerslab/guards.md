@@ -545,6 +545,8 @@ jobs:
           EXTRA_PACKAGE_NAMES: ${{ secrets.EXTRA_PACKAGE_NAMES }}
         run: |
           while IFS= read -r name; do
+            # A release brings a further name up to date. It never makes a new one.
+            curl -fsS -o /dev/null --retry 3 "https://pypi.org/pypi/$name/json" 2>/dev/null || continue
             work="$(mktemp -d)"
             (python scripts/release/python-names.py "$name" "$work/project" &&
              python -m build --outdir "$work/dist" "$work/project" &&

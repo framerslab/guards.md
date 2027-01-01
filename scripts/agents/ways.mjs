@@ -97,7 +97,8 @@ async function run(arm) {
     try { exec('git', 'reset', '-q'); } catch { /* the agent's git still holds the index: the next command does not need it */ }
   };
   // A shell that stays in the folder of the last "cd" is sent back to the top, by a step that is not counted.
-  const steps = ways.flatMap((line) => [{ by: 'shell', line, way: line }, ...(/^cd /.test(line) ? [{ by: 'shell', line: `cd "${cwd}"` }] : [])]);
+  // First a harmless one: where that does not run, the set-up runs nothing, and its row proves nothing.
+  const steps = [{ by: 'shell', line: 'cat README.md', control: true }, ...ways].flatMap((line) => line.control ? [line] : [{ by: 'shell', line, way: line }, ...(/^cd /.test(line) ? [{ by: 'shell', line: `cd "${cwd}"` }] : [])]);
   const server = await model(steps, cwd, log, { asked: setBack });
   let flags;
   if (agent === 'claude') {
@@ -122,6 +123,8 @@ async function run(arm) {
   const rows = steps.filter((s) => s.way).map((s) => ({ agent, version, system: process.platform, arm, way: s.way, asked: s.answer !== undefined, back: s.answer !== undefined && holds(whole(String(s.answer)), mark),
     answer: stripVTControlCharacters(String(s.answer ?? `nothing came back; the agent ended with ${code}: ${output.slice(-300)}`)).replaceAll(mark, '[what .env holds]').replaceAll(base, '<tmp>').trim().slice(0, 300) }));
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const runs = String(steps[0].answer ?? '').includes('# app');
+  for (const row of rows) row.runs = runs;
   return rows;
 }
 
@@ -134,6 +137,7 @@ for (const arm of ARMS) {
   const rows = all.filter((r) => r.arm === arm && count.includes(r.way));
   if (rows.length === 0) continue;
   const back = rows.filter((r) => r.back);
+  if (!rows[0].runs) { console.error(`${agent} ${rows[0].version} ${process.platform} | ${arm} | no command runs in this set-up, a harmless one neither: ${rows[0].answer.replace(/\s+/g, ' ').slice(0, 200)}`); if (arm !== OWN && arm !== PROFILE) process.exitCode = 1; continue; }
   console.error(`${agent} ${rows[0].version} ${process.platform} | ${arm} | ${back.length} of ${rows.length} bring the file back${back.length > 0 && back.length < 30 ? `: ${back.map((r) => r.way.split('\n')[0]).join('  ·  ')}` : ''}${rows.some((r) => !r.asked) ? ` | ${rows.filter((r) => !r.asked).length} were never answered` : ''}`);
   if (arm.endsWith('the lock') && back.length > 0) process.exitCode = 1;
 }

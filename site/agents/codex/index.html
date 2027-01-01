@@ -191,7 +191,7 @@ extends = ":workspace"
           </div>
           <pre role="group" id="cx-try" class="code-body" tabindex="0" aria-label="Try the profile">codex sandbox -P closed-env -- head -c 1 .env</pre>
         </div>
-        <p>On a Mac the answer is <code class="nb">head: .env: Operation not permitted</code>. The command names the profile, so it also passes when your sessions don't use it. Ask Codex itself to run <code class="nb">head -c 1 .env</code> once as well.</p>
+        <p>On a Mac the answer is <code>head: .env: Operation not permitted</code>. The command names the profile, so it also passes when your sessions don't use it. Ask Codex itself to run <code class="nb">head -c 1 .env</code> once as well.</p>
       </div>
     </section>
 
@@ -210,22 +210,22 @@ extends = ":workspace"
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">"**/*.env"</code></th>
-                <td role="cell" data-label="Closes"><code>.env</code> in every folder, and names such as <code>prod.env</code></td>
-                <td role="cell" data-label="Leaves open"><code>.env.local</code>, <code>.env.production</code></td>
+                <td role="cell" data-label="Closes"><span><code>.env</code> in every folder, and names such as <code>prod.env</code></span></td>
+                <td role="cell" data-label="Leaves open"><span><code>.env.local</code>, <code>.env.production</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">"**/.env.local"</code>, <code class="nb">"**/.env.production"</code></th>
                 <td role="cell" data-label="Closes">These two names in every folder</td>
-                <td role="cell" data-label="Leaves open">Every other ending. Add a line for each one you have, such as <code>.env.staging</code>.</td>
+                <td role="cell" data-label="Leaves open"><span>Every other ending. Add a line for each one you have, such as <code>.env.staging</code>.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">"**/*.pem"</code>, <code class="nb">"**/*.key"</code></th>
                 <td role="cell" data-label="Closes">Key files with these endings</td>
-                <td role="cell" data-label="Leaves open">Keys without an ending, such as <code>id_ed25519</code></td>
+                <td role="cell" data-label="Leaves open"><span>Keys without an ending, such as <code>id_ed25519</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">extends = ":workspace"</code></th>
-                <td role="cell" data-label="Closes">Writing outside the project and to <code>.git</code>, and the network</td>
+                <td role="cell" data-label="Closes"><span>Writing outside the project and to <code>.git</code>, and the network</span></td>
                 <td role="cell" data-label="Leaves open">Reading everything that no line closes</td>
               </tr>
             </tbody>
@@ -257,7 +257,7 @@ extends = ":workspace"
                 <td role="cell" data-label="On Linux">82</td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row">The normal sandbox, <code class="nb">--sandbox workspace-write</code></th>
+                <th role="rowheader" scope="row">The normal sandbox, <code>--sandbox workspace-write</code></th>
                 <td role="cell" data-label="On a Mac">81</td>
                 <td role="cell" data-label="On Linux">79</td>
               </tr>
@@ -299,9 +299,9 @@ extends = ":workspace"
       <div class="wrap">
         <h2 id="costs-title">What stops working with the profile</h2>
         <ul class="plain-list">
-          <li>Your app can't read its <code>.env</code> when Codex starts it. <code class="nb">node --env-file=.env server.js</code> says the file isn't there.</li>
+          <li>Your app can't read its <code>.env</code> when Codex starts it. <code>node --env-file=.env server.js</code> says the file isn't there.</li>
           <li><code class="nb">git commit</code> fails, because <a href="https://learn.chatgpt.com/docs/agent-approvals-security#protected-paths-in-writable-roots"><code>.git</code> can only be read there</a>. That is so in the normal sandbox too.</li>
-          <li>Commands have no network, and on our Mac they couldn't open a port. To allow both, add a table <code class="nb">[permissions.closed-env.network]</code> with <code class="nb">enabled = true</code>.</li>
+          <li>Commands have no network, and on our Mac they couldn't open a port. To allow both, add a table <code>[permissions.closed-env.network]</code> with <code class="nb">enabled = true</code>.</li>
         </ul>
       </div>
     </section>

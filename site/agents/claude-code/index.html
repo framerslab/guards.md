@@ -172,23 +172,23 @@
             <button type="button" class="bar-btn" data-copy-target="#cc-settings" aria-label="Copy: .claude/settings.json">Copy</button>
           </div>
           <pre role="group" id="cc-settings" class="code-body" tabindex="0" aria-label=".claude/settings.json">{
-  "permissions": {
-    "deny": [
-      "Read(**/.env)",
-      "Read(**/.env.*)",
-      "Read(!.env.example)",
-      "Read(**/*.pem)",
-      "Read(**/*.key)"
-    ]
-  },
+  "permissions": { "deny": [
+    "Read(**/.env)",
+    "Read(**/.env.*)",
+    "Read(!.env.example)",
+    "Read(**/*.pem)",
+    "Read(**/*.key)"
+  ] },
   "sandbox": {
     "enabled": true,
     "allowUnsandboxedCommands": false,
-    "filesystem": { "allowRead": ["./.env.example"] }
+    "filesystem": { "allowRead": [
+      "./.env.example"
+    ] }
   }
 }</pre>
         </div>
-        <p>We ran this on a Mac with Claude Code 2.1.358. On Linux and WSL2 the sandbox <a href="https://code.claude.com/docs/en/sandbox-setup">needs bubblewrap and socat</a>. Without them your commands run outside it, unless you also set <code class="nb">"failIfUnavailable": true</code>. On Windows itself there is no such sandbox, so the <code class="nb">sandbox</code> part does nothing there.</p>
+        <p>We ran this on a Mac with Claude Code 2.1.358. On Linux and WSL2 the sandbox <a href="https://code.claude.com/docs/en/sandbox-setup">needs bubblewrap and socat</a>. Without them your commands run outside it, unless you also set <code>"failIfUnavailable": true</code>. On Windows itself there is no such sandbox, so the <code class="nb">sandbox</code> part does nothing there.</p>
         <div class="table-scroll" role="region" aria-label="What each line of the settings does">
           <table role="table" class="ruled-table stack-table">
             <thead role="rowgroup">
@@ -201,18 +201,18 @@
             <tbody role="rowgroup">
               <tr role="row">
                 <th role="rowheader" scope="row">The <code class="nb">Read</code> rules</th>
-                <td role="cell" data-label="What it does">Close the files to Claude's file tools and to commands it recognises, such as <code>cat .env</code>. The sandbox <a href="https://code.claude.com/docs/en/sandbox-reference#permission-rules">takes its list from them</a>.</td>
+                <td role="cell" data-label="What it does"><span>Close the files to Claude's file tools and to commands it recognises, such as <code>cat .env</code>. The sandbox <a href="https://code.claude.com/docs/en/sandbox-reference#permission-rules">takes its list from them</a>.</span></td>
                 <td role="cell" data-label="Without it">Everything is open.</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><code>**/</code> in a rule</th>
                 <td role="cell" data-label="What it does">Covers every folder of the project.</td>
-                <td role="cell" data-label="Without it">With <code class="nb">Read(.env)</code> the sandbox closed the top <code>.env</code> only, and <code class="nb">cat */.env</code> printed the one in <code>src</code>.</td>
+                <td role="cell" data-label="Without it"><span>With <code class="nb">Read(.env)</code> the sandbox closed the top <code>.env</code> only, and <code class="nb">cat */.env</code> printed the one in <code>src</code>.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">enabled</code></th>
                 <td role="cell" data-label="What it does">Turns the sandbox on. The operating system then refuses the same files to every command, and to every script that a command starts.</td>
-                <td role="cell" data-label="Without it">A script with <code>cat .env</code> in it prints the file.</td>
+                <td role="cell" data-label="Without it"><span>A script with <code>cat .env</code> in it prints the file.</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><code class="nb">allowUnsandboxedCommands</code></th>
@@ -227,7 +227,7 @@
             </tbody>
           </table>
         </div>
-        <p>For all your projects at once, use <code>~/.claude/settings.json</code>. Paths under <code class="nb">sandbox</code> <a href="https://code.claude.com/docs/en/settings-reference#sandbox-path-prefixes">count from <code>~/.claude</code> there</a>, so leave the <code class="nb">filesystem</code> line out. Commands then can't read <code>.env.example</code> either.</p>
+        <p>For all your projects at once, use <code>~/.claude/settings.json</code>. Paths under <code class="nb">sandbox</code> <a href="https://code.claude.com/docs/en/settings-reference#sandbox-path-prefixes">count from <code>~/.claude</code> there</a>, so leave the <code class="nb">filesystem</code> part out. Commands then can't read <code>.env.example</code> either.</p>
       </div>
     </section>
 
@@ -343,8 +343,8 @@
     <section id="app" class="doc-section" aria-labelledby="app-title">
       <div class="wrap">
         <h2 id="app-title">When your app needs its own .env</h2>
-        <p>The sandbox refuses <code>.env</code> to your app as well. When Claude starts it with <code class="nb">npm start</code> or <code class="nb">node --env-file=.env server.js</code>, the app doesn't find the file. On a Mac it can't open a port either, until you <a href="https://code.claude.com/docs/en/settings-reference#sandbox-network-allowlocalbinding">allow that</a>.</p>
-        <p>You can name a command that may run outside the sandbox, with <code class="nb">"excludedCommands": ["npm run dev"]</code> under <code class="nb">sandbox</code>. That command can then read everything, and Claude <a href="https://code.claude.com/docs/en/sandbox-setup">can change the script first</a>.</p>
+        <p>The sandbox refuses <code>.env</code> to your app as well. When Claude starts it with <code class="nb">npm start</code> or <code>node --env-file=.env server.js</code>, the app doesn't find the file. On a Mac it can't open a port either, until you <a href="https://code.claude.com/docs/en/settings-reference#sandbox-network-allowlocalbinding">allow that</a>.</p>
+        <p>You can name a command that may run outside the sandbox, with <code>"excludedCommands": ["npm run dev"]</code> under <code class="nb">sandbox</code>. That command can then read everything, and Claude <a href="https://code.claude.com/docs/en/sandbox-setup">can change the script first</a>.</p>
         <p>The other way is a check that reads each command before it runs. It keeps the list in a file of its own, for Claude Code and for other agents:</p>
         <div class="code-frame">
           <div class="code-head">
@@ -355,7 +355,7 @@
         </div>
         <ul class="plain-list">
           <li>It writes deny rules for the same files, and a hook that runs before every command and every file tool.</li>
-          <li><code class="nb">npm start</code> and <code class="nb">node --env-file=.env server.js</code> run. <code class="nb">cat .env</code>, a <code class="nb">grep -r</code> that would show a line of it, and a one-line program that opens it are refused.</li>
+          <li><code class="nb">npm start</code> and <code>node --env-file=.env server.js</code> run. <code class="nb">cat .env</code>, a <code class="nb">grep -r</code> that would show a line of it, and a one-line program that opens it are refused.</li>
           <li>A script that Claude writes and then runs is not looked into. That is what the sandbox is good at, and the two work together.</li>
           <li>It works on Windows too.</li>
         </ul>

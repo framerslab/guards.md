@@ -105,7 +105,8 @@ function askExamples(scratch) {
   for (const { command, verdict } of list) {
     const input = JSON.stringify({ hook_event_name: 'PreToolUse', cwd: shop, tool_name: 'Bash', tool_input: { command } });
     const real = spawnSync(process.execPath, [check, '--agent', 'claude', '--event', 'pre'], { cwd: shop, encoding: 'utf8', env, input, timeout: 20_000 });
-    const installed = { verdict: { 0: 'through', 2: 'refused' }[real.status] ?? `exit ${real.status}`, said: real.stderr.trim() };
+    const question = /"permissionDecision":"ask"/.test(real.stdout) ? JSON.parse(real.stdout).permissionDecisionReason : '';
+    const installed = question ? { verdict: 'asks', said: question } : { verdict: { 0: 'through', 2: 'refused' }[real.status] ?? `exit ${real.status}`, said: real.stderr.trim() };
     const website = askWorker({ id: 7, command });
     const isSame = website.id === 7 && website.verdict === installed.verdict && website.said === installed.said;
     if (isSame) alike += 1;
@@ -139,7 +140,7 @@ async function askAsThePage() {
 
   workers[2].fails = true;
   const failed = await askTheCheck('cat .env');
-  const after = await askTheCheck('npm publish');
+  const after = await askTheCheck('npm test');
   is('a worker that fails gives no answer, and the next question starts a new one', failed.verdict === 'none' && after.verdict === 'through' && workers.length === 4, `${failed.verdict}, ${after.verdict}, ${workers.length} workers`);
 
   workers[3].fails = true;

@@ -259,12 +259,14 @@ function ask(runHookRuntime, disk, command, program) {
   }
   const said = run.stderr.trim();
   if (run.code === 2 && said) return { verdict: 'refused', said, asked };
+  if (run.code === 0 && /"permissionDecision":"ask"/.test(run.stdout)) return { verdict: 'asks', said: JSON.parse(run.stdout).permissionDecisionReason, asked };
   if (run.code === 0 && run.stdout === '') return { verdict: asked.length > 0 || run.looked ? 'depends' : 'through', said: '', asked };
   return { verdict: 'none', said: '', asked, failed };
 }
 
 // What the check says of a command:
 //   refused  and `said` holds its own words
+//   asks     a person has to say yes first, and `said` is the question
 //   through  it lets the command through
 //   depends  on what git or another program says of the project, or on what a closed file holds, which nobody can know here
 //   none     it failed, and `failed` is the error

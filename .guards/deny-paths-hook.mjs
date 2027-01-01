@@ -4711,9 +4711,10 @@ function runHookRuntime(deps) {
       for (const { pat, re } of tests) {
         if (!fits(re, rel)) continue;
         const soft = eff.mode === 'dry-run' ? 'dry-run' : '';
-        // What an agent wants of an env file is mostly what its settings are called, and those it may have.
+        // What an agent wants of an env file is mostly what its settings are called, and those it may have. Said only of a file that is
+        // there: a name out of a git revision or an address is no folder to look in.
         const at = rel.slice(0, Math.max(0, rel.lastIndexOf('/')));
-        const names = !isMutating && inside && /^\.env(?:\.[\w.-]+)?$/i.test(rel.slice(rel.lastIndexOf('/') + 1))
+        const names = !isMutating && inside && /^\.env(?:\.[\w.-]+)?$/i.test(rel.slice(rel.lastIndexOf('/') + 1)) && isFile(file)
           ? `. The names of its settings, without the values: npx guards-md names${at ? ` ${/^[\w@%+=:,./-]+$/.test(at) ? at : JSON.stringify(at)} (from the top folder of the project)` : ''}`
           : '';
         if (!soft) emitProtocolDeny(`GUARDS.md deny_paths blocked ${toolName} on "${rel}" (matched "${pat}")${names}`);

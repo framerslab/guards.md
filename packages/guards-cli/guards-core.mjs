@@ -2926,7 +2926,7 @@ const MUTATING_TOOL_HINT_RE = /^(?:Edit|MultiEdit|Write|NotebookEdit|edit|write|
 
 // Which files a tool call names. A tool may call its arguments anything, so the names are compared without case, `_` and `-`.
 // What a field with such a name holds is text: to write, to look for, to say. It is never the name of a file.
-const TEXT_FIELD_RE = /^(?:body|title|subject|summary|header|caption|notes?|reason|question|answer|q|search|instructions?|comment|glob|includes?|needle|repl|replacement|keywords?|terms?|phrase|code|old|new|\w*(?:exclude|ignore|skip|omit)\w*)$|(?:contents?|text|string|str|messages?|query|pattern|regexp?|prompt|description)$/;
+const TEXT_FIELD_RE = /^(?:body|title|subject|summary|header|caption|notes?|reason|question|answer|q|search|instructions?|comment|glob|includes?|needle|repl|replacement|keywords?|terms?|phrase|code|old|new|\w*(?:exclude|ignore|skip|omit)\w*)$|(?:contents?|text|string|str|messages?|query|pattern|regexp?|prompt|description|ext|extensions?|globs?|filters?|terms?|selector|thoughts?|observations?)$|^filetypes?$/;
 // What a field with such a name holds is a file, a folder or an address.
 const FILE_FIELD_RE = /^(?:path|file)|(?:paths?|files?|filenames?|dirs?|directory|directories|folders?|uris?|urls?|href|location)$|^(?:sources?|src|targets?|destinations?|dest|dst)$/;
 // These count inside a list of files, { files: [{ name: '.env' }] }, or when the tool works on files and a file of that name is there.
@@ -2989,6 +2989,27 @@ export function pathSpellings(raw) {
   return Array.from(found);
 }
 
+// .en{v,x} names two files, and .en{v..x} three. The three signs stand for { , } that are not in quotes.
+const BRACE = { '{': '\uE000', ',': '\uE001', '}': '\uE002' };
+function eachOfBraces(word) {
+  let room = 1000;
+  const each = (one) => {
+    const held = room > 0 && /\uE000([^\uE000\uE002]*)\uE002/.exec(one);
+    if (!held) return [one.replaceAll(BRACE['{'], '{').replaceAll(BRACE[','], ',').replaceAll(BRACE['}'], '}')];
+    const range = /^(.)\.\.(.)$/.exec(held[1]);
+    const from = range && range[1].charCodeAt(0);
+    const choices = range ? Array.from({ length: Math.abs(range[2].charCodeAt(0) - from) + 1 }, (_, i) => String.fromCharCode(from + (range[2] > range[1] ? i : -i))).slice(0, 100) : held[1].split(BRACE[',']);
+    room -= choices.length;
+    return choices.flatMap((choice) => each(one.slice(0, held.index) + choice + one.slice(held.index + held[0].length)));
+  };
+  return word.includes(BRACE['{']) ? each(word) : [word];
+}
+
+// What $'...' holds: \x2e and \056 are a full stop.
+function withoutEscapes(text) {
+  return text.replace(/\\(?:x([0-9a-f]{1,2})|u([0-9a-f]{1,4})|([0-7]{1,3})|([^]))/gi, (_all, hex, wide, octal, sign) => (sign ? { n: '\n', t: '\t', r: '\r' }[sign] ?? sign : String.fromCharCode(parseInt(hex ?? wide ?? octal, octal ? 8 : 16))));
+}
+
 // The words of a command as a shell would take them apart, one list for each command in it. What stands behind < or > is kept by itself.
 function shellCommands(text, keepBackslash) {
   const commands = [];
@@ -2996,10 +3017,12 @@ function shellCommands(text, keepBackslash) {
   let word = null;
   let quote = '';
   let toFile = false;
+  let braces = 0;
   const end = () => {
-    if (word !== null) words.push({ word, toFile });
+    if (word !== null) for (const one of eachOfBraces(word)) words.push({ word: one, toFile });
     if (word !== null) toFile = false;
     word = null;
+    braces = 0;
   };
   const endCommand = () => {
     end();
@@ -3013,6 +3036,10 @@ function shellCommands(text, keepBackslash) {
       if (ch === quote) quote = '';
       else if (ch === '\\' && quote === '"' && !keepBackslash && /["\\$`]/.test(text[i + 1] || '')) word += text[i += 1];
       else word += ch;
+    } else if (ch === '$' && /["']/.test(text[i + 1] || '')) { // $'...' and $"..." are quotes too
+      const held = /^\$'((?:[^'\\]|\\[^])*)'/.exec(text.slice(i, i + 4096));
+      word = (word ?? '') + (held ? withoutEscapes(held[1]) : '');
+      if (held) i += held[0].length - 1;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       word ??= '';
@@ -3022,7 +3049,13 @@ function shellCommands(text, keepBackslash) {
     } else if (ch === '#' && word === null) {
       while (i + 1 < text.length && text[i + 1] !== '\n') i += 1;
     } else if (ch === ' ' || ch === '\t' || ch === '\r') end();
-    else if (/[\n;|&()`{}]/.test(ch)) {
+    else if (ch === '{' && /,|\.\./.exec(/^\{(?:[^\s{};|&()<>]|\{[^\s{};|&()<>]*\})*\}/.exec(text.slice(i, i + 1024))?.[0] || '')) {
+      word = (word ?? '') + BRACE[ch];
+      braces += 1;
+    } else if (braces > 0 && /[,}]/.test(ch)) {
+      word += BRACE[ch];
+      if (ch === '}') braces -= 1;
+    } else if (/[\n;|&()`{}]/.test(ch)) {
       if (ch === '&' && /[<>]/.test(text[i - 1] || '')) continue; // 2>&1
       if (/[{}]/.test(ch)) end();
       else endCommand();
@@ -3035,11 +3068,25 @@ function shellCommands(text, keepBackslash) {
   return commands;
 }
 
+// An option of these programs that says what is left out or what is written somewhere. Its value is a name or a text, no file that is opened.
+const LEFT_OUT_RE = /^(?:(?:g?tar|bsdtar|rsync|[efrz]?grep|ag|ack|du|tree|diff|git|zip|fd|eslint|prettier|cloc|ctags) --?(?:exclude(?:-dir)?|ignore(?:-dir|-pattern|-glob)?)|tree -I|fd -E|diff -x|(?:gh|glab|hub|tea|git|svn|hg) --(?:body|title|message|subject|description|notes|search|grep|author)|gh -[bt]|(?:git|svn|hg) commit (?:-[a-z]*m|--message))$/;
+// These take a whole command as one word.
+const RUNS_TEXT_RE = /^(?:watch|ssh|su|doas|tmux|screen|script|parallel|nodemon|concurrently|entr|flock)$/;
+const SMALL_PROGRAM_RE = /^(?:[gmn]?awk|python[\d.]*|node|deno|bun|ruby|perl|php|osascript)$/;
+const quotedIn = (program) => Array.from(program.matchAll(/"([^"\s]{1,1024})"|'([^'\s]{1,1024})'/g), (held) => held[1] ?? held[2]);
+
 // The words of a command that can be a file: not what echo prints, what grep looks for or what sed puts in the place of something.
-function commandFiles(text, found = [], depth = 0) {
-  // What is written with <<EOF is text, except when a shell reads it.
-  const shown = text.replace(/^([^\n]*)<<-?[ \t]*(["']?)(\w+)\2([^\n]*)\n[^]*?\n[ \t]*\3[ \t]*(?=\n|$)/gm, (all, before, _quote, _word, after) => (/(?:^|[\s;|&/])(?:(?:ba|z|da|k)?sh|xargs)\b/.test(`${before} ${after}`) ? all : `${before} ${after}`));
+// `isHandedOn`: another command gets what this one finds.
+function commandFiles(text, found = [], depth = 0, isHandedOn = false) {
+  // What is written with <<EOF is text, except when a shell reads it, or a language whose programs name their files in quotes.
+  const shown = text.replace(/^([^\n]*)<<-?[ \t]*(["']?)(\w+)\2([^\n]*)\n([^]*?)\n[ \t]*\3[ \t]*(?=\n|$)/gm, (all, before, _quote, _word, after, held) => {
+    if (/(?:^|[\s;|&/])(?:(?:ba|z|da|k|s)?sh|xargs)\b/.test(`${before} ${after}`)) return all;
+    if (`${before} ${after}`.split(/[\s;|&]+/).some((word) => SMALL_PROGRAM_RE.test(word.replace(/^.*\//, '')))) for (const one of quotedIn(held)) found.push({ named: one, paths: pathSpellings(one), inCommand: true, pattern: false });
+    return `${before} ${after}`;
+  });
   const passesOn = /\bxargs\b|\|\s*(?:ba|z|da|k)?sh\b/.test(shown); // what echo prints is then read as a command
+  // find only shows names, unless it runs something itself or anything but these gets the names.
+  isHandedOn ||= /\$\(|`|<\(|\s-(?:exec|ok|delete|fprint)|(?<!\|)\|(?!\||&?\s*(?:head|tail|sort|uniq|wc|[ef]?grep|nl|cut|column|less|more)\b)/.test(shown);
   for (const keepBackslash of shown.includes('\\') ? [false, true] : [false]) {
     let folder = '';
     for (const words of shellCommands(shown, keepBackslash)) {
@@ -3047,25 +3094,30 @@ function commandFiles(text, found = [], depth = 0) {
       while (at < words.length && (/^\w+=/.test(words[at].word) || /^(?:sudo|env|time|nohup|command|exec|then|do|else|if|while|!)$/.test(words[at].word))) at += 1;
       const name = (words[at]?.word || '').replace(/^.*[\\/]/, '').toLowerCase();
       const sub = name === 'git' ? words[at + 1]?.word : '';
+      const optionsEnd = words.findIndex(({ word }, i) => i > at && word === '--');
+      const isText = (option, i) => (optionsEnd < 0 || i < optionsEnd) && (LEFT_OUT_RE.test(`${name} ${option}`) || LEFT_OUT_RE.test(`${name} ${words[at + 1]?.word} ${option}`));
       const says = (name === 'echo' || name === 'printf') && !passesOn;
       let looksFor = /^(?:[efrz]?grep|rg|ag|ack|jq|yq)$/.test(name) || sub === 'grep';
       if (looksFor && words.some(({ word }) => /^(?:-[a-z]*[ef]|--(?:regexp|file|files|from-file))(?:=|$)/.test(word))) looksFor = false;
       words.forEach(({ word, toFile }, i) => {
-        if (word === '' || i < at && !/^\w+=/.test(word)) return;
-        const before = words[i - 1]?.word || '';
-        for (const inner of word.matchAll(/\$\(([^]*?)\)|`([^`]*)`/g)) if (depth < 4) commandFiles(inner[1] ?? inner[2], found, depth + 1);
-        if (/\s/.test(word) && depth < 4 && (SHELL_NAME_RE.test(name) || /^(?:-[a-z]*c|--?command|\/c)$/i.test(before) && !/^(?:git|grep|rg)$/.test(name))) commandFiles(word, found, depth + 1);
-        if (i > at && /^(?:[gmn]?awk|python[\d.]*|node|deno|bun|ruby|perl|php|osascript)$/.test(name)) { // a small program names its file in quotes
-          for (const held of word.matchAll(/"([^"\s]{1,1024})"|'([^'\s]{1,1024})'/g)) found.push({ named: held[1] ?? held[2], paths: pathSpellings(held[1] ?? held[2]), inCommand: true, pattern: false });
+        if (i < at && !/^\w+=/.test(word)) return;
+        if (word === '') { // grep "" .env shows every line: the empty word is what it looks for
+          if (i > at && !toFile && !(sub && i === at + 1)) looksFor = false;
+          return;
         }
+        const before = words[i - 1]?.word || '';
+        for (const inner of word.matchAll(/\$\(([^]*?)\)|`([^`]*)`/g)) if (depth < 4) commandFiles(inner[1] ?? inner[2], found, depth + 1, true);
+        if (/\s/.test(word) && depth < 4 && (SHELL_NAME_RE.test(name) || RUNS_TEXT_RE.test(name) || /^(?:-[a-z]*c|--?command|\/c)$/i.test(before) && !/^(?:git|grep|rg)$/.test(name))) commandFiles(word, found, depth + 1, isHandedOn);
+        if (i > at && SMALL_PROGRAM_RE.test(name)) for (const one of quotedIn(word)) found.push({ named: one, paths: pathSpellings(one), inCommand: true, pattern: false });
         if (!toFile && i > at) {
-          if (says) return;
+          if (says || isText(before, i - 1) || isText(word.replace(/=[^]*$/, ''), i)) return;
+          if (/^(?:find|-.*)$/.test(name) && !isHandedOn && /^-i?(?:name|path|wholename|lname|regex)$/.test(before)) return;
+          if (looksFor && /^-[ABCm]$/.test(before)) return; // a number of lines
           if (looksFor && !word.startsWith('-') && !(sub && i === at + 1)) {
             looksFor = false;
             return;
           }
           if (/^(?:sed|perl)$/.test(name) && /^(?:\d+|\$)?[sy]([^\w\s\\])[^]*\1/.test(word)) return;
-          if (sub === 'commit' && /^(?:-[a-z]*m|--message)$/.test(before)) return;
         }
         const bare = word.replace(/^--?[\w-]+=|^\w+=/, '');
         const paths = [word, ...(bare !== word ? [bare] : []), ...(/^-[a-zA-Z]\S/.test(word) ? [word.slice(2)] : [])].flatMap(pathSpellings);

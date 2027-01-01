@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // test-lock.mjs: what `guards-md lock` writes, where it must write nothing, and that `lock --off` puts everything back. Each
 // case has a home folder of its own. scripts/agents/lock.mjs starts the real programs; this one needs Node and git alone.
+import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

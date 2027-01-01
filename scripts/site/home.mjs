@@ -3,6 +3,7 @@
 //
 //   node scripts/site/home.mjs           write them
 //   node scripts/site/home.mjs --check   change nothing, exit 1 when the page or a program says something else (CI)
+import '../own-git.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

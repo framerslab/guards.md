@@ -17,7 +17,7 @@ function check(tool, args) {
 }
 
 // OpenCode 1 (1.18.29 and newer) calls server(), OpenCode 2 calls setup().
-export default {
+const plugin = {
   id: 'guards-md',
   async server() {
     return { 'tool.execute.before': async (input, output) => check(input.tool, output.args) };
@@ -26,3 +26,4 @@ export default {
     await ctx.tool.hook('execute.before', (event) => check(event.tool, event.input));
   },
 };
+export default plugin;

@@ -1,6 +1,7 @@
 // Opens a project with our hook in the ChatGPT desktop app, on a hosted Mac and without an account, and takes pictures of
 // what the app asks. The app's engine is pointed at the scripted model, so it needs no sign-in.
 // Usage: node scripts/agents/app-window.mjs /path/to/ChatGPT.app <folder for the pictures>
+import '../own-git.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

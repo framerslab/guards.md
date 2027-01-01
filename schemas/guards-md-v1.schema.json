@@ -1,10 +1,12 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://www.guards.md/schemas/guards-md-v1.schema.json",
-  "title": "GUARDS.md 1.0 Policy Frontmatter",
-  "description": "Settings between the two --- lines of a GUARDS.md 1.0 file. Unknown keys are errors.",
+  "title": "GUARDS.md Policy Frontmatter, 1.0 and 1.1",
+  "description": "Settings between the two --- lines of a GUARDS.md file. Unknown keys are errors.",
   "type": "object",
-  "required": ["guards_spec"],
+  "required": [
+    "guards_spec"
+  ],
   "additionalProperties": false,
   "properties": {
     "$schema": {
@@ -13,8 +15,11 @@
       "description": "JSON Schema URI for editor validation."
     },
     "guards_spec": {
-      "const": "1.0",
-      "description": "Preserve the version as text before validation. The file accepts quoted or unquoted 1.0. Parsing it as a JSON number loses the distinction between 1, 1.0 and 1.00."
+      "description": "The version the file is written for. A file with `actions` needs \"1.1\". The file accepts the number with or without quotes; parse it as text, because a JSON number loses the distinction between 1, 1.0 and 1.00.",
+      "enum": [
+        "1.0",
+        "1.1"
+      ]
     },
     "issuer": {
       "type": "string",
@@ -33,13 +38,21 @@
     },
     "mode": {
       "type": "string",
-      "enum": ["enforce", "dry-run"],
+      "enum": [
+        "enforce",
+        "dry-run"
+      ],
       "default": "enforce",
       "description": "Enforcement mode across deterministic boundary checks."
     },
     "preset": {
       "type": "string",
-      "enum": ["coding-agent", "support-vault", "clinical-building-block", "custom"],
+      "enum": [
+        "coding-agent",
+        "support-vault",
+        "clinical-building-block",
+        "custom"
+      ],
       "default": "coding-agent",
       "description": "Optional starter profile preset."
     },
@@ -55,27 +68,54 @@
       "properties": {
         "input": {
           "type": "string",
-          "enum": ["off", "flag", "redact", "block"],
+          "enum": [
+            "off",
+            "flag",
+            "redact",
+            "block"
+          ],
           "description": "Action applied to user or outbound prompt input."
         },
         "tool_call": {
           "type": "string",
-          "enum": ["off", "flag", "block_secrets", "redact", "block"],
+          "enum": [
+            "off",
+            "flag",
+            "block_secrets",
+            "redact",
+            "block"
+          ],
           "description": "Action for text in tool arguments. Closed files stay closed even with off or flag."
         },
         "tool_output": {
           "type": "string",
-          "enum": ["off", "flag", "redact", "block"],
+          "enum": [
+            "off",
+            "flag",
+            "redact",
+            "block"
+          ],
           "description": "Action applied to tool execution results and MCP outputs."
         },
         "stream_output": {
           "type": "string",
-          "enum": ["off", "flag", "redact", "block"],
+          "enum": [
+            "off",
+            "flag",
+            "redact",
+            "block"
+          ],
           "description": "Action applied to streaming token and SSE deltas."
         },
         "memory_write": {
           "type": "string",
-          "enum": ["off", "flag", "redact", "verify_and_redact", "block"],
+          "enum": [
+            "off",
+            "flag",
+            "redact",
+            "verify_and_redact",
+            "block"
+          ],
           "default": "redact",
           "description": "What happens to text saved for later. Older files can use verify_and_redact."
         }
@@ -84,7 +124,15 @@
     "deny_paths": {
       "type": "array",
       "description": "Braces are invalid anywhere in a pattern. A matching folder closes everything inside it. End a pattern with / to match folders only. An empty list closes nothing.",
-      "default": [".env", ".env.*", "*.pem", "*.key", "*id_rsa*", "*id_ed25519*", "*id_ecdsa*"],
+      "default": [
+        ".env",
+        ".env.*",
+        "*.pem",
+        "*.key",
+        "*id_rsa*",
+        "*id_ed25519*",
+        "*id_ecdsa*"
+      ],
       "items": {
         "type": "string",
         "pattern": "^(?! *$)(?![!])(?!.*//)(?!\\.?/$)(?!\\.{1,2}$)(?!\\.\\./)(?!.*\\/\\.{1,2}(?:\\/|$))(?!.*(?:[^/]\\*\\*|\\*\\*[^/]))[^{}\\\\\\r\\n]+$"
@@ -102,8 +150,21 @@
         },
         "presets": {
           "type": "array",
-          "items": { "type": "string", "enum": ["secrets", "pii", "financial", "clinical"] },
-          "default": ["secrets", "pii", "financial", "clinical"],
+          "items": {
+            "type": "string",
+            "enum": [
+              "secrets",
+              "pii",
+              "financial",
+              "clinical"
+            ]
+          },
+          "default": [
+            "secrets",
+            "pii",
+            "financial",
+            "clinical"
+          ],
           "description": "Active detector presets from the 36 built-in Tier-0 categories."
         },
         "categories": {
@@ -154,7 +215,13 @@
         },
         "style": {
           "type": "string",
-          "enum": ["placeholder", "indexed-placeholder", "mask", "hash", "category-tag"],
+          "enum": [
+            "placeholder",
+            "indexed-placeholder",
+            "mask",
+            "hash",
+            "category-tag"
+          ],
           "default": "placeholder",
           "description": "Redaction replacement token formatting style."
         },
@@ -193,22 +260,37 @@
           "type": "object",
           "propertyNames": {
             "pattern": "[^ ]",
-            "not": { "enum": ["__proto__", "constructor", "prototype"] }
+            "not": {
+              "enum": [
+                "__proto__",
+                "constructor",
+                "prototype"
+              ]
+            }
           },
           "description": "Explicit mapping of tool names to argument keys allowed to receive de-tokenized PII.",
           "additionalProperties": {
             "type": "array",
-            "items": { "type": "string", "pattern": "[^ ]" }
+            "items": {
+              "type": "string",
+              "pattern": "[^ ]"
+            }
           }
         },
         "allowlist": {
           "type": "array",
-          "items": { "type": "string", "pattern": "[^ ]" },
+          "items": {
+            "type": "string",
+            "pattern": "[^ ]"
+          },
           "description": "Exact literal values exempted from redaction."
         },
         "denylist": {
           "type": "array",
-          "items": { "type": "string", "pattern": "[^ ]" },
+          "items": {
+            "type": "string",
+            "pattern": "[^ ]"
+          },
           "description": "Custom literal substrings or prefix tokens matched as CUSTOM_DENYLIST."
         }
       }
@@ -218,19 +300,45 @@
       "description": "Older name for redaction. Its deny_paths list adds to the list at the top.",
       "additionalProperties": false,
       "properties": {
-        "deny_paths": { "$ref": "#/properties/deny_paths" },
-        "enabled": { "$ref": "#/properties/redaction/properties/enabled" },
-        "presets": { "$ref": "#/properties/redaction/properties/presets" },
-        "categories": { "$ref": "#/properties/redaction/properties/categories" },
-        "style": { "$ref": "#/properties/redaction/properties/style" },
-        "code_diff_immunity": { "$ref": "#/properties/redaction/properties/code_diff_immunity" },
-        "holdback_chars": { "$ref": "#/properties/redaction/properties/holdback_chars" },
-        "max_token_chars": { "$ref": "#/properties/redaction/properties/max_token_chars" },
-        "max_block_chars": { "$ref": "#/properties/redaction/properties/max_block_chars" },
-        "vault_enabled": { "$ref": "#/properties/redaction/properties/vault_enabled" },
-        "vault_allow_tools": { "$ref": "#/properties/redaction/properties/vault_allow_tools" },
-        "allowlist": { "$ref": "#/properties/redaction/properties/allowlist" },
-        "denylist": { "$ref": "#/properties/redaction/properties/denylist" }
+        "deny_paths": {
+          "$ref": "#/properties/deny_paths"
+        },
+        "enabled": {
+          "$ref": "#/properties/redaction/properties/enabled"
+        },
+        "presets": {
+          "$ref": "#/properties/redaction/properties/presets"
+        },
+        "categories": {
+          "$ref": "#/properties/redaction/properties/categories"
+        },
+        "style": {
+          "$ref": "#/properties/redaction/properties/style"
+        },
+        "code_diff_immunity": {
+          "$ref": "#/properties/redaction/properties/code_diff_immunity"
+        },
+        "holdback_chars": {
+          "$ref": "#/properties/redaction/properties/holdback_chars"
+        },
+        "max_token_chars": {
+          "$ref": "#/properties/redaction/properties/max_token_chars"
+        },
+        "max_block_chars": {
+          "$ref": "#/properties/redaction/properties/max_block_chars"
+        },
+        "vault_enabled": {
+          "$ref": "#/properties/redaction/properties/vault_enabled"
+        },
+        "vault_allow_tools": {
+          "$ref": "#/properties/redaction/properties/vault_allow_tools"
+        },
+        "allowlist": {
+          "$ref": "#/properties/redaction/properties/allowlist"
+        },
+        "denylist": {
+          "$ref": "#/properties/redaction/properties/denylist"
+        }
       }
     },
     "premise_guard": {
@@ -257,7 +365,10 @@
         },
         "revisions": {
           "type": "string",
-          "enum": ["allow", "deny"],
+          "enum": [
+            "allow",
+            "deny"
+          ],
           "default": "allow",
           "description": "Whether explicit user preference revisions are allowed."
         },
@@ -292,7 +403,10 @@
         },
         "revisions": {
           "type": "string",
-          "enum": ["allow", "deny"],
+          "enum": [
+            "allow",
+            "deny"
+          ],
           "default": "allow",
           "description": "Whether explicit present-tense user updates are allowed."
         },
@@ -302,12 +416,489 @@
           "description": "When true (default), verifier timeouts or errors withhold the memory write and let the turn continue; when false, abort the turn."
         }
       }
+    },
+    "actions": {
+      "type": "object",
+      "description": "What an agent may not do (deny), or only after a person's yes (ask). Needs guards_spec \"1.1\".",
+      "properties": {
+        "publish_package": {
+          "oneOf": [
+            {
+              "enum": [
+                "ask",
+                "deny"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "commands": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for commands. * stands for any text, ? for one character"
+                },
+                "tools": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for the names of tools, such as mcp__shop__*"
+                }
+              }
+            }
+          ]
+        },
+        "push_code": {
+          "oneOf": [
+            {
+              "enum": [
+                "ask",
+                "deny"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "commands": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for commands. * stands for any text, ? for one character"
+                },
+                "tools": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for the names of tools, such as mcp__shop__*"
+                }
+              }
+            }
+          ]
+        },
+        "deploy": {
+          "oneOf": [
+            {
+              "enum": [
+                "ask",
+                "deny"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "commands": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for commands. * stands for any text, ? for one character"
+                },
+                "tools": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for the names of tools, such as mcp__shop__*"
+                }
+              }
+            }
+          ]
+        },
+        "delete_data": {
+          "oneOf": [
+            {
+              "enum": [
+                "ask",
+                "deny"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "commands": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for commands. * stands for any text, ? for one character"
+                },
+                "tools": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for the names of tools, such as mcp__shop__*"
+                }
+              }
+            }
+          ]
+        },
+        "delete_files": {
+          "oneOf": [
+            {
+              "enum": [
+                "ask",
+                "deny"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "commands": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for commands. * stands for any text, ? for one character"
+                },
+                "tools": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for the names of tools, such as mcp__shop__*"
+                }
+              }
+            }
+          ]
+        },
+        "spend_money": {
+          "oneOf": [
+            {
+              "enum": [
+                "ask",
+                "deny"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "commands": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for commands. * stands for any text, ? for one character"
+                },
+                "tools": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for the names of tools, such as mcp__shop__*"
+                }
+              }
+            }
+          ]
+        },
+        "post_public": {
+          "oneOf": [
+            {
+              "enum": [
+                "ask",
+                "deny"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "commands": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for commands. * stands for any text, ? for one character"
+                },
+                "tools": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for the names of tools, such as mcp__shop__*"
+                }
+              }
+            }
+          ]
+        },
+        "send_email": {
+          "oneOf": [
+            {
+              "enum": [
+                "ask",
+                "deny"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "commands": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for commands. * stands for any text, ? for one character"
+                },
+                "tools": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for the names of tools, such as mcp__shop__*"
+                }
+              }
+            }
+          ]
+        },
+        "send_message": {
+          "oneOf": [
+            {
+              "enum": [
+                "ask",
+                "deny"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "decision"
+              ],
+              "properties": {
+                "decision": {
+                  "enum": [
+                    "ask",
+                    "deny"
+                  ]
+                },
+                "commands": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for commands. * stands for any text, ? for one character"
+                },
+                "tools": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "[^* ]"
+                  },
+                  "description": "Patterns for the names of tools, such as mcp__shop__*"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "patternProperties": {
+        "^(?!(?:publish_package|push_code|deploy|delete_data|delete_files|spend_money|post_public|send_email|send_message)$)[a-z][a-z0-9_]{0,63}$": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "decision"
+          ],
+          "properties": {
+            "decision": {
+              "enum": [
+                "ask",
+                "deny"
+              ]
+            },
+            "commands": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "[^* ]"
+              },
+              "description": "Patterns for commands. * stands for any text, ? for one character"
+            },
+            "tools": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "[^* ]"
+              },
+              "description": "Patterns for the names of tools, such as mcp__shop__*"
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "commands"
+              ],
+              "properties": {
+                "commands": {
+                  "minItems": 1
+                }
+              }
+            },
+            {
+              "required": [
+                "tools"
+              ],
+              "properties": {
+                "tools": {
+                  "minItems": 1
+                }
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   },
   "not": {
     "anyOf": [
-      { "required": ["premise_guard", "anti_gaslighting"] },
-      { "required": ["redaction", "pii_redaction"] }
+      {
+        "required": [
+          "premise_guard",
+          "anti_gaslighting"
+        ]
+      },
+      {
+        "required": [
+          "redaction",
+          "pii_redaction"
+        ]
+      }
     ]
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "actions"
+        ]
+      },
+      "then": {
+        "properties": {
+          "guards_spec": {
+            "const": "1.1"
+          }
+        }
+      }
+    }
+  ]
 }

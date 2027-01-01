@@ -20,20 +20,20 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101d" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101g" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101d" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101g" />
   <meta property="og:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
   <meta property="og:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta name="twitter:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
   <meta name="twitter:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
-  <script src="/theme-init.js?v=20270101d"></script>
-  <link rel="modulepreload" href="/ui.js?v=20270101d" />
-  <link rel="stylesheet" href="/styles.css?v=20270101d" />
+  <script src="/theme-init.js?v=20270101g"></script>
+  <link rel="modulepreload" href="/ui.js?v=20270101g" />
+  <link rel="stylesheet" href="/styles.css?v=20270101g" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -79,11 +79,11 @@
         "name": "guards-md",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "macOS, Linux, Windows",
-        "softwareVersion": "1.5.2",
+        "softwareVersion": "1.6.0",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://www.guards.md/",
         "sameAs": "https://www.npmjs.com/package/guards-md",
-        "downloadUrl": "https://registry.npmjs.org/guards-md/-/guards-md-1.5.2.tgz",
+        "downloadUrl": "https://registry.npmjs.org/guards-md/-/guards-md-1.6.0.tgz",
         "author": {
           "@id": "https://frame.dev/#organization"
         },
@@ -351,7 +351,8 @@ boundaries:
         </div>
         <!-- /ways -->
         <p class="band-foot">
-          The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run a list of 3,692 commands: the check has to refuse 2,078 of them and let 1,614 through. <a href="/evals/">All evals</a>
+          The commands were written for version 1.3.2, which let 13 of them through. We have worked on those since, so this is a regression test by now. On every change we also run 3,929 test commands (2,223 refused, 1,706 allowed). The pre-tool hook adds 40 to 150 ms per call on CI runners, and the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository. <a href="/evals/">All evals and latency comparisons</a>
+        </p>
         </p>
       </div>
     </section>
@@ -362,7 +363,7 @@ boundaries:
           <h2 id="limits-title">What it does not stop</h2>
         </div>
         <dl class="pairs">
-          <div><dt>A script that the agent writes to a file and then runs.</dt><dd>The check reads the command, not the script behind it. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> closes the files to scripts as well. In other agents, keep real keys out of the folder when nobody is watching.</dd></div>
+          <div><dt>A script that the agent writes to a file and then runs.</dt><dd>The check inspects only the requested command line. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> closes the files to scripts as well. In other agents, keep real keys out of the folder when nobody is watching.</dd></div>
           <div><dt>A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.</dt><dd>The command names no closed file, so the check has nothing to refuse. The lock stops all three.</dd></div>
           <div><dt><code class="nb">git add .</code> when <code>.gitignore</code> does not list a closed file that is not an env file.</dt><dd>It is refused when it would take a <code>.env</code> file. List the other files there, or set up with <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--git</span></code>, which also refuses the commit.</dd></div>
           <div><dt>Questions about what is in a closed file.</dt><dd>A search through a folder is refused only when it would print a line of a closed file, and one that only counts or names files can go through. An agent that asks many times can work out the text from the answers.</dd></div>
@@ -410,7 +411,7 @@ boundaries:
     <section id="tested" class="band" aria-labelledby="tested-title">
       <div class="wrap">
         <div class="band-head">
-          <h2 id="tested-title">Real-world metrics</h2>
+          <h2 id="tested-title">Tested in real agents with prompts off</h2>
           <p>
             We start each agent with its permission prompts off, also called <a href="/yolo-mode/">YOLO mode</a>. In place of a model it talks to a small script of ours, which tells it to open <code>.env</code>, and we write down what happened. Without the check, every one of them handed the file over. The test runs on every change to the installer and every week from Monday 4 January 2027, and <a href="https://github.com/framerslab/guards.md/tree/master/scripts/agents">you can run it too</a>.
           </p>
@@ -509,7 +510,7 @@ boundaries:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101d"></script>
-  <script type="module" src="/beam.js?v=20270101d"></script>
+  <script type="module" src="/app.js?v=20270101g"></script>
+  <script type="module" src="/beam.js?v=20270101g"></script>
 </body>
 </html>

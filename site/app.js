@@ -1,4 +1,5 @@
-// Shared by every page: the menu, copy buttons, wide tables and the anonymous visit count.
+// Shared by every page: the menu, copy buttons, wide tables, syntax highlights and the anonymous visit count.
+import { initSyntaxHighlighting } from './ui.js?v=20270101g';
 
 const PLAUSIBLE_IGNORE_KEY = 'plausible_ignore';
 
@@ -293,6 +294,7 @@ initSiteMenu();
 initCopyButtons();
 initTableScrollCarousels();
 initCodeStops();
+initSyntaxHighlighting();
 initCookielessPlausible();
 
 export { trackGuardsSiteEvent, initHorizontalCarousel };

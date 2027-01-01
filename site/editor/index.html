@@ -24,13 +24,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101d" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101g" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101d" />
-  <script src="/theme-init.js?v=20270101d"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101d" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101g" />
+  <script src="/theme-init.js?v=20270101g"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101g" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -166,10 +166,16 @@
             maxlength="4096"
             spellcheck="false"
             autocomplete="off"
-            placeholder="Describe your project"
+            placeholder="Describe your stack (e.g. Next.js app with Stripe, Postgres and AWS)"
           />
-          <button id="wb-compile-btn" type="submit" class="plain-btn">Write it</button>
+          <button id="wb-compile-btn" type="submit" class="plain-btn is-solid">Write it</button>
         </form>
+        <div class="wb-prompt-examples" role="group" aria-label="Example stacks">
+          <button type="button" class="plain-btn wb-chip-btn" data-prompt-example="Next.js app with Stripe, Postgres and AWS">Next.js + Stripe</button>
+          <button type="button" class="plain-btn wb-chip-btn" data-prompt-example="Python FastAPI service with Postgres and Docker">Python + Postgres</button>
+          <button type="button" class="plain-btn wb-chip-btn" data-prompt-example="Terraform, Kubernetes, AWS IAM and SSH keys">Terraform + K8s</button>
+          <button type="button" class="plain-btn wb-chip-btn" data-prompt-example="Healthcare FHIR API with patient records and SQLite">Healthcare API</button>
+        </div>
         <div role="status" aria-live="polite">
           <p id="wb-compiler-receipt" class="wb-receipt-line" hidden></p>
         </div>
@@ -486,6 +492,6 @@
     </div>
   </footer>
 
-  <script type="module" src="/editor/editor.js?v=20270101d"></script>
+  <script type="module" src="/editor/editor.js?v=20270101g"></script>
 </body>
 </html>

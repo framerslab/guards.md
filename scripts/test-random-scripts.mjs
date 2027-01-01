@@ -5,6 +5,7 @@
 //   node scripts/test-random-scripts.mjs             45 seconds, from script 1 on
 //   node scripts/test-random-scripts.mjs 300 5000    5 minutes, from script 5000 on
 //   node scripts/test-random-scripts.mjs only 5123   one script, with the answer of the check and of each shell
+import './own-git.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

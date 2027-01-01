@@ -1,4 +1,5 @@
 // Run the editor's own file picker and form handlers without a browser.
+import './own-git.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

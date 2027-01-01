@@ -226,7 +226,7 @@ What changed for such a file:
 
 ## 9. Changes
 
-Framers Lab, Inc. wrote GUARDS.md 1.0. Changes are proposed and decided in the open, as issues and pull requests in `github.com/framerslab/guards.md`. 1.0 is final, so that a file written today keeps its meaning: it changes only to correct a mistake in the text, and what is missing comes as 1.x. 1.1 added section 10 and the key `actions` on 1 January 2027, and changed nothing else. Once three independent programs follow it, Framers Lab will hand the specification to a neutral body.
+Framers Lab, Inc. authored GUARDS.md 1.0 and stewards the initial specification in public through issues and pull requests at `github.com/framerslab/guards.md`. Version 1.0 is frozen so files written today keep their exact meaning: 1.0 changes only to fix text errata, and additive capabilities ship as `1.x` alongside shared conformance fixtures (`1.1` added section 10 and the `actions` key on 1 January 2027, changing nothing else). Once at least three independent implementations pass the conformance suite, specification decisions move from single-steward review to multi-party governance across authorized maintainer organizations, and stewardship of the specification transfers to a neutral body.
 
 ---
 
@@ -257,7 +257,7 @@ actions:
 | `push_code` | Commits that reach a repository others work with: a push, a merged pull request | `git push`, `gh pr merge 5`, the tool `mcp__github__push_files` |
 | `deploy` | A change to what runs on a host, in a cluster or in the cloud, rolling it back or taking it down too | `vercel --prod`, `kubectl apply -f app.yml`, `terraform destroy` |
 | `delete_data` | Databases, tables, rows, buckets, volumes and repositories that are deleted or emptied | `psql -c "DROP TABLE users"`, `aws s3 rm s3://backups --recursive` |
-| `delete_files` | Files that git can't bring back: anything outside the project except in temporary folders, the project's own folder or its `.git`, a folder or a pattern in the project that holds files git has no copy of, and changes that are not committed | `rm -rf ~/Documents`, `git clean -fd`, `git reset --hard` |
+| `delete_files` | Files that git can't bring back: anything outside the project except in temporary folders, the project's own folder or its `.git`, a folder or a pattern in the project that holds files git neither has nor ignores, and changes that are not committed | `rm -rf ~/Documents`, `git clean -fd`, `git reset --hard` |
 | `spend_money` | A charge, a refund, a payout, a subscription, a domain, a rented server | `stripe charges create`, `vercel domains buy example.com` |
 | `post_public` | Something for others to read: a post in a social network, and on GitHub or GitLab an issue, a pull request, a comment, a release or a public repository | `gh pr create`, the tool `mcp__linkedin__create_post` |
 | `send_email` | A mail that goes out | `mail -s Hello a@example.com`, the tool `mcp__gmail__send_email` |

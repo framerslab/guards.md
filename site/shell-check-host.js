@@ -236,15 +236,19 @@ const runInNewContext = (line, box) => {
 const noRepository = (program) => {
   throw Object.assign(new Error(`${program} is not here`), { status: 128 });
 };
-const emptyRepository = () => '';
+// On the retry, list the project's README. An empty list can send the check back to the whole disk.
+const readmeOnly = (name, args = []) => {
+  if (name !== 'git' || !args.includes('ls-files') || !args.includes(SHOP) || args.includes('--')) return '';
+  return args.includes('--cached') && !args.includes('--ignored') ? 'README.md\0' : '';
+};
 
 // Hands the check one command, as Claude Code does before it runs it. `program` answers in the place of the programs it asks.
 function ask(runHookRuntime, disk, command, program) {
   const call = { hook_event_name: 'PreToolUse', cwd: SHOP, tool_name: 'Bash', tool_input: { command } };
   const asked = [];
-  const execFileSync = (name) => {
+  const execFileSync = (name, args) => {
     asked.push(name);
-    return program(name);
+    return program(name, args);
   };
   let failed = null;
   run = { input: JSON.stringify(call), stdout: '', stderr: '', code: undefined, looked: false };
@@ -268,7 +272,7 @@ export function judge(runHookRuntime, disk, command) {
   const answer = ask(runHookRuntime, disk, command, noRepository);
   if (answer.verdict !== 'refused' || answer.asked.length === 0) return answer;
   // git can tell the check that rg passes over a file, because .gitignore names it. So a refusal that asked git counts only when it
-  // stays one with a git that answers, be it with an empty list.
-  const stays = answer.asked.every((name) => name === 'git') && ask(runHookRuntime, disk, command, emptyRepository).verdict === 'refused';
+  // stays one when git lists just the README.
+  const stays = answer.asked.every((name) => name === 'git') && ask(runHookRuntime, disk, command, readmeOnly).verdict === 'refused';
   return stays ? answer : { ...answer, verdict: 'depends', said: '' };
 }

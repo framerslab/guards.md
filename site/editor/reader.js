@@ -22,9 +22,16 @@ export const ALL_CATEGORIES = new Set([
 const VALID_PRESETS = new Set(['pii', 'financial', 'clinical', 'secrets']);
 const VALID_STYLES = new Set(['placeholder', 'indexed-placeholder', 'mask', 'hash', 'category-tag']);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+const SPEC_VERSIONS = ['1.0', '1.1'];
+/** The actions that GUARDS.md 1.1 knows by name. Any other name under `actions` is a rule of the project's own. */
+export const ACTION_NAMES = [
+  'publish_package', 'push_code', 'deploy', 'delete_data', 'delete_files', 'spend_money', 'post_public', 'send_email', 'send_message',
+];
+const ACTION_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const VALID_TOP_KEYS = new Set([
   '$schema', 'guards_spec', 'issuer', 'standard', 'license', 'mode', 'preset',
   'allow_subdir_relax', 'boundaries', 'deny_paths', 'redaction', 'pii_redaction', 'premise_guard', 'anti_gaslighting',
+  'actions',
 ]);
 const VALID_BOUNDARY_KEYS = new Set([
   'input', 'tool_call', 'tool_output', 'stream_output', 'memory_write',
@@ -53,6 +60,7 @@ export class GuardsPolicyParseError extends Error {
 export function createDefaultGuardsPolicy() {
   return {
     guardsSpec: '1.0',
+    actions: {},
     issuer: 'Framers Lab, Inc.',
     standard: 'GUARDS.md 1.0',
     license: 'Apache-2.0',
@@ -187,10 +195,11 @@ function isNonText(raw) {
 
 const LEGACY_KEYS = new Set(['issuer', 'standard', 'license', 'preset', 'allow_subdir_relax', 'premise_guard', 'anti_gaslighting', 'pii_redaction']);
 const SECTION_KEYS = new Map([
+  ['action', new Set(['decision', 'commands', 'tools'])], // one rule of `actions`
   ['boundaries', VALID_BOUNDARY_KEYS], ['redaction', VALID_PII_KEYS], ['pii_redaction', VALID_PII_KEYS],
   ['premise_guard', VALID_PREMISE_KEYS], ['anti_gaslighting', VALID_PREMISE_KEYS],
 ]);
-const LIST_KEYS = new Set(['deny_paths', 'allowlist', 'denylist', 'presets', 'categories']);
+const LIST_KEYS = new Set(['deny_paths', 'allowlist', 'denylist', 'presets', 'categories', 'commands', 'tools']);
 const LENGTH_LIMITS = new Map([
   ['holdback_chars', [64, 1024]], ['max_token_chars', [64, 16384]], ['max_block_chars', [256, 65536]],
 ]);
@@ -220,6 +229,7 @@ function parseListString(raw, lineNum, key) {
   if (key === 'deny_paths') checkPattern(value, lineNum);
   if (key === 'presets' && !VALID_PRESETS.has(value)) throw new GuardsPolicyParseError('Choose a preset from secrets, pii, financial or clinical', lineNum);
   if (key === 'categories' && !ALL_CATEGORIES.has(value)) throw new GuardsPolicyParseError('Use a category from appendix A', lineNum);
+  if ((key === 'commands' || key === 'tools') && /^[* ]*$/.test(value)) throw new GuardsPolicyParseError(`Name something in this ${key} entry. As it stands it would cover every call`, lineNum);
   return value;
 }
 
@@ -255,9 +265,9 @@ function readSetting(section, key, raw, line) {
   const fail = (message) => { throw new GuardsPolicyParseError(message, line); };
   if (key === 'guards_spec') {
     const version = unquoteString(raw, line);
-    if (version !== '1.0') {
+    if (!SPEC_VERSIONS.includes(version)) {
       const wanted = /^\d+(?:\.\d+)*$/.test(version) ? version : 'an unknown version';
-      fail(`this file is written for ${wanted}, and this program reads 1.0. Update the program`);
+      fail(`this file is written for ${wanted}, and this program reads ${SPEC_VERSIONS.join(' and ')}. Update the program`);
     }
     return version;
   }
@@ -276,6 +286,7 @@ function readSetting(section, key, raw, line) {
     const actions = key === 'tool_call' ? TOOL_CALL_RANK : key === 'memory_write' ? MEMORY_WRITE_RANK : TEXT_RANK;
     choose(Object.keys(actions));
   } else if (key === 'mode') choose(['enforce', 'dry-run']);
+  else if (key === 'decision') choose(['ask', 'deny']);
   else if (key === 'preset') choose(['coding-agent', 'support-vault', 'clinical-building-block', 'custom']);
   else if (key === 'style') choose([...VALID_STYLES]);
   else if (key === 'revisions') choose(['allow', 'deny']);
@@ -375,7 +386,8 @@ function readHeader(rows, source) {
       } catch {
         continue;
       }
-      if (version !== '1.0') readSetting('', 'guards_spec', value, line);
+      if (!SPEC_VERSIONS.includes(version)) readSetting('', 'guards_spec', value, line);
+      source.version = version;
     } else if (redaction && indent === 2 && source.limit === undefined) {
       const match = /^(["']?)max_token_chars\1 *: +([0-9]+) *(?: #.*)?$/.exec(text);
       const limit = Number(match?.[2]);
@@ -432,9 +444,14 @@ function readMap(rows, section, indent, source) {
     const raw = trimSpaces(text.slice(colon + 1));
     if (!trimSpaces(key) || FORBIDDEN_KEYS.has(key)) fail(`Choose a different key from "${key}"`);
     if (Object.hasOwn(map, key)) fail(`Write ${key} only once`);
-    if (!tool && !(section ? SECTION_KEYS.get(section) : VALID_TOP_KEYS).has(key)) {
-      fail(`Unknown key "${key}"${section ? ' under ' + section : ''}`);
+    if (section === 'actions') {
+      map[key] = readAction(rows, row, key, raw, source);
+      continue;
     }
+    if (!tool && !(section ? SECTION_KEYS.get(section) : VALID_TOP_KEYS).has(key)) {
+      fail(`Unknown key "${key}"${section === 'action' ? '. A rule has decision, commands and tools' : section ? ' under ' + section : ''}`);
+    }
+    if (key === 'actions' && source.version !== '1.1') fail('actions needs guards_spec: "1.1"');
     if (section === 'redaction' && key === 'deny_paths') fail('Move deny_paths to the top, outside redaction');
     if (!section && ((key === 'redaction' && map.pii_redaction) || (key === 'pii_redaction' && map.redaction))) {
       fail('Use only redaction. Move deny_paths to the top and remove pii_redaction');
@@ -446,7 +463,7 @@ function readMap(rows, section, indent, source) {
     source.keys.set(field, line);
     if (tool || LIST_KEYS.has(key)) {
       map[key] = readList(rows, row, raw, tool ? 'vault_allow_tools' : key, source.limit);
-    } else if (SECTION_KEYS.has(key) || key === 'vault_allow_tools') {
+    } else if (SECTION_KEYS.has(key) || key === 'vault_allow_tools' || key === 'actions') {
       if (raw && raw !== '{}') fail(`Put the settings for ${key} on indented lines below it`);
       if (!raw && !(rows.at(-1)?.indent > indent)) {
         const next = rows.at(-1);
@@ -468,6 +485,29 @@ function readMap(rows, section, indent, source) {
     }
   }
   return map;
+}
+
+// One rule of `actions`: ask or deny, or a map with decision, commands and tools.
+function readAction(rows, { line, indent }, name, raw, source) {
+  const fail = (why) => { throw new GuardsPolicyParseError(why, line); };
+  if (!ACTION_NAME_RE.test(name)) fail(`Write the action "${name}" with a to z, 0 to 9 and _, and begin with a letter`);
+  const needsPattern = () => {
+    if (!ACTION_NAMES.includes(name)) fail(`"${name}" is a name of your own, so it needs a pattern in commands or tools. The names with a meaning are ${ACTION_NAMES.join(', ')}`);
+  };
+  if (raw && raw !== '{}') {
+    const decision = readSetting('action', 'decision', raw, line);
+    needsPattern();
+    return { decision, commands: [], tools: [] };
+  }
+  if (!raw && !(rows.at(-1)?.indent > indent)) {
+    const next = rows.at(-1);
+    if (next) scanLine(next.text, next.line);
+    fail(`Write ask or deny after ${name}:`);
+  }
+  const { decision, commands = [], tools = [] } = raw ? {} : readMap(rows, 'action', indent + 2, source);
+  if (!decision) fail(`Add decision: ask or decision: deny to ${name}`);
+  if (!commands.length && !tools.length) needsPattern();
+  return { decision, commands, tools };
 }
 
 function applySettings(target, settings) {
@@ -501,6 +541,8 @@ function policyFromRows(rows, { onWarning } = {}) {
   for (const key of ['issuer', 'standard', 'license', 'mode', 'preset', 'allow_subdir_relax']) {
     if (root[key] !== undefined) policy[camelKey(key)] = root[key];
   }
+  policy.guardsSpec = root.guards_spec;
+  policy.actions = { ...root.actions };
   applySettings(policy.boundaries, root.boundaries);
   applySettings(policy.premiseGuard, root.premise_guard || root.anti_gaslighting);
   const pr = policy.piiRedaction;

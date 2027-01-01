@@ -24,7 +24,7 @@ import {
   runRandomCutEquivalence,
   validateCustomDetectorsConfig,
 } from './tier0-engine.js';
-import { createDefaultGuardsPolicy, GuardsPolicyParseError, parseSubfolderPolicy } from './editor/reader.js?v=20270101d';
+import { createDefaultGuardsPolicy, GuardsPolicyParseError, parseSubfolderPolicy } from './editor/reader.js?v=20270101g';
 import { compilePolicyFromPrompt } from './guards-compiler.js';
 
 // Names of ours that show this site, other than www.guards.md. A page asked for on one of them is sent to www.guards.md, so that
@@ -55,7 +55,7 @@ const GO_VANITY_HTML = `<!doctype html>
 
 const MCP_INFO_JSON = {
   name: 'guards-md-remote',
-  version: '1.5.2',
+  version: '1.6.0',
   transport: 'streamable-http',
   endpoint: 'https://mcp.guards.md/mcp',
   spec: 'https://www.guards.md/spec/',
@@ -477,7 +477,7 @@ async function handleMcpJsonRpcItem(msg, env, origin) {
       result: {
         protocolVersion: requested,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'guards-md-remote', version: '1.5.2' },
+        serverInfo: { name: 'guards-md-remote', version: '1.6.0' },
       },
     };
   }
@@ -700,7 +700,12 @@ async function handlePlausibleEvent(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/vs' || url.pathname.startsWith('/vs/')) {
+    if (
+      url.pathname === '/vs'
+      || url.pathname.startsWith('/vs/')
+      || url.pathname === '/blog/guards-md-and-guardrails-md'
+      || url.pathname.startsWith('/blog/guards-md-and-guardrails-md/')
+    ) {
       return new Response('Gone\n', {
         status: 410,
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Robots-Tag': 'noindex', 'Cache-Control': 'public, max-age=300' },

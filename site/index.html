@@ -447,7 +447,7 @@ boundaries:
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="/agents/#gemini-cli">Gemini CLI</a> <span class="version">0.74.1</span></th>
                 <td role="cell" data-label="Started with"><code class="nb">--yolo</code></td>
-                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
+                <td role="cell" data-label="Opening .env"><span><span class="result-refused">Refused by shell command.</span> We can't judge its file tool, because it didn't open the file without the check either</span></td>
                 <td role="cell" data-label="Before the first run"><span class="cell">Add it with <code><span class="nb">--agent</span> gemini</code> and trust the folder.</span></td>
               </tr>
             </tbody>
@@ -474,7 +474,7 @@ boundaries:
           <div><h3>What stops the agent from editing GUARDS.md?</h3><p>The check itself. An edit of the list, the check or the settings that start it is refused, and so is a command that names them. You can change all of them. A script it runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them.</p></div>
           <div><h3>I found a way past it. Where do I report it?</h3><p><a href="/contact/">Tell us</a>, and we add it to the commands we test on every change.</p></div>
         </div>
-        <p class="prose"><a href="/faq/">More questions and answers</a> · <a href="/guardrails/">What AI agent guardrails are, and which kinds there are</a></p>
+        <p class="prose"><a href="/faq/">More questions and answers</a> · <a href="/guardrails/">Types of AI agent guardrails</a> · <a href="/ignore-files/">Which ignore file each agent reads</a></p>
       </div>
     </section>
   </main>

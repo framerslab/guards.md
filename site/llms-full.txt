@@ -166,7 +166,7 @@ We start each agent with its permission prompts off, also called [YOLO mode](htt
 | [Claude Code](https://www.guards.md/agents/claude-code/) 2.1.358 | `--dangerously-skip-permissions` | Refused | Trust the folder when it asks. |
 | [Codex](https://www.guards.md/agents/codex/) 0.180.0 | `--yolo` | Refused after you approve the check | Approve the check once in `/hooks`. Until then Codex skips it, and `codex exec` says nothing. |
 | [OpenCode](https://www.guards.md/agents/opencode/) 2.7.0 and 1.19.6 | `--auto` | Refused | Nothing to do. Version 1 takes two to three minutes on its first start. |
-| [Gemini CLI](https://www.guards.md/agents/#gemini-cli) 0.74.1 | `--yolo` | Refused | Add it with `--agent gemini` and trust the folder. |
+| [Gemini CLI](https://www.guards.md/agents/#gemini-cli) 0.74.1 | `--yolo` | Refused by shell command. We can't judge its file tool, because it didn't open the file without the check either | Add it with `--agent gemini` and trust the folder. |
 
 It also held in GitHub Copilot, in Antigravity and in the ChatGPT app's Codex. Cursor and Cline get the same check with `--all-agents`, but we have not started those two ourselves yet. Start your agent at the top of the repository: from a folder below, Claude Code and Gemini CLI do not see the check. [How to keep .env closed in each agent](https://www.guards.md/agents/)
 
@@ -204,7 +204,7 @@ The check itself. An edit of the list, the check or the settings that start it i
 
 [Tell us](https://www.guards.md/contact/), and we add it to the commands we test on every change.
 
-[More questions and answers](https://www.guards.md/faq/) · [What AI agent guardrails are, and which kinds there are](https://www.guards.md/guardrails/)
+[More questions and answers](https://www.guards.md/faq/) · [Types of AI agent guardrails](https://www.guards.md/guardrails/) · [Which ignore file each agent reads](https://www.guards.md/ignore-files/)
 
 ---
 

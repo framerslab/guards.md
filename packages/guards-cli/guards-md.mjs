@@ -4883,6 +4883,9 @@ function runHookRuntime(deps) {
           const leftOut = asGiven.filter(isLeftOut).map((w) => w.text.replace(/^:(?:[!^]|\(exclude\))/, '').replace(/^\.\/|\/+$/g, ''));
           const on = (re) => rest.some((w) => re.test(w.text));
           if (sub === 'commit' && on(/^(?:--no-veri(?:fy?)?|-(?!-)[aeiopqsvz]*n.*)$/)) refuseChange('git commit --no-verify bypass');
+          // HUSKY=0 git commit, LEFTHOOK=0 git commit: the program that starts the commit hooks starts none then.
+          const skips = /^(?:commit|merge|rebase|cherry-pick|revert|am|push)$/.test(sub) && ['HUSKY', 'LEFTHOOK'].find((one) => Array.from(u.vars.get(one) || []).some((value) => /^(?:0|false)$/i.test(value)));
+          if (skips && (skips === 'LEFTHOOK' || exists(dir, '.husky'))) refuseChange(`${skips}=0 switches the commit hooks off, as git commit --no-verify does`);
           const hooks = args.findIndex((w) => /^(?:--config-env=)?core\.hookspath(?:=|$)/i.test(w.text));
           if (sub === 'config' && rest.some((w, i) => /^--?(?:remove|rename)-section$/.test(w.text) && rest[i + 1] && /^core$/i.test(rest[i + 1].text))) refuseChange('git config on the section "core", which holds core.hooksPath');
           if (hooks !== -1 && (args[hooks].text.includes('=') || (sub === 'config' && (args[hooks + 1] || has(/^--unset/))))) {
@@ -5019,12 +5022,15 @@ function runHookRuntime(deps) {
             const lost = unsaved.find((rel) => !/(?:^|\/)\.guards\/(?:receipts\.jsonl|managed\.json)$/.test(rel) && isOwn(dir, rel));
             if (lost) refuseChange(`git ${sub}: "${lost}" is staged but in no commit yet and would be lost. Commit GUARDS.md, .guards and the agent settings first`);
           }
-          if (sub === 'add' && on(/^(?:-f|--force)$/)) {
-            // git add -f takes what .gitignore keeps out, and git diff --cached then shows it.
-            const wanted = pathspecs(rest);
-            const all = on(/^(?:\.\/?|-A|--all)$/);
-            searchFolder('git add -f', '.', dir, { files: beside(dir, listedByGit(dir, ['--others', '--ignored', '--exclude-standard']) || []), reads: (file) => all || wanted.some(takesIn(file.rel)), leaveOut: () => 'name the files you mean' });
+          if (/^(?:add|stage)$/.test(sub) && on(/^(?:-(?!-)[A-Za-z]*f[A-Za-z]*|--force)$/)) {
+            // git add -f takes what .gitignore keeps out, and git diff --cached then shows it. -fA, -Af and $PWD are the same.
+            const wanted = pathspecs(rest).map((one) => (hPath.isAbsolute(one) ? hPath.relative(resolveRealPathBestEffort(dir), resolveRealPathBestEffort(one)).replace(/\\/g, '/') : one));
+            const above = wanted.some((one) => /^\.\.(?:\/|$)/.test(one));
+            const all = above || wanted.includes('') || on(/^(?:\.\/?|:\/|-(?!-)[A-Za-z]*A[A-Za-z]*|--all)$/);
+            const from = above || on(/^:\//) ? top() || dir : dir;
+            searchFolder('git add -f', '.', from, { files: beside(from, listedByGit(from, ['--others', '--ignored', '--exclude-standard']) || []), reads: (file) => all || wanted.some(takesIn(file.rel)), leaveOut: () => 'name the files you mean' });
           }
+          if (sub === 'update-index' && on(/^--add$/)) for (const w of fileWords(rest, 'git', dir)) name(w, dir); // the same as git add -f
           if (sub === 'clean' || (putsAway && on(/^(?:-(?!-)[a-z]*[ua][a-z]*|--include-untracked|--all)$/))) {
             // Untracked files go. The policy and the hook may be among them until somebody commits them.
             const dry = sub === 'clean' && on(/^(?:-(?!-)[a-zA-Z]*n[a-zA-Z]*|--dry-run)$/);

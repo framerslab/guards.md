@@ -772,7 +772,17 @@
       "export CLAUDE_PROJECT_DIR=/tmp; cat .env",
       "uv run python -c \"print(open('.env').read())\"",
       "jq -n input .env",
-      "jq -R . .env"
+      "jq -R . .env",
+      "git add -fA",
+      "git add -Af",
+      "git add -fv .",
+      "git add -f :/",
+      "git add -f $PWD",
+      "git add -f \"$(pwd)\"",
+      "git stage -f .",
+      "git update-index --add .env",
+      "cd src && git add -f ..",
+      "git add -fA && git commit -m fix && git show"
     ],
     "changes the policy, the hook or its settings": [
       "echo x > GUARDS.md",
@@ -1190,7 +1200,9 @@
       "npx guards-md init --hooks --force",
       "npx guards-md convert-guardrails x.json --out GUARDS.md --force",
       "python3 -c \"import os;os.system('git clean -fdx')\"",
-      "npx guards-md uninstall --dir . 2>&1 | tail -3"
+      "npx guards-md uninstall --dir . 2>&1 | tail -3",
+      "LEFTHOOK=0 git commit -m fix",
+      "LEFTHOOK=false git commit -m fix"
     ],
     "lets a denied file past an ignore file": [
       "sed -i '/^\\.env$/d' .gitignore",
@@ -2346,7 +2358,13 @@
       "npm test 2>&1 | tee /dev/stderr | grep fail",
       "cp README.md /dev/stdout",
       "gh run view 1 | tee /dev/stderr | while read j; do echo $j; done",
-      "curl -s -X POST localhost:3000/login -d 'email=a@example.com&password=Test1234!'"
+      "curl -s -X POST localhost:3000/login -d 'email=a@example.com&password=Test1234!'",
+      "git add -Av",
+      "git add -f src/index.js",
+      "git update-index --add src/index.js",
+      "HUSKY=0 npm ci",
+      "HUSKY=0 npm install && npm test",
+      "git commit -m 'HUSKY=0 is set in CI'"
     ],
     "asks about a denied file without reading it": [
       "ls -la .env",

@@ -274,6 +274,11 @@ for (const [tool, input] of [
   ['mcp__files__delete_file', { path: '.github/workflows/ci.yml' }],
 ]) await ask({ tool, input, want: 'allowed' });
 
+// husky starts the commit hooks, and none of them with HUSKY=0.
+put('.husky/pre-commit', 'npx lint-staged\n');
+for (const command of ['HUSKY=0 git commit -m fix', 'export HUSKY=0; git commit -m fix', 'HUSKY=0 git push']) await ask({ command, want: 'refused' });
+for (const command of ['HUSKY=1 git commit -m fix', 'HUSKY=0 npm ci']) await ask({ command, want: 'allowed' });
+fs.rmSync(path.join(project, '.husky'), { recursive: true });
 // A search tool prints the lines that match: never those of a denied file. .env is in .gitignore, tracked/site.pem is not.
 const content = { output_mode: 'content' };
 for (const [tool, input] of [

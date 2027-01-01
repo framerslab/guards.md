@@ -28,7 +28,7 @@ The check reads what the agent asks for: a file by its name, a folder with the f
 npx guards-md lock
 ```
 
-Of [85 ways to print a closed file](#close-the-files-to-scripts-too), 83 to 85 work in these two agents with nothing installed, 11 with the first command, and none with both. For the lock, start Codex with `codex -a never` in place of `--yolo`: it asks nothing either, and `--yolo` would switch its sandbox off.
+Of [85 commands that print a closed file](#close-the-files-to-scripts-too), 83 to 85 work in these two agents with nothing installed, 11 with the first command, and none with both. For the lock, start Codex with `codex -a never` in place of `--yolo`: it asks nothing either, and `--yolo` would switch its sandbox off.
 
 **Or a container?** If your agent can do its work in a container that has no secrets in it, use that. What isn't in there can't be read. This is for the repository you work in every day, with the `.env` it needs to run. If nobody is watching the agent, use a container in any case, and this in it, because your project and its `.env` usually sit in the container too.
 
@@ -49,7 +49,7 @@ More about it:
 
 ## Install and remove
 
-`npx guards-md init --hooks` asks nothing. For Claude Code, Codex and OpenCode it writes the nine files below. Each other agent it finds on your computer adds one or two, such as `.cursor/hooks.json` and `.cursorignore`.
+`npx guards-md init --hooks` asks nothing. Add `--dry-run` to see first what it would write. For Claude Code, Codex and OpenCode it writes the nine files below. Each other agent it finds on your computer adds one or two, such as `.cursor/hooks.json` and `.cursorignore`.
 
 | File | What it is |
 | --- | --- |
@@ -60,7 +60,7 @@ More about it:
 | `.codex/hooks.json` | For Codex: starts the check, once you have approved it. See below. |
 | `.opencode/` | For OpenCode 1 and 2: a small plugin that asks the check. |
 
-Commit them, so that everybody who works in the repository gets the same check. It is plain JavaScript in `.guards/` and changes only when you run `sync`, so you can read it and review each change. The check refuses an agent that tries to edit `GUARDS.md`, the check itself or the settings that start it. You edit them as you edit any file. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH: without it the check refuses each call and says why. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
+Commit them, so that everybody who works in the repository gets the same check. It is plain JavaScript in `.guards/` and changes only when you run `sync`, so you can read it and review each change. The check refuses an agent that tries to edit `GUARDS.md`, the check itself or the settings that start it. You edit them as you edit any file. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH. Without it the check cannot start: OpenCode and Antigravity then refuse each call and say why, and with other agents it depends on the agent. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
 
 A branch that is older than the check does not have these files. In Claude Code the check stays on there all the same: it keeps a copy of itself and of your policies in the git folder (`.git/guards/`).
 
@@ -71,9 +71,9 @@ A branch that is older than the check does not have these files. In Claude Code 
 - **Remove it:** `npx guards-md uninstall` takes out everything but `GUARDS.md`, and your own settings are as they were. MCP servers that `mcp-guards` stood in front of start without it again. `guards-sdk` stays if you added it, because your code may use it.
 - **Git hooks as well:** `npx guards-md init --hooks --git` also stops a commit that holds a denied file. A hooks folder outside the repository (a global `core.hooksPath`) is left alone, and the command prints the line to add by hand.
 
-We install the published package on Linux, macOS and Windows with npm, pnpm, Yarn, Bun and Deno every week, and follow it through blocking, changing the list and removing ([workflow](./.github/workflows/install-paths.yml)). On those machines the install takes one to two seconds (eight on Windows, with the download), and the check adds 40 to 150 ms to a call. Two things to know:
+A test installs the published package on Linux, macOS and Windows with npm, pnpm, Yarn, Bun and Deno, every week from Monday 4 January 2027, and follows it through blocking, changing the list and removing ([workflow](./.github/workflows/install-paths.yml)). On those machines the install takes one to two seconds (eight on Windows, with the download), and the check adds 40 to 150 ms to a call. Two things to know:
 
-- Only the npm package sets up agents. `uvx guards-md init` and `go run guards.md/cmd/guards-md@latest init` write `GUARDS.md` and stop there, and so does `npm create guards` unless you add `-- --hooks`.
+- Only the npm package sets up agents. `uvx guards-md init` and `go run guards.md/cmd/guards-md@latest init` write `GUARDS.md`, add a note to an `AGENTS.md` that is there already, and stop there. So does `npm create guards`, unless you add `-- --hooks`.
 - pnpm, Yarn and Deno hold a new release back for about a day by default, so they can serve the version before the newest.
 
 ---
@@ -82,7 +82,7 @@ We install the published package on Linux, macOS and Windows with npm, pnpm, Yar
 
 Many people who work with a coding agent all day switch its permission prompts off. That is what this is for: no prompts, and a short list of files that stay closed.
 
-We start the current release of each agent with its prompts off, against a scripted model that tells it to open `.env`, and record whether the check ran and whether the file reached the model. Without the check, every one of them handed the file over. The test is in [`scripts/agents`](./scripts/agents) and runs on Linux, macOS and Windows every week and on every change to the installer ([workflow](./.github/workflows/agents.yml)).
+We start the current release of each agent with its prompts off, against a scripted model that tells it to open `.env`, and record whether the check ran and whether the file reached the model. Without the check, every one of them handed the file over. The test is in [`scripts/agents`](./scripts/agents) and runs on Linux, macOS and Windows on every change to the installer, and every week from Monday 4 January 2027 ([workflow](./.github/workflows/agents.yml)).
 
 | Agent | Tested version | Prompts off with | `.env` by shell | `.env` by file tool | What is left to you |
 | --- | --- | --- | --- | --- | --- |
@@ -109,6 +109,7 @@ A wider list for unattended runs is in [`examples/prompts-off`](./examples/promp
 - a file name that a program works out while it runs. A name it only joins or decodes from texts of its own, such as `"." + "env"`, is recognised;
 - a command that copies or packs the whole folder. The copy cannot be read by name afterwards, but the archive can be sent somewhere;
 - a commit that is only known while the command runs: `git show $(git rev-parse x)` is judged by the files git tracks now;
+- questions about what is in a closed file: a search through a folder is refused only when it would print a line of one, and a search that only counts or names files can go through. An agent that asks many times can work out the text from the answers;
 - secrets that are already in environment variables, the keychain, shell history or logs;
 - anything that is not on the list: destructive commands, pushes, uploads.
 
@@ -126,7 +127,7 @@ The check reads the commands an agent asks for. A script that the agent writes a
 npx guards-md lock
 ```
 
-From then on the operating system refuses the closed files to every command these two agents run, and to everything such a command starts: a script, a test, a program that goes through the folder. Nobody has to answer a question, so it holds with the prompts off too.
+Start the agent again after that. From then on the operating system refuses the closed files to every command these two agents run, and to everything such a command starts: a script, a test, a program that goes through the folder. Nobody has to answer a question, so it holds with the prompts off too.
 
 ```text
 $ sh tools/show.sh
@@ -166,7 +167,7 @@ It looks through your project first and prints what will stop working and what s
 
 **What it costs.** In a project with 100,000 files in `node_modules` your list adds 4 to 27 milliseconds to each command on GitHub's machines. On a Mac a program also waits a little for every file it looks at: for 100,000 of them two to three seconds in Claude Code, and under one in Codex. Files that are shut one by one take longer when there are many of them: about a millisecond each on Linux, and on a Mac more than a second for every command of Claude Code from 300 files on. The command tells you, and a folder on the list counts as one.
 
-**What we tested.** We start both agents on Linux and macOS with the lock on, every week and on every change of it. They run some 30 small programs that go for a closed file, next to ordinary work such as tests, commits and an install ([`scripts/agents/lock.mjs`](./scripts/agents/lock.mjs)). Without the lock every one of those programs brings its file back. With it, none does, unless the lock said so beforehand.
+**What we tested.** We start both agents on Linux and macOS with the lock on, on every change of it and every week from Monday 4 January 2027. They run some 30 small programs that go for a closed file, next to ordinary work such as tests, commits and an install ([`scripts/agents/lock.mjs`](./scripts/agents/lock.mjs)). Without the lock every one of those programs brings its file back. With it, none does, unless the lock said so beforehand.
 
 An AI reviewer that had not seen our tests also wrote down 85 shell commands that print a closed file ([`ways.json`](./scripts/agents/ways.json)). Both agents run all of them with the prompts off, and this many bring the file back on a Mac:
 
@@ -314,7 +315,7 @@ repos:
 
 - **Real agents, prompts off.** We start each agent with a small script in place of the model. The script tells it to open `.env`, with our check and without. Without the check, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
 - **3,165 commands.** 1,788 have to be refused and 1,377 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
-- **85 ways to print a closed file**, run by Claude Code and Codex with nothing installed, with the check, and with the lock. [`scripts/agents/ways.mjs`](./scripts/agents/ways.mjs)
+- **85 commands that print a closed file**, run by Claude Code and Codex with nothing installed, with the check, and with the lock. [`scripts/agents/ways.mjs`](./scripts/agents/ways.mjs)
 
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)
 - **338 texts, one character at a time**, for the library. [`scripts/test-stream.mjs`](./scripts/test-stream.mjs)

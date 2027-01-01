@@ -15,5 +15,5 @@ Fixes go into the newest version only. The check is a file in your repository: a
 
 ## Scope Notes
 
-- **In scope:** Parser bypasses (unknown-key acceptance, rule-relaxation bypasses across subdirectories or later check stages), symlink escape in `deny_paths` hook enforcement, chunk-boundary secret leaks in streaming redaction, vault handle spoofing, and fail-open hook crashes.
-- **Out of scope / documented limitations:** Unstructured free-text entities outside the 36 built-in pattern detectors, arbitrary Bash shell evasion outside an OS/container sandbox, and legal compliance certifications.
+- **In scope:** Parser bypasses (unknown-key acceptance, rule-relaxation bypasses across subdirectories or later check stages), symlink escape in `deny_paths` hook enforcement, chunk-boundary secret leaks in streaming redaction, vault handle spoofing, fail-open hook crashes, and a command or a tool call that opens a listed file although the check read it.
+- **Out of scope / documented limitations:** Unstructured free-text entities outside the 36 built-in pattern detectors, the limits that the README names under "What the check does not stop", and legal compliance certifications.

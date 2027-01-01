@@ -56,6 +56,14 @@
           },
           {
             "@type": "Question",
+            "name": "Do agents read GUARDS.md by themselves?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No agent that we know of does so today. Most coding agents can start a program before each call. npx guards-md init --hooks puts our check there, and the check reads GUARDS.md."
+            }
+          },
+          {
+            "@type": "Question",
             "name": "How do I stop Claude Code from reading .env?",
             "acceptedAnswer": {
               "@type": "Answer",
@@ -88,6 +96,14 @@
           },
           {
             "@type": "Question",
+            "name": "What about auto mode in Claude Code?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "In auto mode a second model looks at each action and decides. Anthropic lists reading .env and sending credentials to their matching API under what it allows by default, and printing a live credential into the transcript or a file under what it blocks. GUARDS.md is a fixed list: the check refuses a listed file in every mode. We have not measured auto mode. Our 85 commands ran with the prompts off."
+            }
+          },
+          {
+            "@type": "Question",
             "name": "Can my agent publish and deploy?",
             "acceptedAnswer": {
               "@type": "Answer",
@@ -115,7 +131,7 @@
             "name": "What does it not stop?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching."
+              "text": "A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. In Claude Code and Codex, npx guards-md lock stops these three. Secrets that are already in environment variables or logs. An agent that asks many searches can also work out what a closed file holds, because a search is refused only when it would print a line of it. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching."
             }
           },
           {
@@ -131,7 +147,7 @@
             "name": "Can the agent just edit GUARDS.md?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "An edit of GUARDS.md, the check or the settings that start it is refused, and so is a command that names them. You can change all of them. A script the agent runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them."
+              "text": "An edit of GUARDS.md, the check or the settings that start it is refused, and so is a command that would change them. You can change all of them. A script the agent runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them."
             }
           },
           {
@@ -179,7 +195,7 @@
             "name": "Does it work on Windows?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. The installer and the check run there every week, and so do Claude Code, Codex and the GitHub Copilot command line with the check in place."
+              "text": "Yes. We test the installer and the check there, and Claude Code, Codex and the GitHub Copilot command line with the check in place."
             }
           },
           {
@@ -187,7 +203,7 @@
             "name": "Does my team have to install something?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Commit the files that the installer writes, and everybody who opens the repository gets the same check. Each computer needs Node 18 or newer. Without Node the check refuses every call and says why."
+              "text": "Commit the files that the installer writes, and everybody who opens the repository gets the same check. Each computer needs Node 18 or newer. Without it the check cannot start. OpenCode and Antigravity then refuse each call and say why. With other agents it depends on the agent."
             }
           },
           {
@@ -337,7 +353,7 @@
     <section class="doc-section page-intro">
       <div class="wrap">
         <h1>Questions and answers</h1>
-        <p class="prose">Short answers. Each one links to the page with the details.</p>
+        <p class="prose">Short answers. Many link to the page with the details.</p>
       </div>
     </section>
 
@@ -346,6 +362,10 @@
         <article id="what" class="faq-item">
           <h2>What is GUARDS.md?</h2>
           <p>A simple, open format for AI agent guardrails. One file at the top of your repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents, in front of MCP servers, and in your own app.</p>
+        </article>
+        <article id="by-itself" class="faq-item">
+          <h2>Do agents read GUARDS.md by themselves?</h2>
+          <p>No agent that we know of does so today. Most coding agents can start a program before each call. <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> puts our check there, and the check reads GUARDS.md.</p>
         </article>
         <article id="claude-env" class="faq-item">
           <h2>How do I stop Claude Code from reading .env?</h2>
@@ -363,6 +383,10 @@
           <h2>Does it still work in YOLO mode?</h2>
           <p>Yes, in the agents we have tested. Turning permission prompts off does not turn the check off. In Codex it works once you have approved it. <a href="/evals/#agents">Test results</a></p>
         </article>
+        <article id="auto-mode" class="faq-item">
+          <h2>What about auto mode in Claude Code?</h2>
+          <p>In auto mode a second model looks at each action and decides. <a href="https://code.claude.com/docs/en/permission-modes">Anthropic lists</a> reading <code>.env</code> and sending credentials to their matching API under what it allows by default, and printing a live credential into the transcript or a file under what it blocks. GUARDS.md is a fixed list: the check refuses a listed file in every mode. We have not measured auto mode. Our 85 commands ran with the prompts off.</p>
+        </article>
         <article id="publish" class="faq-item">
           <h2>Can my agent publish and deploy?</h2>
           <p>Yes. <code>npm publish</code>, <code>git push</code> and cloud tools use their own login, and the check lets them run. npm itself may ask for your second factor at <code>npm publish</code>. A program may load <code>.env</code>, as in <code>node <span class="nb">--env-file=.env</span> publish.mjs</code>. <code>cat .env</code> and <code>node <span class="nb">--env-file=.env</span> <span class="nb">-p</span> process.env</code> are refused. A script that is given a token can still print it. <a href="/agents/#publish">How to set it up</a></p>
@@ -377,7 +401,7 @@
         </article>
         <article id="limits" class="faq-item">
           <h2>What does it not stop?</h2>
-          <p>A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. Secrets that are already in environment variables or logs. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching.</p>
+          <p>A script the agent writes to a file and then runs. A program that goes through a folder by itself. A command that packs up the whole folder. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> stops these three. Secrets that are already in environment variables or logs. An agent that asks many searches can also work out what a closed file holds, because a search is refused only when it would print a line of it. And anything that is not about files, such as a wrong push. Use a container or a virtual machine as well when nobody is watching.</p>
         </article>
         <article id="sandbox" class="faq-item">
           <h2>Is this a sandbox?</h2>
@@ -385,7 +409,7 @@
         </article>
         <article id="edit" class="faq-item">
           <h2>Can the agent just edit GUARDS.md?</h2>
-          <p>An edit of GUARDS.md, the check or the settings that start it is refused, and so is a command that names them. You can change all of them. A script the agent runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them.</p>
+          <p>An edit of GUARDS.md, the check or the settings that start it is refused, and so is a command that would change them. You can change all of them. A script the agent runs or an archive it unpacks is not looked into, so look at changes to these files before you keep them.</p>
         </article>
         <article id="change" class="faq-item">
           <h2>How do I change the list?</h2>
@@ -409,11 +433,11 @@
         </article>
         <article id="windows" class="faq-item">
           <h2>Does it work on Windows?</h2>
-          <p>Yes. The installer and the check run there every week, and so do Claude Code, Codex and the GitHub Copilot command line with the check in place.</p>
+          <p>Yes. We test the installer and the check there, and Claude Code, Codex and the GitHub Copilot command line with the check in place.</p>
         </article>
         <article id="team" class="faq-item">
           <h2>Does my team have to install something?</h2>
-          <p>Commit the files that the installer writes, and everybody who opens the repository gets the same check. Each computer needs Node 18 or newer. Without Node the check refuses every call and says why.</p>
+          <p>Commit the files that the installer writes, and everybody who opens the repository gets the same check. Each computer needs Node 18 or newer. Without it the check cannot start. OpenCode and Antigravity then refuse each call and say why. With other agents it depends on the agent.</p>
         </article>
         <article id="agents-md" class="faq-item">
           <h2>How does it fit with AGENTS.md and llms.txt?</h2>

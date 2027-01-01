@@ -192,7 +192,7 @@ Also:
 - OpenCode starts again. The settings that 1.3.2 wrote stopped version 1.
 - New: Antigravity. Tested with the real programs: GitHub Copilot, the Codex in the ChatGPT app, and Claude Code, Codex and Copilot on Windows.
 - Claude Code asks the check about MCP tools too.
-- Cursor: the check runs before every call, and a check that cannot start refuses.
+- Cursor: the settings ask for the check before every call, and for a refusal when it cannot start. We have not tried it in Cursor.
 
 ### Installing and removing
 

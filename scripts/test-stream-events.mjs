@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { createGuardPipeline, createSseGuardTransformStream, guardStreamSync, redactOnePass } from '../packages/guards-cli/guards-core.mjs';
 import worker from '../site/_worker.js';
@@ -357,6 +358,31 @@ test('Ordinary fields stay as they are, and the settings count for named values 
   assert.equal(policy('pii_redaction:\n  enabled: false\n').guardToolOutput({ output: given }).decision, 'allow');
   const dry = policy('mode: dry-run\n').guardToolOutput({ output: given });
   assert.deepEqual([dry.decision, dry.output], ['flag', given]);
+});
+
+test('A value with line breaks or with words of a sentence is taken out whole, and messages about a password stay', () => {
+  const policy = (action) => createGuardPipeline({ policy: `---\nguards_spec: "1.0"\nboundaries:\n  tool_call: ${action}\n---\n` });
+  for (const [name, value, category] of [
+    ['password', `line1Secret\n${'line2'}Secret`, 'PASSWORD'], ['API_KEY', `tab\tSecr${'et99x'}`, 'ENV_SECRET_ASSIGNMENT'], ['password', 'the cat is on my roof', 'PASSWORD'],
+    ['password', 'my secret must be kept', 'PASSWORD'], ['privateKey', `MIIEvQIBADANBgkqhkiG9w0B\n${'AQEFAASCBKcwggSj'}AgEA1234`, 'ENV_SECRET_ASSIGNMENT'],
+  ]) {
+    assert.deepEqual(policy('redact').guardToolCall({ toolName: 't', args: { [name]: value } }).args, { [name]: `[${category}_REDACTED]` });
+    assert.equal(redactOnePass(JSON.stringify({ [name]: value })), JSON.stringify({ [name]: `[${category}_REDACTED]` }));
+  }
+  for (const args of [
+    { errors: { password: ['is invalid'] } }, { password: ['has already been used', 'is too short'] }, { password: ['user', 'admin_user'] }, { password: ['password.too_short'] },
+    { password: 'is invalid' }, { password: 'Wrong password' }, { password: 'has already been used' },
+  ]) {
+    assert.equal(policy('block').guardToolCall({ toolName: 't', args }).decision, 'allow', JSON.stringify(args));
+    assert.deepEqual(createGuardPipeline().guardToolOutput({ output: args }).output, args);
+  }
+});
+
+test('Every function that the library exports stands in its types', () => {
+  const read = (file) => fs.readFileSync(new URL(`../packages/guards-cli/${file}`, import.meta.url), 'utf8');
+  const names = Array.from(read('guards-core.mjs').matchAll(/^export (?:async )?function\*? (\w+)/gm), (m) => m[1]);
+  assert.ok(names.length > 30);
+  for (const file of ['guards-core.d.mts', 'guards-core.d.ts']) for (const name of names) assert.match(read(file), new RegExp(`^export declare (?:async )?function\\*? ${name}\\b`, 'm'), `${name} in ${file}`);
 });
 
 test('guardToolCall takes the arguments as text or as an object, and finds the file under any name', () => {

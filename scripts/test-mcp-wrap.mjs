@@ -86,9 +86,9 @@ const find = (r, id) => r.answers.find((one) => one.id === id);
   is('with mode: dry-run a batch goes through and the log says so', r.got.includes('.env') && r.log.includes('[dry-run]'), JSON.stringify(r));
 }
 {
-  const fields = { password: 'correct-horse-9xyz', API_KEY: 'abcd1234abcd1234', [KEY]: 1, count: 12 };
+  const fields = { password: 'correct-horse-9xyz', API_KEY: 'abcd1234abcd1234', [KEY]: 1, count: 12, errors: { password: ['is invalid'] } };
   const r = await talk('enforce', [answerWith(1, 'get', result(1, { content: [], structuredContent: fields })), { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'log_in', arguments: fields } }]);
-  const clean = { password: '[PASSWORD_REDACTED]', API_KEY: '[ENV_SECRET_ASSIGNMENT_REDACTED]', '[GITHUB_PAT_REDACTED]': 1, count: 12 };
+  const clean = { password: '[PASSWORD_REDACTED]', API_KEY: '[ENV_SECRET_ASSIGNMENT_REDACTED]', '[GITHUB_PAT_REDACTED]': 1, count: 12, errors: { password: ['is invalid'] } };
   is('a password in a field of an answer is taken out', JSON.stringify(find(r, 1)?.result?.structuredContent) === JSON.stringify(clean), JSON.stringify(r.answers));
   is('a call with a password in a field is refused', find(r, 2)?.result?.isError === true && !r.got.includes('log_in'), JSON.stringify(r));
 }

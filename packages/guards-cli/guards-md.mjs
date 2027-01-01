@@ -10618,7 +10618,7 @@ function mcpFilesInCall(dir, toolName, args) {
 const MCP_PLAIN_KEYS = new Set(['id', 'jsonrpc', 'method', 'type', 'role', 'level', 'version', 'protocolVersion', 'progressToken', 'requestId', 'toolUseId', 'cursor', 'nextCursor', 'inputSchema', 'outputSchema', 'requestedSchema']);
 
 /** One part of a message with the secrets and personal data taken out. `message` is set for a whole result, params or error, where some fields have a fixed meaning. */
-function scrubMcpValue(val, scanOpts, stats, shouldRedact, name = '', message = null) {
+function scrubMcpValue(val, scanOpts, stats, shouldRedact, name = '', message = null, isInList = false) {
   if (val === null || val === undefined) return val;
   const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
@@ -10626,13 +10626,13 @@ function scrubMcpValue(val, scanOpts, stats, shouldRedact, name = '', message = 
   };
   if (typeof val === 'string') {
     const opts = message && (name === 'uri' || name === 'uriTemplate') ? { ...scanOpts, onlySecrets: true } : scanOpts; // an address without its e-mail leads nowhere
-    const hits = scanNamedText(name, val, opts);
+    const hits = scanNamedText(name, val, opts, isInList);
     if (hits.length === 0) return val;
     found(hits);
     return shouldRedact ? redactHits(val, hits, opts) : val;
   }
   if (Array.isArray(val)) {
-    return val.map((item) => scrubMcpValue(item, scanOpts, stats, shouldRedact, name, message));
+    return val.map((item) => scrubMcpValue(item, scanOpts, stats, shouldRedact, name, message, true));
   }
   if (typeof val === 'object') {
     let given = val;

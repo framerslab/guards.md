@@ -1682,25 +1682,28 @@ function withoutOverlaps(hits) {
 const SECRET_FIELD_RE = /pass(?:word|wd|phrase)|pwd|key|token|secret|twilio/i;
 const PASSWORD_FIELD_RE = /pass(?:word|wd|phrase)|pwd/i;
 
-// What stands under such a name and is no secret: a placeholder, a sentence about it, the name of a variable or a path to the file.
-function saysNoSecret(name, value) {
+// What stands under such a name and is no secret: a placeholder, a sentence about it, the name of a variable or a path to the file. In a list stand
+// often several short messages or names, { errors: { password: ['is invalid'] } }, so there only a word with a number or a sign in it counts.
+function saysNoSecret(name, value, isInList) {
   if (value.length < 8 || (value.length <= 256 && !isValidPasswordValue(value, true, false, true))) return true;
-  if (/\S\s+\S+\s+\S/.test(value) && /\b(?:is|are|be|must|should|your|enter|please|invalid|required|too|at least)\b/i.test(value)) return true;
+  if (isInList && (/\s/.test(value) || !/\d|[^\w.:/-]/.test(value))) return true;
+  if (/\s/.test(value) && /\b(?:password|passphrase|characters?|at least|invalid|valid|required|please|enter|already|blank|empty|incorrect|wrong|does not|do not|(?:too|not) \w+)\b/i.test(value)) return true;
   if (PASSWORD_FIELD_RE.test(name)) return false;
   return /^[A-Z]+(?:_[A-Z]+)+(?:_\d{1,2})?$|^(?:~|\.{1,2})?[\\/][a-z]+[\\/]|^~[\\/]|^[A-Za-z]:[\\/]/.test(value);
 }
 
-/** Like scanDeterministic, for a text that stands in an object under a name. */
-export function scanNamedText(name, text, opts = {}) {
+/** Like scanDeterministic, for a text that stands in an object under a name, or in a list under it. */
+export function scanNamedText(name, text, opts = {}, isInList = false) {
   const hits = scanDeterministic(text, opts);
   if (!text || typeof name !== 'string' || opts.enabled === false) return hits;
   if (!SECRET_FIELD_RE.test(name) && !(Array.isArray(opts.customDetectors) && opts.customDetectors.length > 0)) return hits;
   const value = text.trim().replace(/^(["'`])([^]*)\1$/, '$2');
-  if (saysNoSecret(name, value)) return hits;
+  if (saysNoSecret(name, value, isInList)) return hits;
   const lead = text.indexOf(value);
   const quote = value.includes('"') && !value.includes("'") ? "'" : '"';
   const before = `${name.slice(-64)}=${quote}`;
-  const named = scanDeterministic(`${before}${quote === '"' ? value.replaceAll('"', "'") : value}${quote}`, { ...opts, onlySecrets: true })
+  const onOneLine = (quote === '"' ? value.replaceAll('"', "'") : value).replace(/[\r\n\t]/g, '\x01'); // a value goes on behind a line break
+  const named = scanDeterministic(`${before}${onOneLine}${quote}`, { ...opts, onlySecrets: true })
     .filter((h) => h.start >= before.length && h.end <= before.length + value.length)
     .map((h) => ({ ...h, start: h.start - before.length + lead, end: h.end - before.length + lead }))
     .filter((h) => !(Array.isArray(opts.allowlist) && opts.allowlist.includes(text.slice(h.start, h.end))));
@@ -2164,7 +2167,7 @@ export function createGuardTransformStream(options = {}) {
 // SSE Multi-Provider Demultiplexer & Drop-In Guarded Fetch Wrapper
 // ---------------------------------------------------------------------------
 
-function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, name = '') {
+function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, name = '', isInList = false) {
   const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
     stats.redactionCount += hits.length;
@@ -2180,13 +2183,13 @@ function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, nam
     if (val.length > 4096 && !val.includes('PRIVATE KEY-----') && (/^data:[^;]{1,128};base64,/i.test(val) || /^[A-Za-z0-9+/=\r\n]+$/.test(val))) {
       return val;
     }
-    const hits = scanNamedText(name, val, scanOpts);
+    const hits = scanNamedText(name, val, scanOpts, isInList);
     if (hits.length === 0) return val;
     found(hits);
     return observeOnly ? val : redactHits(val, hits, scanOpts);
   }
   if (Array.isArray(val)) {
-    return val.map((item) => scrubAssembledValue(item, scanOpts, shouldBlock, observeOnly, stats, name));
+    return val.map((item) => scrubAssembledValue(item, scanOpts, shouldBlock, observeOnly, stats, name, true));
   }
   if (val && typeof val === 'object') {
     if (val.type === 'thinking' && typeof val.signature === 'string' && !shouldBlock) return val;
@@ -2685,7 +2688,7 @@ function isLargeBase64Payload(str) {
   return !/\s/.test(str) && /^[A-Za-z0-9+/=_-]+$/.test(str);
 }
 
-function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, state) {
+function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, state, isInList = false) {
   if (node === null || node === undefined) return node;
   const found = (hits) => {
     for (const h of hits) state.categories.add(h.category);
@@ -2702,7 +2705,7 @@ function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, 
   if (typeof node === 'string') {
     if (parentKey && SKIP_OUTBOUND_KEYS.has(parentKey)) return node;
     if (isLargeBase64Payload(node)) return node;
-    const hits = scanNamedText(parentKey, node, scanOpts);
+    const hits = scanNamedText(parentKey, node, scanOpts, isInList);
     if (hits.length === 0) return node;
     found(hits);
     return observeOnly ? node : redactHits(node, hits, scanOpts);
@@ -2710,7 +2713,7 @@ function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, 
   if (Array.isArray(node)) {
     let arrChanged = false;
     const nextArr = node.map((item) => {
-      const scrubbed = scrubOutboundNode(item, parentKey, scanOpts, shouldBlock, observeOnly, state);
+      const scrubbed = scrubOutboundNode(item, parentKey, scanOpts, shouldBlock, observeOnly, state, true);
       if (scrubbed !== item) arrChanged = true;
       return scrubbed;
     });
@@ -3223,7 +3226,7 @@ function extractCorePatchTargets(rawPatch) {
   return Array.from(new Set(targets));
 }
 
-function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues, name = '') {
+function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues, name = '', isInList = false) {
   if (value === null || value === undefined) return value;
   const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
@@ -3234,13 +3237,13 @@ function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, 
       allowedKeys && currentPath && (allowedKeys.has(currentPath) || allowedKeys.has(currentPath.split('.').pop())),
     );
     const effectiveOpts = isVaultExempt ? { ...scanOpts, onlySecrets: true } : scanOpts;
-    const hits = scanNamedText(name, value, effectiveOpts);
+    const hits = scanNamedText(name, value, effectiveOpts, isInList);
     if (hits.length === 0) return value;
     found(hits);
     return redactValues ? redactHits(value, hits, effectiveOpts) : value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubStructuredValue(item, scanOpts, allowedKeys, currentPath, stats, redactValues, name));
+    return value.map((item) => scrubStructuredValue(item, scanOpts, allowedKeys, currentPath, stats, redactValues, name, true));
   }
   if (typeof value === 'object') {
     const next = {};

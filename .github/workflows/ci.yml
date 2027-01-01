@@ -1322,7 +1322,7 @@ jobs:
         run: |
           cmp -s conformance/guards-md-v1/fixtures.json packages/guards-rb/fixtures.json
           chmod +x packages/guards-rb/exe/guards-md
-          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: 134 checks"
+          ./packages/guards-rb/exe/guards-md verify-conformance | grep -q "CONFORMANCE PASS: 163 checks"
           RB_OUT="$(ruby packages/guards-rb/test_guards_md.rb)"
           echo "$RB_OUT"
           echo "$RB_OUT" | grep -q "RUBY GUARDS.MD PASS"
@@ -1332,7 +1332,7 @@ jobs:
           composer validate --strict
           PHP_OUT="$(php packages/guards-php/test_guards.php)"
           echo "$PHP_OUT"
-          echo "$PHP_OUT" | grep -q "CONFORMANCE PASS: 134 checks"
+          echo "$PHP_OUT" | grep -q "CONFORMANCE PASS: 163 checks"
           echo "$PHP_OUT" | grep -q "PHP GUARDS.MD PASS"
       - name: Build and run the container images
         run: |

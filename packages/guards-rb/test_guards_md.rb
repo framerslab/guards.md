@@ -118,6 +118,14 @@ assert_true(merged["piiRedaction"]["denyPaths"].include?("**/.env") && merged["p
 assert_true(merged["piiRedaction"]["denylist"].include?("ACME-SECRET-") && merged["piiRedaction"]["denylist"].include?("SUBDIR_TOKEN"), "merged denylist")
 assert_equal(["shared-allow"], merged["piiRedaction"]["allowlist"], "merged allowlist intersection")
 
+assert_true(GuardsMd.match_deny_path?("a/keys/archive.pub", ["keys"]), "folder closes a sample")
+assert_true(GuardsMd.match_deny_path?("a/long/é/x.pub", ["a/**/?"]), "one character folder")
+assert_true(!GuardsMd.match_deny_path?("a/É", ["a/é"]), "only ASCII folds")
+assert_raises_parse(header + "pii_redaction:\n  deny_paths: [a//b]\n---", "empty path part")
+assert_raises_parse(header + "preset: missing\n---", "unknown preset")
+literal = GuardsMd.parse_policy(header + "redaction:\n" + '  denylist: ["a\nb"]' + "\n---")
+assert_equal(['a\nb'], literal["piiRedaction"]["denylist"], "literal backslash")
+
 # match_deny_path?
 patterns = parsed["piiRedaction"]["denyPaths"]
 assert_true(GuardsMd.match_deny_path?(".env", patterns), ".env denied")
@@ -215,6 +223,15 @@ tail = "-e29b-41d4-a716-446655440000" + " " * 40
   assert_equal(expected, GuardsMd.guard_stream(input.chars, policy: policy).to_a.join, "#{settings} stream")
 end
 
+body = "-----BEGIN PRIVATE KEY-----\n" + ("A" * 64 + "\n") * 300
+footer = "-----END PRIVATE KEY-----"
+complete = body + footer + " done"
+expected = "[PEM_PRIVATE_KEY_REDACTED] done"
+assert_equal(expected, GuardsMd.redact_one_pass(complete), "long PEM in one pass")
+[[complete], [body, footer[0, 10], footer[10..] + " done"]].each do |pieces|
+  assert_equal(expected, GuardsMd.guard_stream(pieces).to_a.join, "long PEM and split footer")
+end
+
 # Fail-closed oversized (>5000 char) unterminated PEM stream
 oversized_pem = "lead-in -----BEGIN PRIVATE KEY-----\n" + ("M" * 5500)
 drained_pem = GuardsMd.guard_stream(split_chunks(oversized_pem, 64), policy: parsed).to_a.join
@@ -306,6 +323,6 @@ out_vc = StringIO.new
 err_vc = StringIO.new
 rc_vc = GuardsMd::CLI.run(["verify-conformance"], stdout: out_vc, stderr: err_vc)
 assert_equal(0, rc_vc, "CLI verify-conformance exit code (#{err_vc.string})")
-assert_true(out_vc.string.include?("CONFORMANCE PASS: 134 checks"), "CLI verify-conformance 134 checks output")
+assert_true(out_vc.string.include?("CONFORMANCE PASS: 163 checks"), "CLI verify-conformance 163 checks output")
 
 puts "RUBY GUARDS.MD PASS"

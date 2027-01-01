@@ -299,6 +299,8 @@ def _validate_pattern(value: str, line: int) -> None:
         raise GuardsPolicyParseError("Write separate entries instead of braces", line)
     if "\\" in value:
         raise GuardsPolicyParseError("Use / between folders", line)
+    if value in ("/", "./") or "//" in value:
+        raise GuardsPolicyParseError("Write a name between slashes and after a leading slash", line)
     for part in value.removeprefix("./").split("/"):
         if part in (".", ".."):
             raise GuardsPolicyParseError("Remove . and .. except for an initial ./", line)
@@ -440,11 +442,13 @@ def _read_header(markdown: str, source: Dict[str, int]) -> Dict[str, Any]:
             stack.append((path, parent[key]))
         elif is_map and rest == "{}":
             parent[key] = {}
+        elif path in ("issuer", "standard", "license", "$schema"):
+            parent[key] = _parse_list_string(rest, number, key)
         elif path == "guards_spec":
             version = _unquote_string(rest, number)
             if version != "1.0":
                 raise GuardsPolicyParseError(
-                    f"This file is written for {version}, and this program reads 1.0. Update it.", number
+                    f"This file is written for {version}, and this program reads 1.0. Update the program.", number
                 )
             parent[key] = version
         else:
@@ -734,9 +738,10 @@ def _merge_request_policy(parent: Dict[str, Any], child: Dict[str, Any]) -> Dict
 
 def _strip_leading_dot_slash(path: str) -> str:
     norm = path.replace("\\", "/")
-    while norm.startswith("./"):
-        norm = norm[2:]
-    return norm
+    start = 0
+    while norm.startswith("./", start):
+        start += 2
+    return norm[start:]
 
 
 # A pattern reads as in .gitignore: a name alone counts in every folder, a slash in front or inside ties it to the top, and one at
@@ -754,29 +759,43 @@ def _normalize_deny_pattern(pattern: str) -> str:
     return path.lstrip("/") if folder else path
 
 
-def _glob_to_regex(pattern: str) -> re.Pattern[str]:
-    norm = pattern.removeprefix("/")
-    parts: List[str] = ["^"]
-    i = 0
-    n = len(norm)
-    while i < n:
-        if norm[i : i + 3] == "**/":
-            parts.append("(?:.*/)?")
-            i += 3
-        elif norm[i : i + 2] == "**":
-            parts.append(".*")
-            i += 2
-        elif norm[i] == "*":
-            parts.append("[^/]*")
+_ASCII_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _matches_name(pattern: str, name: str) -> bool:
+    # Only the most recent star needs to grow if the next character fails.
+    i = j = retry = 0
+    star = -1
+    while j < len(name):
+        if i < len(pattern) and pattern[i] == "*":
+            star, retry = i, j
             i += 1
-        elif norm[i] == "?":
-            parts.append("[^/]")
+        elif i < len(pattern) and pattern[i] in ("?", name[j]):
             i += 1
+            j += 1
+        elif star >= 0:
+            retry += 1
+            i, j = star + 1, retry
         else:
-            parts.append(re.escape(norm[i]))
-            i += 1
-    parts.append(r"\Z")  # a file name may hold a line break
-    return re.compile("".join(parts), re.IGNORECASE | re.DOTALL)
+            return False
+    return all(ch == "*" for ch in pattern[i:])
+
+
+def _matches_path(pattern: str, names: Sequence[str], ending: str) -> bool:
+    # Each row says which path prefixes match the pattern so far.
+    parts = pattern.removeprefix("/").split("/")
+    row = [True] + [False] * len(names)
+    for index, part in enumerate(parts):
+        if part == "**":
+            if index == len(parts) - 1:
+                # A folder rule needs at least one name below the folder.
+                return any(row[:-1])
+            for j in range(1, len(row)):
+                row[j] = row[j] or row[j - 1]
+        else:
+            row = [False] + [row[j] and _matches_name(part, name) for j, name in enumerate(names)]
+    # A matching ancestor closes the file regardless of its ending.
+    return any(row[1:-1]) or (row[-1] and pattern.endswith(ending))
 
 
 def load_policy_for_dir(directory: Union[str, os.PathLike[str]] = ".", *, root: Optional[Path] = None) -> Dict[str, Any]:
@@ -794,17 +813,15 @@ _SHOWN_ENDINGS = (".example", ".sample", ".template", ".defaults", ".dist", ".sc
 def match_deny_path(file_path: str, patterns: Sequence[str]) -> bool:
     """Return True if a repository-relative or absolute file path matches any deny_paths glob."""
     norm = posixpath.normpath(_strip_leading_dot_slash(file_path))
-    while norm.startswith("./"):
-        norm = norm[2:]
-    while norm.startswith("/"):
-        norm = norm[1:]
-    lower = norm.lower()
-    ending = next((suffix for suffix in _SHOWN_ENDINGS if lower.endswith(suffix)), "")
+    if not file_path or norm in (".", "/", "//"):
+        return False
+    names = norm.lstrip("/").translate(_ASCII_FOLD).split("/")
+    ending = ""
+    if patterns is not _PY_SELF_PROTECTED_GLOBS:
+        ending = next((suffix for suffix in _SHOWN_ENDINGS if names[-1].endswith(suffix)), "")
     for pattern in patterns:
-        pat = _normalize_deny_pattern(pattern)
-        if ending and patterns is not _PY_SELF_PROTECTED_GLOBS and not pat.lower().endswith(("/**", ending)):
-            continue
-        if _glob_to_regex(pat).match(norm):
+        pat = _normalize_deny_pattern(pattern).translate(_ASCII_FOLD)
+        if _matches_path(pat, names, ending):
             return True
     return False
 
@@ -1178,9 +1195,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "PEM_PRIVATE_KEY",
         True,
         "pre",
-        re.compile(
-            r"-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----(?:[\s\S]{1,16384}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|[\s\S]{0,16384}$)"
-        ),
+        re.compile(_PEM_BEGIN_RE.pattern + r".*?(?:" + _PEM_END_RE.pattern + r"|\Z)", re.DOTALL),
         None,
         None,
     ),
@@ -1724,9 +1739,8 @@ def redact_one_pass(
 class StreamRedactor:
     """Stateful bounded-lookahead streaming redactor (`push(chunk) -> flush()`).
 
-    Fails closed into drain mode if an unterminated PEM block exceeds ``max_block_chars`` or an
-    unbounded JWT/URI/password token exceeds ``max_token_chars`` so memory stays strictly bounded
-    and no partial secret bytes leak.
+    Once an open PEM block fills the holdback, discard its body through the footer.
+    Long JWT, URI and password tokens have their own limits and delimiters.
     """
 
     def __init__(
@@ -1772,11 +1786,11 @@ class StreamRedactor:
         longest_allowed = max(map(len, pii_cfg.get("allowlist", ())), default=0)
         longest_denied = max(map(len, pii_cfg.get("denylist", ())), default=0)
         self._eff_holdback = max(
-            32, resolved_holdback, longest_denied, min(longest_allowed, resolved_max_token)
+            50 if self._pem_active else 32, resolved_holdback, longest_denied, min(longest_allowed, resolved_max_token)
         )
         self._eff_left = max(96, left_context_chars)
         self._eff_max_token = max(self._eff_holdback, resolved_max_token)
-        self._eff_max_block = max(self._eff_max_token, resolved_max_block)
+        self._eff_max_block = min(self._eff_holdback, resolved_max_block)
         self._left_context = ""
         self._buf = ""
         self._drain_mode: Optional[str] = None
@@ -1887,10 +1901,11 @@ class StreamRedactor:
 
         open_pem_start = -1
         if self._pem_active:
-            for pm in _PEM_BEGIN_RE.finditer(win):
-                if pm.start() >= base and not _PEM_END_RE.search(win[pm.end() :]):
+            for pm in _PEM_BEGIN_RE.finditer(win, base):
+                if not _PEM_END_RE.search(win, pm.end()):
                     open_pem_start = pm.start()
                     safe_cut = min(safe_cut, pm.start() - base)
+                    break
 
         if open_pem_start >= base and (len(win) - open_pem_start) > self._eff_max_block:
             emitted: List[str] = []
@@ -1901,7 +1916,7 @@ class StreamRedactor:
                     emitted.append(piece)
             emitted.append(self._drained("PEM_PRIVATE_KEY", "PEM_PRIVATE_KEY"))
             self._drain_mode = "pem"
-            self._drain_tail = win[-64:]
+            self._drain_tail = win[max(open_pem_start, len(win) - 64):]
             self._left_context = (self._left_context + self._buf[:prefix_len])[-self._eff_left:]
             self._buf = ""
             return "".join(emitted)
@@ -1911,7 +1926,8 @@ class StreamRedactor:
             if m.end == len(win):
                 if m.category == "CUSTOM_DENYLIST" and not m.is_prefix:
                     continue
-                if m.end - m.start >= self._eff_max_token:
+                # A PEM block ends at its footer, never at a token separator.
+                if m.category != "PEM_PRIVATE_KEY" and m.end - m.start >= self._eff_max_token:
                     oversized_hit = m
                     break
                 safe_cut = min(safe_cut, m.start - base)

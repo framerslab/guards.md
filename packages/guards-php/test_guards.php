@@ -112,6 +112,14 @@ foreach (["\t\tdeny_paths: [a]", "  deny_paths:\n    - 123", "  deny_paths: [fal
     assertThrowsParse("---\nguards_spec: \"1.0\"\npii_redaction:\n{$invalid}\n---\n", $invalid);
 }
 
+assertTrue(Guards::matchDenyPath('a/keys/archive.pub', ['keys']), 'folder closes a sample');
+assertTrue(Guards::matchDenyPath('a/long/é/x.pub', ['a/**/?']), 'one character folder');
+assertTrue(!Guards::matchDenyPath('a/É', ['a/é']), 'only ASCII folds');
+assertThrowsParse($header . "pii_redaction:\n  deny_paths: [a//b]\n---", 'empty path part');
+assertThrowsParse($header . "preset: missing\n---", 'unknown preset');
+$literal = Guards::parsePolicy($header . "redaction:\n" . '  denylist: ["a\nb"]' . "\n---");
+assertSameValue(['a\nb'], $literal['piiRedaction']['denylist'], 'literal backslash');
+
 // matchDenyPath
 $patterns = $parsed['piiRedaction']['denyPaths'];
 assertTrue(Guards::matchDenyPath('.env', $patterns), '.env denied');
@@ -206,6 +214,15 @@ foreach ([
     assertSameValue($expected, Guards::redactOnePass($input, $policy), "{$settings} one pass");
     $pieces = Guards::guardStream(splitChunks($input, 1), $policy);
     assertSameValue($expected, implode('', iterator_to_array($pieces, false)), "{$settings} stream");
+}
+
+$body = "-----BEGIN PRIVATE KEY-----\n" . str_repeat(str_repeat('A', 64) . "\n", 300);
+$footer = '-----END PRIVATE KEY-----';
+$complete = $body . $footer . ' done';
+$expected = '[PEM_PRIVATE_KEY_REDACTED] done';
+assertTrue(Guards::redactOnePass($complete) === $expected, 'long PEM in one pass');
+foreach ([[$complete], [$body, substr($footer, 0, 10), substr($footer, 10) . ' done']] as $pieces) {
+    assertTrue(implode('', iterator_to_array(Guards::guardStream($pieces), false)) === $expected, 'long PEM and split footer');
 }
 
 // Fail-closed oversized (>5000 char) unterminated PEM stream
@@ -306,6 +323,6 @@ foreach ($fixtures['denyPathCases'] as $case) {
     assertSameValue($case['denied'], Guards::matchDenyPath($case['path'], $case['patterns']), $case['path']);
     $checks++;
 }
-assertSameValue(134, $checks, 'shared cases');
+assertSameValue(163, $checks, 'shared cases');
 echo "CONFORMANCE PASS: {$checks} checks\n";
 echo "PHP GUARDS.MD PASS\n";

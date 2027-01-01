@@ -99,7 +99,7 @@ test('the version comes first, then the earliest bad line', () => {
     [doc('bad: 1\nmode:\tbad'), 3], [doc('redaction:\n  categories:\n    - EMAIL\n    - UNKNOWN'), 6],
     [doc(`redaction:\n  denylist:\n    - x\n    - ${'z'.repeat(65)}\n  max_token_chars: 64`), 6],
     [doc('deny_paths: ["a" "b"]'), 3], [doc('deny_paths:\n  - - x'), 4],
-  ]) assert.throws(() => parseGuardsPolicy(input), { name: 'GuardsPolicyParseError', line });
+  ] as Array<[string, number]>) assert.throws(() => parseGuardsPolicy(input), { name: 'GuardsPolicyParseError', line });
 });
 
 test('only a small x or o starts a hexadecimal or octal number', () => {

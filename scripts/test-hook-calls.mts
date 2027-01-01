@@ -15,12 +15,12 @@ for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DI
 process.env.GIT_CONFIG_GLOBAL = path.join(path.dirname(project), 'empty.gitconfig');
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 export interface HookCallCase {
-  command?: string;
-  want: string;
-  tool?: string;
+  command?: any;
+  want: any;
+  tool?: any;
   dir?: string;
   input?: any;
-  agent?: string;
+  agent?: any;
   payload?: any;
   env?: Record<string, string | undefined>;
   says?: RegExp;

@@ -78,7 +78,7 @@ function git(program, args) {
 
 let total = 0;
 let wrong = 0;
-function ask(want: 'allowed' | 'refused' | 'error', tool: string, value: string | Record<string, any>, root: string = top, cwd: string = root, agent: string = 'claude'): void {
+function ask(want: string, tool: string, value: string | Record<string, any>, root: string = top, cwd: string = root, agent: string = 'claude'): void {
   const posix = root.startsWith('/');
   const paths = posix ? path.posix : win;
   host.platform = posix ? process.platform : 'win32';

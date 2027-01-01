@@ -48,7 +48,7 @@ const place = (name: string, { as = onWindows ? 'win32' : 'darwin', bin = {}, ho
   fs.mkdirSync(dir, { recursive: true });
   fs.mkdirSync(tools);
   for (const [tool, text] of Object.entries(bin)) fs.writeFileSync(path.join(tools, tool), text, { mode: 0o755 });
-  const env = { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, 'none'), PATH: [tools, path.dirname(git)].join(path.delimiter), AS_SYSTEM: as, CODEX_HOME: path.join(home, '.codex') };
+  const env: Record<string, any> = { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, 'none'), PATH: [tools, path.dirname(git)].join(path.delimiter), AS_SYSTEM: as, CODEX_HOME: path.join(home, '.codex') };
   delete env.CLAUDE_CONFIG_DIR;
   delete env.XDG_CONFIG_HOME; // hosted Linux sets it, and then git's own ignore file is not below this case's home
   const cli = (...args) => {
@@ -710,7 +710,7 @@ if (!onWindows) {
   // Each way of writing a line of the list, with names it has to close and names it has to leave open. The check's own reading
   // says which is which, and with those files on the disk the rules the lock writes for each agent have to close the same: one
   // fewer and a file is open to a script, one more and ordinary work stops. That holds for a name in other capitals too.
-  const forms = [
+  const forms: any[] = [
     // a name alone, a name with a star, and the same with **/ in front: in every folder
     [['token.txt'], ['token.txt', 'a/token.txt', 'a/b/Token.TXT'], ['token.txt.bak', 'a/mytoken.txt', 'token']],
     [['*.sqlite'], ['db.sqlite', 'data/app.sqlite', 'data/APP.SQLITE', '.sqlite'], ['db.sqlite3', 'sqlite', 'data/db.sqlite.md']],
@@ -801,7 +801,7 @@ if (!onWindows) {
   // What `guards-md check` fails closes no file, and a lock made of it would say that it does. "*" at the top is every file.
   const p = place('refused');
   const policy = p.read('GUARDS.md');
-  for (const [line, why] of [['**/*.{pem,key}', /separate entry/], ['!.env.test', /no exceptions/], ['*', /closes the whole project/]]) {
+  for (const [line, why] of [['**/*.{pem,key}', /separate entry/], ['!.env.test', /no exceptions/], ['*', /closes the whole project/]] as Array<[string, RegExp]>) {
     p.put('GUARDS.md', policy.replace(/deny_paths:\r?\n/, `deny_paths:\n  - "${line}"\n`));
     const r = p.cli('lock');
     is(`a list with "${line}" in it is not locked, and the reason is given`, r.exit === 1 && /Nothing was locked/.test(r.out) && why.test(r.out) && [CLAUDE, CODEX, NOTE].every((f) => p.read(f) === null), r.out);

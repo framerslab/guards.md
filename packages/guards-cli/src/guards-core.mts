@@ -144,6 +144,7 @@ export type GuardsSubfolderPolicy = {
 
 export interface GuardsScanOptions {
   enabled?: boolean;
+  presets?: string[];
   categories?: Set<string> | string[];
   onlySecrets?: boolean;
   codeDiffImmunity?: boolean;
@@ -182,8 +183,11 @@ export interface GuardsCustomGuardPlugin {
 export interface GuardsScanHit {
   category: string;
   isSecret: boolean;
-  start: number;
-  end: number;
+  start?: number;
+  end?: number;
+  value?: string;
+  isPrefix?: boolean;
+  isLiteral?: boolean;
 }
 export type GuardFinding = GuardsScanHit;
 
@@ -213,6 +217,7 @@ export interface GuardedFetchOptions {
   policy?: GuardsPolicy | string;
   fetch?: typeof fetch;
   onReceipt?: (receipt: GuardsReceipt) => void;
+  customDetectors?: GuardsCustomDetectorSpec[] | { custom_detectors_spec: '1.0'; detectors: GuardsCustomDetectorSpec[] };
 }
 
 export interface GuardsPremiseVerdict {
@@ -1023,7 +1028,7 @@ function uniqueDenyPaths(first: readonly string[] = [], second: readonly string[
 // Ignore unrelated values before tokenizing them. A dependency can use keys
 // and syntax from a newer version, even in the old pii_redaction section.
 export function parseSubfolderPolicy(markdown: string, { onWarning }: { onWarning?: (warning: string) => void } = {}): GuardsSubfolderPolicy {
-  const rows = headerRows(markdown, true).reverse();
+  const rows: any = headerRows(markdown, true).reverse();
   const lists = new Map();
   let legacy = false, extra = false;
   while (rows.length) {
@@ -1107,7 +1112,7 @@ export function expandCategories(piiPolicy?: GuardsPiiRedactionPolicy): string[]
     }
     return Array.from(explicit);
   }
-  const out = new Set();
+  const out = new Set<string>();
   for (const preset of piiPolicy.presets || []) {
     if (preset === 'secrets') for (const c of SECRET_CATEGORIES) out.add(c);
     if (preset === 'financial') for (const c of FINANCIAL_CATEGORIES) out.add(c);
@@ -1202,7 +1207,7 @@ export function combineRootPolicies(parent: GuardsPolicy, child: GuardsPolicy): 
     },
     piiRedaction: {
       enabled: parent.piiRedaction.enabled || child.piiRedaction.enabled,
-      presets: unionStrings(parent.piiRedaction.presets, child.piiRedaction.presets),
+      presets: unionStrings(parent.piiRedaction.presets, child.piiRedaction.presets) as GuardsPiiPreset[],
       ...(parent.piiRedaction.categories || child.piiRedaction.categories
         ? { categories: unionStrings(expandCategories(parent.piiRedaction), expandCategories(child.piiRedaction)) }
         : {}),
@@ -1402,7 +1407,7 @@ export function compilePathGlob(pattern: string, { caseSensitive = false, deny =
     }
     // matched[j] says whether the first j parts fit through this name. A **
     // either consumes the name or takes no names at all. Keep only one row.
-    const matched = new Uint8Array(parts.length + 1);
+    const matched: any = new Uint8Array(parts.length + 1);
     matched[0] = 1;
     for (let j = 0; parts[j] === '**'; j++) matched[j + 1] = 1;
     for (let i = 0; i < names.length; i++) {
@@ -1779,7 +1784,7 @@ function pemSpan(match, text) {
   return { start: match.index, end, value: text.slice(match.index, end), next: end };
 }
 
-const STREAM_RULES = [
+const STREAM_RULES: any[] = [
   { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: new RegExp(PEM_BEGIN_RE), extractSpan: pemSpan },
   { category: 'ANTHROPIC_KEY', isSecret: true, stage: 'pre', re: /\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b/g },
   { category: 'OPENAI_KEY', isSecret: true, stage: 'pre', re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b/g, validate: (m) => !SYNTHETIC_PLACEHOLDER_RE.test(m) },
@@ -3365,7 +3370,7 @@ function percentDecoded(text) {
 /** The paths that a text may stand for: '.env' for file:.env, x://h/a?file=.env, %2eenv, HEAD:.env and .env:12. Empty for a page on another computer. */
 export function pathSpellings(raw: string): string[] {
   const text = String(raw ?? '').trim().replace(/^(["'`])([^]*)\1$/, '$2').trim().replace(/^view-source:/i, '');
-  const found = new Set();
+  const found = new Set<string>();
   const add = (given) => {
     let one = given.split('\0')[0].replace(/::\$DATA$/i, '');
     for (let i = 0; i < 3 && one && one.length <= 4096; i += 1) {
@@ -3572,7 +3577,7 @@ function openedIn(program, reader) {
 function withoutHereDocuments(text, read) {
   if (!text.includes('<<')) return text;
   const lines = text.split('\n');
-  const last = new Map(lines.map((line, i) => [line.trim(), i]));
+  const last = new Map<string, number>(lines.map((line: any, i: number) => [line.trim(), i]));
   const out = [];
   for (let i = 0; i < lines.length; i += 1) {
     const start = /(?<!<)<<-?[ \t]*(["']?)(\w+)\1/.exec(lines[i]);
@@ -3711,7 +3716,7 @@ function commandFiles(text, found = [], depth = 0, room = { names: 2000, seen: n
  * The files a tool call names: [{ named: as the call writes it, paths: what it may stand for, inCommand }]. `isThere(path)` is asked about short
  * texts under names that say nothing, such as { args: ['.env'] }. Without it only the names of the fields count.
  */
-export function filesInCall(toolName: string, args: unknown, isThere: ((path: string) => boolean) | null = null): Array<{ named: string; paths: string[]; inCommand: boolean; pattern?: boolean }> {
+export function filesInCall(toolName: string, args: any, isThere: ((path: string) => boolean) | null = null): Array<{ named: string; paths: string[]; inCommand: boolean; pattern?: boolean }> {
   const found = [];
   const tool = String(toolName || '').replace(/([a-z])([A-Z])/g, '$1_$2').replace(/-/g, '_').toLowerCase();
   const isTerminal = TERMINAL_TOOL_RE.test(tool) && !/apple_?script|osascript/.test(tool);
@@ -4239,7 +4244,7 @@ export function createGuardPipeline(options: GuardPipelineOptions = {}): GuardPi
       });
     },
 
-    async guardMemoryWrite(entry = {}) {
+    async guardMemoryWrite(entry: any = {}): Promise<any> {
       const { userMessage = '', draftReply = '', record } = namedValues('guardMemoryWrite', '{ userMessage, draftReply, record }', entry);
       const action = policy.boundaries.memoryWrite;
       if (action === 'off' && !hasCustomGuardsFor('memory_write')) {
@@ -4919,7 +4924,7 @@ function normalizePipelineCustomDetectors(rawCustom) {
   return fnAdapters;
 }
 
-const COMPILER_INT8_FACETS = [
+const COMPILER_INT8_FACETS: any[] = [
   { id: 'clinical', label: 'Clinical & patient data', threshold: 110, bias: -40, cues: [['hipaa', 140], ['phi', 135], ['ehr', 135], ['emr', 135], ['fhir', 130], ['hl7', 130], ['patient', 95], ['patients', 95], ['clinician', 110], ['physician', 105], ['nurse', 95], ['triage', 100], ['medical', 95], ['clinical', 120], ['hospital', 100], ['healthcare', 120], ['clinic', 105], ['therapy', 95], ['mrn', 140], ['npi', 130], ['copay', 105], ['diagnosis', 105], ['telehealth', 120]] },
   { id: 'financial', label: 'Payments, banking & PCI', threshold: 110, bias: -40, cues: [['pci', 140], ['pci-dss', 150], ['fintech', 130], ['payment', 95], ['payments', 95], ['checkout', 95], ['stripe', 90], ['cardholder', 140], ['credit card', 130], ['iban', 135], ['ach', 115], ['routing number', 135], ['ein', 105], ['payroll', 115], ['billing', 85], ['refund', 95], ['refunds', 95], ['chargeback', 115], ['ledger', 95], ['banking', 105]] },
   { id: 'support_vault_advisory', label: 'Customer support tool lookup', threshold: 115, bias: -45, cues: [['customer support', 125], ['support agent', 120], ['support bot', 120], ['helpdesk', 120], ['zendesk', 120], ['intercom', 115], ['crm', 105], ['salesforce', 105], ['hubspot', 105], ['order lookup', 125], ['lookup customer', 125], ['session vault', 145]] },
@@ -6040,7 +6045,7 @@ const quotedForShell = (word) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word :
  * The plain words behind a program and its flags: [name, value or null, how]. `how` is 'part' for one letter of -abc and 'value' for a
  * word that the flag before it took as its value. Quotes make no difference, and behind -- everything is a plain word.
  */
-function argumentsOf(words, spec = {}) {
+function argumentsOf(words: any[], spec: Record<string, any> = {}) {
   const takes = wordSet(spec.takes);
   const drops = spec.drops ? spec.drops.split(' ') : [];
   const plain = [];

@@ -10,6 +10,19 @@ interface ObjectConstructor {
   values<T = any>(o: { [s: string]: T } | ArrayLike<T>): T[];
 }
 
+interface SetConstructor {
+  new <T = any>(values?: readonly T[] | Iterable<T> | null): Set<T>;
+}
+
+interface MapConstructor {
+  new <K = any, V = any>(entries?: readonly (readonly [K, V])[] | Iterable<readonly [K, V]> | null): Map<K, V>;
+}
+
+interface ArrayConstructor {
+  from<T = any>(iterable: Iterable<T> | ArrayLike<T>): T[];
+  from<T = any, U = any>(iterable: Iterable<T> | ArrayLike<T>, mapfn: (v: T, k: number) => U, thisArg?: any): U[];
+}
+
 interface PromiseConstructor {
   new <T = any>(executor: (resolve: (value?: T | PromiseLike<T>) => void, reject: (reason?: any) => void) => void): Promise<T>;
 }
@@ -242,6 +255,9 @@ interface Buffer extends Uint8Array {
   subarray(start?: number, end?: number): Buffer;
   slice(start?: number, end?: number): Buffer;
   copy(target: Uint8Array, targetStart?: number, sourceStart?: number, sourceEnd?: number): number;
+  indexOf(value: string | number | Uint8Array, byteOffset?: number, encoding?: string): number;
+  lastIndexOf(value: string | number | Uint8Array, byteOffset?: number, encoding?: string): number;
+  includes(value: string | number | Uint8Array, byteOffset?: number, encoding?: string): boolean;
   [key: string]: any;
 }
 declare var Buffer: {
@@ -252,6 +268,7 @@ declare var Buffer: {
   allocUnsafe(size: number): Buffer;
   concat(list: readonly Uint8Array[], totalLength?: number): Buffer;
   isBuffer(obj: any): obj is Buffer;
+  isEncoding(encoding: any): boolean;
   byteLength(string: string | Uint8Array | ArrayBuffer, encoding?: string): number;
   compare(buf1: Uint8Array, buf2: Uint8Array): number;
 };
@@ -337,6 +354,7 @@ declare var location: any;
 declare var self: any;
 declare var Worker: any;
 declare var guardsCopy: any;
+declare function foldPath(text: string): string;
 
 declare module 'node:assert' {
   const assert: any;

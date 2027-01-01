@@ -124,7 +124,7 @@ for (const [name, shell] of shells) {
 // A branch from before the check has no .guards, and a session keeps the lines it has read. They go on from the copy in the git folder.
 spawnSync('git', ['init', '-q'], { cwd: dir, env: withNode });
 // For each agent its line in a kind of shell, how it asks about a command, and the yes and the no in the answer.
-const asked = {
+const asked: Record<string, any> = {
   'Gemini CLI': { line: () => gemini.BeforeTool[0].hooks[0].command, input: (command) => ({ tool_name: 'run_shell_command', tool_input: { command } }), yes: '"decision":"allow"', no: '"decision":"deny"' },
   Cursor: { line: () => cursor.command, input: (command) => ({ tool_name: 'Shell', tool_input: { command } }), yes: '"permission":"allow"', no: '"permission":"deny"' },
   Copilot: { line: (kind) => ({ sh: copilot.bash, powershell: copilot.powershell })[kind], input: (command) => ({ toolName: 'bash', toolArgs: JSON.stringify({ command }) }), yes: '"permissionDecision":"allow"', no: '"permissionDecision":"deny"' },

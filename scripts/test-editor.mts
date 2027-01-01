@@ -422,7 +422,7 @@ assert.deepEqual(await share('GUARDS.md'), { a: 'Other notes', g: read('GUARDS.m
 
 for (const row of ['data-wb-tab', 'data-preview-file', 'data-src-file']) {
   const buttons = all('[' + row + ']');
-  for (const [from, key, to] of [[0, 'End', -1], [-1, 'ArrowRight', 0], [0, 'ArrowLeft', -1], [-1, 'Home', 0]]) {
+  for (const [from, key, to] of [[0, 'End', -1], [-1, 'ArrowRight', 0], [0, 'ArrowLeft', -1], [-1, 'Home', 0]] as Array<[number, string, number]>) {
     await buttons.at(from).fire('keydown', { key });
     const selected = buttons.at(to);
     assert.equal(document.activeElement, selected);

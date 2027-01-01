@@ -1328,11 +1328,12 @@ const IMMUNE_PATTERNS = [
   new RegExp(`\\b(?:YOUR_API_KEY|YOUR_SECRET_KEY|sk-test-example-0000|${DOC_STRIPE_SAMPLE}|${DOC_AWS_SAMPLE})\\b`, 'g'),
 ];
 
-// An address without a user, or with a driver in front, is mostly written with a value that is filled in later: redis://:${REDIS_PASSWORD}@redis.
+// An address without a user, with a driver in front or with a host as short as db is mostly written with a value that is filled in later, or with
+// the default of a database on the same machine: redis://:${REDIS_PASSWORD}@redis.
 const FILLED_IN_LATER_RE = /[{}]|^(?:\$[A-Za-z_(]|<|%)|change.?me|^(?:(?:your|my|the|some|new|default|example|sample|test|dummy|database|db|redis|postgres|postgresql|mysql|mariadb|mongo|rabbitmq|user|username|root|admin|app|password|passwd|passphrase|pass|pwd|secret|token|key|auth|credentials?|placeholder|redacted|hidden|masked|value|string|goes|insert|enter|replace|here|me|with)[_-]?)+$|^[*.x]+$/i;
 function isDatabaseSecret(value) {
-  const parts = /^[a-z]+(\+\w+)?:\/\/([^:]*):([^@]*)@/i.exec(value);
-  if (!parts || (parts[2] !== '' && (!parts[1] || /^\+srv$/i.test(parts[1])))) return true;
+  const parts = /^[a-z]+(\+\w+)?:\/\/([^:]*):([^@]*)@([^]*)$/i.exec(value);
+  if (!parts || (parts[2] !== '' && parts[4].length > 2 && (!parts[1] || /^\+srv$/i.test(parts[1])))) return true;
   return parts[2] !== parts[3] && !FILLED_IN_LATER_RE.test(parts[3]);
 }
 
@@ -1413,7 +1414,7 @@ const STREAM_RULES = [
   { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|https?)(?:\+[a-z0-9_]{1,20})?:\/\/[^\s:'"/@]{0,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{1,200}/gi, validate: isDatabaseSecret },
   { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,}/g },
   { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:sk-or-v1-[A-Za-z0-9]{32,128}|glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b/g },
-  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}(?:=[A-Za-z0-9_~+/=-]*)?)/g, valueGroup: 1, validate: (m) => isValidEnvSecretValue(m) && !/^[a-z_-]+=[^=]/.test(m) },
+  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9_~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
   {
     category: 'ENV_SECRET_ASSIGNMENT', isSecret: true, stage: 'pre',
     re: /["']?\b[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey)\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,})["']?/g,
@@ -1683,23 +1684,23 @@ function withoutOverlaps(hits) {
 const SECRET_FIELD_RE = /pass(?:word|wd|phrase)|pwd|key|token|secret|twilio/i;
 const PASSWORD_FIELD_RE = /pass(?:word|wd|phrase)|pwd/i;
 
-// What stands under such a name and is no secret: a placeholder, a sentence about it, the name of a variable or a path to the file. In a list stand
-// often several short messages or names, { errors: { password: ['is invalid'] } }, so there only a word with a number or a sign in it counts.
-function saysNoSecret(name, value, isInList) {
+// What stands under such a name and is no secret. An object holds labels, messages, rules and names of fields there far more often than text does,
+// { labels: { password: 'Mot de passe' } }. So only one word with a number or a sign in it counts, and a passphrase of several words is left alone.
+const FIELD_RULE_RE = /^[#.][\w-]+$|\[[^\]]*=[^\]]*\]|^(?:[a-z_]+(?::[^|]*)?\|)+[a-z_]+(?::[^|]*)?$|^\^.*\$$/; // #login-password, input[type=password], required|min:8, ^.{8,}$
+function saysNoSecret(name, value) {
   if (value.length < 8 || (value.length <= 256 && !isValidPasswordValue(value, true, false, true))) return true;
-  if (isInList && (/\s/.test(value) || !/\d|[^\w.:/-]/.test(value))) return true;
-  if (/\s/.test(value) && /\b(?:password|passphrase|characters?|at least|invalid|valid|required|please|enter|already|blank|empty|incorrect|wrong|does not|do not|(?:too|not) \w+)\b/i.test(value)) return true;
+  if (/ /.test(value) || !/\d|[^\p{L}\p{M}\w.:/\s-]/u.test(value) || (value.length <= 256 && FIELD_RULE_RE.test(value))) return true;
   if (PASSWORD_FIELD_RE.test(name)) return false;
   return /^[A-Z]+(?:_[A-Z]+)+(?:_\d{1,2})?$|^(?:~|\.{1,2})?[\\/][a-z]+[\\/]|^~[\\/]|^[A-Za-z]:[\\/]/.test(value);
 }
 
 /** Like scanDeterministic, for a text that stands in an object under a name, or in a list under it. */
-export function scanNamedText(name, text, opts = {}, isInList = false) {
+export function scanNamedText(name, text, opts = {}) {
   const hits = scanDeterministic(text, opts);
   if (!text || typeof name !== 'string' || opts.enabled === false) return hits;
   if (!SECRET_FIELD_RE.test(name) && !(Array.isArray(opts.customDetectors) && opts.customDetectors.length > 0)) return hits;
   const value = text.trim().replace(/^(["'`])([^]*)\1$/, '$2');
-  if (saysNoSecret(name, value, isInList)) return hits;
+  if (saysNoSecret(name, value)) return hits;
   const lead = text.indexOf(value);
   const quote = value.includes('"') && !value.includes("'") ? "'" : '"';
   const before = `${name.slice(-64)}=${quote}`;
@@ -2177,7 +2178,7 @@ export function parseJsonExact(text) {
 // Such a number and a date have no fields to look through: copied field by field, they would come out as {}.
 export const keepsAsIs = (v) => v instanceof Date || (typeof JSON.isRawJSON === 'function' && JSON.isRawJSON(v));
 
-function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, name = '', isInList = false) {
+function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, name = '') {
   if (keepsAsIs(val)) return val;
   const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
@@ -2194,13 +2195,13 @@ function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, nam
     if (val.length > 4096 && !val.includes('PRIVATE KEY-----') && (/^data:[^;]{1,128};base64,/i.test(val) || /^[A-Za-z0-9+/=\r\n]+$/.test(val))) {
       return val;
     }
-    const hits = scanNamedText(name, val, scanOpts, isInList);
+    const hits = scanNamedText(name, val, scanOpts);
     if (hits.length === 0) return val;
     found(hits);
     return observeOnly ? val : redactHits(val, hits, scanOpts);
   }
   if (Array.isArray(val)) {
-    return val.map((item) => scrubAssembledValue(item, scanOpts, shouldBlock, observeOnly, stats, name, true));
+    return val.map((item) => scrubAssembledValue(item, scanOpts, shouldBlock, observeOnly, stats, name));
   }
   if (val && typeof val === 'object') {
     if (val.type === 'thinking' && typeof val.signature === 'string' && !shouldBlock) return val;
@@ -2712,7 +2713,7 @@ function isLargeBase64Payload(str) {
   return !/\s/.test(str) && /^[A-Za-z0-9+/=_-]+$/.test(str);
 }
 
-function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, state, isInList = false) {
+function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, state) {
   if (keepsAsIs(node)) return node;
   if (node === null || node === undefined) return node;
   const found = (hits) => {
@@ -2730,7 +2731,7 @@ function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, 
   if (typeof node === 'string') {
     if (parentKey && SKIP_OUTBOUND_KEYS.has(parentKey)) return node;
     if (isLargeBase64Payload(node)) return node;
-    const hits = scanNamedText(parentKey, node, scanOpts, isInList);
+    const hits = scanNamedText(parentKey, node, scanOpts);
     if (hits.length === 0) return node;
     found(hits);
     return observeOnly ? node : redactHits(node, hits, scanOpts);
@@ -2738,7 +2739,7 @@ function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, 
   if (Array.isArray(node)) {
     let arrChanged = false;
     const nextArr = node.map((item) => {
-      const scrubbed = scrubOutboundNode(item, parentKey, scanOpts, shouldBlock, observeOnly, state, true);
+      const scrubbed = scrubOutboundNode(item, parentKey, scanOpts, shouldBlock, observeOnly, state);
       if (scrubbed !== item) arrChanged = true;
       return scrubbed;
     });
@@ -2992,7 +2993,7 @@ export function pathSpellings(raw) {
     add(text);
     if (/[?#]/.test(text)) add(text.replace(/[?#][^]*$/, ''));
     if (text.startsWith('@')) add(text.slice(1));
-    if (/.:\d+(?::\d+)?$/.test(text)) add(text.replace(/(?::\d+)+$/, ''));
+    if (/.:\d+(?::\d+)?$/.test(text)) add(text.replace(/(?::\d+){1,2}$/, ''));
     else if (/^[^:\\/]{2,}:[^:]/.test(text)) add(text.slice(text.lastIndexOf(':') + 1));
     return Array.from(found);
   }
@@ -3021,16 +3022,18 @@ export function pathSpellings(raw) {
 const BRACE = { '{': '\uE000', ',': '\uE001', '}': '\uE002' };
 function eachOfBraces(word) {
   let room = 1000;
+  const plain = (one) => one.replaceAll(BRACE['{'], '{').replaceAll(BRACE[','], ',').replaceAll(BRACE['}'], '}');
   const each = (one) => {
     const held = room > 0 && /\uE000([^\uE000\uE002]*)\uE002/.exec(one);
-    if (!held) return [one.replaceAll(BRACE['{'], '{').replaceAll(BRACE[','], ',').replaceAll(BRACE['}'], '}')];
+    if (!held) return [plain(one)];
     const range = /^(.)\.\.(.)$/.exec(held[1]);
     const from = range && range[1].charCodeAt(0);
     const choices = range ? Array.from({ length: Math.abs(range[2].charCodeAt(0) - from) + 1 }, (_, i) => String.fromCharCode(from + (range[2] > range[1] ? i : -i))).slice(0, 100) : held[1].split(BRACE[',']);
     room -= choices.length;
     return choices.flatMap((choice) => each(one.slice(0, held.index) + choice + one.slice(held.index + held[0].length)));
   };
-  return word.includes(BRACE['{']) ? each(word) : [word];
+  if (!word.includes(BRACE['{'])) return [word];
+  return word.length > 4096 ? [plain(word)] : each(word); // no path is that long
 }
 
 // What $'...' holds: \x2e and \056 are a full stop.
@@ -3038,7 +3041,7 @@ function withoutEscapes(text) {
   return text.replace(/\\(?:x([0-9a-f]{1,2})|u([0-9a-f]{1,4})|([0-7]{1,3})|([^]))/gi, (_all, hex, wide, octal, sign) => (sign ? { n: '\n', t: '\t', r: '\r' }[sign] ?? sign : String.fromCharCode(parseInt(hex ?? wide ?? octal, octal ? 8 : 16))));
 }
 
-// The words of a command as a shell would take them apart, one list for each command in it. What stands behind < or > is kept by itself.
+// The words of a command as a shell would take them apart, one list for each command in it. `toFile` says behind which of <, > and << a word stands.
 function shellCommands(text, keepBackslash) {
   const commands = [];
   let words = [];
@@ -3089,71 +3092,133 @@ function shellCommands(text, keepBackslash) {
       else endCommand();
     } else if (ch === '<' || ch === '>') {
       end();
-      toFile = true;
+      toFile = ch === '<' && text[i - 1] === '<' ? '<<' : ch;
     } else word = (word ?? '') + ch;
   }
   endCommand();
   return commands;
 }
 
-// An option of these programs that says what is left out or what is written somewhere. Its value is a name or a text, no file that is opened.
-const LEFT_OUT_RE = /^(?:(?:g?tar|bsdtar|rsync|[efrz]?grep|ag|ack|du|tree|diff|git|zip|fd|eslint|prettier|cloc|ctags) --?(?:exclude(?:-dir)?|ignore(?:-dir|-pattern|-glob)?)|tree -I|fd -E|diff -x|(?:gh|glab|hub|tea|git|svn|hg) --(?:body|title|message|subject|description|notes|search|grep|author)|gh -[bt]|(?:git|svn|hg) commit (?:-[a-z]*m|--message))$/;
+// Programs that print, copy or send the files they are given. The letters are their options that take a word which is no file to open.
+const OPENS = { cat: '', tac: '', nl: 'bdfhilnsvw', head: 'nc', tail: 'ncs', less: 'pPtTkoO', more: 'n', bat: 'lHr', batcat: 'lHr', od: 'AjNtSw', xxd: 'clgos', hexdump: 'ens', strings: 'ntTe', base64: 'wbo', base32: 'w', rev: '', sort: 'ktoST', uniq: 'fsw', cut: 'dfbc', paste: 'd', column: 'stcN', fold: 'w', fmt: 'w', pr: 'hlowNS', source: '', '.': '',
+  sed: 'el', grep: 'ABCmeD', egrep: 'ABCmeD', fgrep: 'ABCmeD', zgrep: 'ABCme', rg: 'ABCmegtTjrMd', ag: 'ABCmGp', ack: 'ABCm', awk: 'vF', gawk: 'vF', mawk: 'vF', nawk: 'vF', perl: 'eEIMm', ruby: 'eIr',
+  cp: 'St', mv: 'St', ln: 'St', install: 'gmoSt', scp: 'iPoFcJlS', rsync: 'eBMT', tar: 'CfTXbHVIKN', gtar: 'CfTXbHVIKN', bsdtar: 'CfTXbHVIKN', zip: 'xinbtPZ', '7z': '', gzip: 'S', bzip2: '', xz: 'T', zstd: 'To', diff: 'xXUICWFS', vimdiff: '',
+  'get-content': '', gc: '', type: '', 'select-string': '', sls: '', 'copy-item': '', cpi: '', 'move-item': '', dotenv: '' };
+const SEARCHES_RE = /^(?:[efz]?grep|rg|ag|ack|sed|[gmn]?awk|perl|ruby|select-string|sls)$/; // their first word is what they look for or do
+const COPIES_RE = /^(?:cp|mv|ln|install|scp|rsync|copy-item|cpi|move-item)$/; // their last word is where it goes
+const TEXT_OPTION_RE = /^--?(?:exclude(?:-dir)?|include|ignore(?:-dir|-pattern|-glob)?|glob|iglob|type(?:-not)?|regexp|expression|pattern|rsh|filter|label|color|colour|(?:after-|before-)?context|max-count|max-depth|lines|bytes|delimiter|fields|key|field-separator|destination|encoding|tail|totalcount|head|first|last)$/i;
+const QUIET_RE = /^(?:--(?:quiet|silent|count|files-with(?:out)?-match(?:es)?|brief)|-[a-zA-Z]*[qclL][a-zA-Z]*)$/; // nothing of the file is shown
+const WRAPS_RE = /^(?:sudo|doas|env|time|nohup|command|exec|nice|ionice|timeout|stdbuf|setsid|watch|then|do|else|if|while|until|!)$/;
 // These take a whole command as one word.
 const RUNS_TEXT_RE = /^(?:watch|ssh|su|doas|tmux|screen|script|parallel|nodemon|concurrently|entr|flock)$/;
-const SMALL_PROGRAM_RE = /^(?:[gmn]?awk|python[\d.]*|node|deno|bun|ruby|perl|php|osascript)$/;
-const quotedIn = (program) => Array.from(program.matchAll(/"([^"\s]{1,1024})"|'([^'\s]{1,1024})'/g), (held) => held[1] ?? held[2]);
+const SMALL_PROGRAM_RE = /^(?:python[\d.]*|pypy3?|node|deno|bun|ruby|perl|php)$/;
+const OPEN_CALL_RE = /(?:\bopen|\breadFileSync|\breadFile|\bcreateReadStream|\bfile_get_contents|\bfile|\b(?:File|IO)\.(?:read|open|readlines|foreach|binread))\s*\(?\s*(["'`])([^"'`\\\n]{1,1024})\1|\bPath\(\s*(["'])([^"'\\\n]{1,1024})\3\s*\)\s*\.\s*(?:read_text|read_bytes|open)\b/g;
+const openedIn = (program) => Array.from(program.matchAll(OPEN_CALL_RE), (held) => held[2] ?? held[4]);
 
-// The words of a command that can be a file: not what echo prints, what grep looks for or what sed puts in the place of something.
-// `isHandedOn`: another command gets what this one finds.
-function commandFiles(text, found = [], depth = 0, isHandedOn = false) {
-  // What is written with <<EOF is text, except when a shell reads it, or a language whose programs name their files in quotes.
-  const shown = text.replace(/^([^\n]*)<<-?[ \t]*(["']?)(\w+)\2([^\n]*)\n([^]*?)\n[ \t]*\3[ \t]*(?=\n|$)/gm, (all, before, _quote, _word, after, held) => {
-    if (/(?:^|[\s;|&/])(?:(?:ba|z|da|k|s)?sh|xargs)\b/.test(`${before} ${after}`)) return all;
-    if (`${before} ${after}`.split(/[\s;|&]+/).some((word) => SMALL_PROGRAM_RE.test(word.replace(/^.*\//, '')))) for (const one of quotedIn(held)) found.push({ named: one, paths: pathSpellings(one), inCommand: true, pattern: false });
-    return `${before} ${after}`;
+// What is written with <<EOF is text, except when a shell or a small program reads it. `read` gets the line that starts it and the text, and gives back
+// what of it is a command.
+function withoutHereDocuments(text, read) {
+  if (!text.includes('<<')) return text;
+  const lines = text.split('\n');
+  const last = new Map(lines.map((line, i) => [line.trim(), i]));
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const start = /(?<!<)<<-?[ \t]*(["']?)(\w+)\1/.exec(lines[i]);
+    if (!start || !(last.get(start[2]) > i)) {
+      out.push(lines[i]);
+      continue;
+    }
+    const line = `${lines[i].slice(0, start.index)} ${lines[i].slice(start.index + start[0].length)}`;
+    const held = [];
+    for (i += 1; lines[i].trim() !== start[2]; i += 1) held.push(lines[i]);
+    out.push(line, read(line, held.join('\n')));
+  }
+  return out.join('\n');
+}
+
+// The commands in $( ) and ` ` inside a word.
+function commandsInside(word) {
+  const found = word.includes('`') ? word.split('`').filter((_part, i, all) => i % 2 === 1 && i < all.length - 1) : [];
+  for (let at = word.indexOf('$('); at >= 0;) {
+    const end = word.indexOf(')', at);
+    if (end < 0) break;
+    found.push(word.slice(at + 2, end));
+    at = word.indexOf('$(', end);
+  }
+  return found;
+}
+
+// The files that a command plainly opens: the words that cat, grep, cp and their like are given, and open('...') in a one-line program. It does not
+// follow a command any further, as the check for coding agents does, so that a word which only looks like a file stops nobody's work.
+function commandFiles(text, found = [], depth = 0) {
+  const push = (word, folder = '') => {
+    const paths = pathSpellings(word);
+    found.push({ named: word, paths: folder ? [...paths, ...paths.map((one) => `${folder}/${one}`)] : paths, inCommand: true, pattern: /[*?[]/.test(word) });
+  };
+  const shown = withoutHereDocuments(text, (line, held) => {
+    const around = line.split(/[\s;|&]+/).map((word) => word.replace(/^.*\//, ''));
+    if (around.some((word) => SHELL_NAME_RE.test(word) || word === 'ssh')) return held;
+    if (around.some((word) => SMALL_PROGRAM_RE.test(word))) openedIn(held).forEach((one) => push(one));
+    return '';
   });
-  const passesOn = /\bxargs\b|\|\s*(?:ba|z|da|k)?sh\b/.test(shown); // what echo prints is then read as a command
-  // find only shows names, unless it runs something itself or anything but these gets the names.
-  isHandedOn ||= /\$\(|`|<\(|\s-(?:exec|ok|delete|fprint)|(?<!\|)\|(?!\||&?\s*(?:head|tail|sort|uniq|wc|[ef]?grep|nl|cut|column|less|more)\b)/.test(shown);
   for (const keepBackslash of shown.includes('\\') ? [false, true] : [false]) {
     let folder = '';
     for (const words of shellCommands(shown, keepBackslash)) {
+      const nameOf = (i) => (words[i]?.word || '').replace(/^.*[\\/](?=.)/, '').toLowerCase();
+      const isKnown = (i) => Object.hasOwn(OPENS, nameOf(i)) || SMALL_PROGRAM_RE.test(nameOf(i)) || SHELL_NAME_RE.test(nameOf(i));
       let at = 0;
-      while (at < words.length && (/^\w+=/.test(words[at].word) || /^(?:sudo|env|time|nohup|command|exec|then|do|else|if|while|!)$/.test(words[at].word))) at += 1;
-      const name = (words[at]?.word || '').replace(/^.*[\\/]/, '').toLowerCase();
-      const sub = name === 'git' ? words[at + 1]?.word : '';
-      const optionsEnd = words.findIndex(({ word }, i) => i > at && word === '--');
-      const isText = (option, i) => (optionsEnd < 0 || i < optionsEnd) && (LEFT_OUT_RE.test(`${name} ${option}`) || LEFT_OUT_RE.test(`${name} ${words[at + 1]?.word} ${option}`));
-      const says = (name === 'echo' || name === 'printf') && !passesOn;
-      const isGrep = /^(?:[efrz]?grep|rg)$/.test(name) || sub === 'grep';
-      let looksFor = isGrep || /^(?:ag|ack|jq|yq)$/.test(name);
-      if (looksFor && words.some(({ word }) => /^(?:-[a-z]*[ef]|--(?:regexp|file|files|from-file))(?:=|$)/.test(word))) looksFor = false;
-      words.forEach(({ word, toFile }, i) => {
-        if (i < at && !/^\w+=/.test(word)) return;
-        if (word === '') { // grep "" .env shows every line: the empty word is what it looks for
-          if (i > at && !toFile && !(sub && i === at + 1)) looksFor = false;
-          return;
-        }
-        const before = words[i - 1]?.word || '';
-        for (const inner of word.matchAll(/\$\(([^]*?)\)|`([^`]*)`/g)) if (depth < 4) commandFiles(inner[1] ?? inner[2], found, depth + 1, true);
-        if (/\s/.test(word) && depth < 4 && (SHELL_NAME_RE.test(name) || RUNS_TEXT_RE.test(name) || /^(?:-[a-z]*c|--?command|\/c)$/i.test(before) && !/^(?:git|grep|rg)$/.test(name))) commandFiles(word, found, depth + 1, isHandedOn);
-        if (i > at && SMALL_PROGRAM_RE.test(name)) for (const one of quotedIn(word)) found.push({ named: one, paths: pathSpellings(one), inCommand: true, pattern: false });
-        if (!toFile && i > at) {
-          if (says || isText(before, i - 1) || isText(word.replace(/=[^]*$/, ''), i)) return;
-          if (/^(?:find|-.*)$/.test(name) && !isHandedOn && /^-i?(?:name|path|wholename|lname|regex)$/.test(before)) return;
-          if (isGrep && (optionsEnd < 0 || i < optionsEnd) && (/^(?:-[a-zA-Z]*e|--regexp)$/.test(before) || /^(?:-e.|--regexp=)/.test(word))) return; // grep -e .env README.md
-          if (looksFor && /^-[ABCm]$/.test(before)) return; // a number of lines
-          if (looksFor && !word.startsWith('-') && !(sub && i === at + 1)) {
-            looksFor = false;
-            return;
-          }
-          if (/^(?:sed|perl)$/.test(name) && /^(?:\d+|\$)?[sy]([^\w\s\\])[^]*\1/.test(word)) return;
-        }
-        const bare = word.replace(/^--?[\w-]+=|^\w+=/, '');
-        const paths = [word, ...(bare !== word ? [bare] : []), ...(/^-[a-zA-Z]\S/.test(word) ? [word.slice(2)] : [])].flatMap(pathSpellings);
-        found.push({ named: word, paths: folder ? [...paths, ...paths.map((one) => `${folder}/${one}`)] : paths, inCommand: true, pattern: /[*?[]/.test(word) && !/^(?:ls|find|git)$/.test(name) });
-      });
-      if (name === 'cd' && words[at + 1] && !/^(?:[~$-]|\/|[a-z]:)/i.test(words[at + 1].word)) folder = folder ? `${folder}/${words[at + 1].word}` : words[at + 1].word;
+      while (at < words.length && (/^\w+=/.test(words[at].word) || WRAPS_RE.test(nameOf(at)))) {
+        const next = WRAPS_RE.test(nameOf(at)) ? [1, 2, 3, 4].find((n) => isKnown(at + n)) : 1;
+        if (next === undefined && RUNS_TEXT_RE.test(nameOf(at))) break;
+        at += next ?? 1;
+      }
+      let name = nameOf(at);
+      const given = words.slice(at + 1);
+      if (name === 'cd' && given[0] && !/^(?:[~$-]|\/|[a-z]:)/i.test(given[0].word)) folder = folder ? `${folder}/${given[0].word}` : given[0].word;
+      if (depth < 4) for (const { word } of words) for (const inner of commandsInside(word)) commandFiles(inner, found, depth + 1);
+      if (SMALL_PROGRAM_RE.test(name)) for (const { word } of given) openedIn(word).forEach((one) => push(one, folder));
+      if (depth < 4) {
+        given.forEach(({ word }, i) => {
+          if (/\s/.test(word) && (RUNS_TEXT_RE.test(name) || (SHELL_NAME_RE.test(name) && (name === 'eval' || /^(?:-[a-z]*c|--?command|\/c)$/i.test(given[i - 1]?.word || ''))))) commandFiles(word, found, depth + 1);
+        });
+      }
+      if (/^(?:curl|wget)$/.test(name)) { // only what they send
+        given.forEach(({ word }, i) => {
+          const sent = /^--(?:upload|post|body)-file=([^]+)$/.exec(word)?.[1] ?? (/^(?:-T|--(?:upload|post|body)-file)$/.test(given[i - 1]?.word || '') ? word : /(?:^|=)@([^;]+)/.exec(word)?.[1] ?? (/^file:/i.test(word) ? word : ''));
+          if (sent) push(sent, folder);
+        });
+        continue;
+      }
+      if (name === 'git' && given[0]?.word === 'show') given.slice(1).filter(({ word }) => /^[^-:][^:]*:./.test(word)).forEach(({ word }) => push(word));
+      if (name === 'git' && given[0]?.word === 'grep') {
+        given.splice(0, given.length, ...given.slice(1).filter(({ word }) => !/^:[(!^]/.test(word))); // :(exclude).env
+        name = 'grep';
+      }
+      if (!Object.hasOwn(OPENS, name)) continue;
+      const files = [];
+      let isOver = false; // behind --
+      let looksFor = SEARCHES_RE.test(name);
+      let isQuiet = false;
+      let isLeftOut = false;
+      for (let i = 0; i < given.length; i += 1) {
+        const { word, toFile } = given[i];
+        if (toFile) {
+          if (toFile === '<') files.push(word);
+        } else if (!isOver && word === '--') isOver = true;
+        else if (!isOver && /^-./.test(word)) {
+          const letter = /^-[a-zA-Z]+$/.test(word) ? word.at(-1) : '';
+          const isText = TEXT_OPTION_RE.test(word) || (letter !== '' && OPENS[name].includes(letter) && !/^(?:get-content|gc|type)$/.test(name));
+          if (SEARCHES_RE.test(name) && (/^(?:-[a-zA-Z]*[ef]|--(?:regexp|expression|file)|-[Pp]attern)$/.test(word) || /^(?:-[ef].|--(?:regexp|expression|file)=)/.test(word))) looksFor = false;
+          if (/^(?:[efz]?grep|rg|ag|ack|diff)$/.test(name) && QUIET_RE.test(word)) isQuiet = true;
+          if (name === 'zip' && /^(?:-x|--exclude)$/.test(word)) isLeftOut = true;
+          if (isText) i += 1;
+        } else if (looksFor) looksFor = false;
+        else if (!isLeftOut) files.push(word);
+      }
+      if (isQuiet || ((name === 'perl' || name === 'ruby') && !given.some(({ word }) => /^-[a-z]*[np]/.test(word)))) continue;
+      if (/^(?:g|bsd)?tar$/.test(name) && !given.some(({ word }, i) => (i === 0 ? /^-?[a-zA-Z]*[cru]/.test(word) : /^-[a-zA-Z]*[cru]/.test(word)) || /^--(?:create|append|update)$/.test(word))) continue;
+      if (COPIES_RE.test(name) && files.length > 1 && !given.some(({ word }) => /^(?:-t|--target-directory)/.test(word))) files.pop();
+      for (const one of files) push(one, folder);
     }
   }
   return found;
@@ -3253,7 +3318,7 @@ function extractCorePatchTargets(rawPatch) {
   return Array.from(new Set(targets));
 }
 
-function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues, name = '', isInList = false) {
+function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues, name = '') {
   if (value === null || value === undefined || keepsAsIs(value)) return value;
   const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
@@ -3264,13 +3329,13 @@ function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, 
       allowedKeys && currentPath && (allowedKeys.has(currentPath) || allowedKeys.has(currentPath.split('.').pop())),
     );
     const effectiveOpts = isVaultExempt ? { ...scanOpts, onlySecrets: true } : scanOpts;
-    const hits = scanNamedText(name, value, effectiveOpts, isInList);
+    const hits = scanNamedText(name, value, effectiveOpts);
     if (hits.length === 0) return value;
     found(hits);
     return redactValues ? redactHits(value, hits, effectiveOpts) : value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubStructuredValue(item, scanOpts, allowedKeys, currentPath, stats, redactValues, name, true));
+    return value.map((item) => scrubStructuredValue(item, scanOpts, allowedKeys, currentPath, stats, redactValues, name));
   }
   if (typeof value === 'object') {
     const next = {};

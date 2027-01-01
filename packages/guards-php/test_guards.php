@@ -368,6 +368,12 @@ function testLongAssignmentInPieces(): void
 
 testLongAssignmentInPieces();
 
+foreach (['Basic internationalization', 'Basic settings.service.key', 'Bearer process.env.ACCESS_TOKEN'] as $words) {
+    assertSameValue($words, Guards::redactOnePass($words), 'words and code behind Basic and Bearer');
+    $output = implode('', iterator_to_array(Guards::guardStream(splitChunks($words, 3)), false));
+    assertSameValue($words, $output, 'the same in pieces');
+}
+
 $streamed3 = '';
 foreach (Guards::guardStream(splitChunks($sample, 3), $parsed) as $piece) {
     $streamed3 .= $piece;

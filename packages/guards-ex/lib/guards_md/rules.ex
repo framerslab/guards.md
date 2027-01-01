@@ -158,7 +158,7 @@ defmodule GuardsMd.Rules do
   defp authorization do
     ~r"""
     (?<![A-Za-z0-9_])(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})
-    (?![A-Za-z0-9._~+/=-])
+    (?![A-Za-z0-9_~+/=-])
     """ux
   end
 

@@ -325,8 +325,8 @@ const IMMUNE_PATTERNS = [
 // An address without a user, or with a driver in front, is mostly written with a value that is filled in later: redis://:${REDIS_PASSWORD}@redis.
 const FILLED_IN_LATER_RE = /[{}]|^(?:\$[A-Za-z_(]|<|%)|change.?me|^(?:(?:your|my|the|some|new|default|example|sample|test|dummy|database|db|redis|postgres|postgresql|mysql|mariadb|mongo|rabbitmq|user|username|root|admin|app|password|passwd|passphrase|pass|pwd|secret|token|key|auth|credentials?|placeholder|redacted|hidden|masked|value|string|goes|insert|enter|replace|here|me|with)[_-]?)+$|^[*.x]+$/i;
 function isDatabaseSecret(value) {
-  const parts = /^[a-z]+(\+\w+)?:\/\/([^:]*):([^@]*)@/i.exec(value);
-  if (!parts || (parts[2] !== '' && (!parts[1] || /^\+srv$/i.test(parts[1])))) return true;
+  const parts = /^[a-z]+(\+\w+)?:\/\/([^:]*):([^@]*)@([^]*)$/i.exec(value);
+  if (!parts || (parts[2] !== '' && parts[4].length > 2 && (!parts[1] || /^\+srv$/i.test(parts[1])))) return true;
   return parts[2] !== parts[3] && !FILLED_IN_LATER_RE.test(parts[3]);
 }
 
@@ -407,7 +407,7 @@ const RULES = [
   { category: 'DATABASE_URI', isSecret: true, stage: 'pre', re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?|https?)(?:\+[a-z0-9_]{1,20})?:\/\/[^\s:'"/@]{0,64}:[^\s'"/@]{8,128}@[^\s"'`<>]{1,200}/gi, validate: isDatabaseSecret },
   { category: 'JWT_BEARER', isSecret: true, stage: 'pre', re: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{6,8192}\.eyJ[A-Za-z0-9_-]{6,16384}\.[A-Za-z0-9_-]{16,}/g },
   { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:sk-or-v1-[A-Za-z0-9]{32,128}|glpat-[A-Za-z0-9_-]{20,80}|GOCSPX-[A-Za-z0-9_-]{20,80}|xai-[A-Za-z0-9_-]{32,160}|gsk_[A-Za-z0-9]{32,120})\b/g },
-  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}(?:=[A-Za-z0-9_~+/=-]*)?)/g, valueGroup: 1, validate: (m) => isValidEnvSecretValue(m) && !/^[a-z_-]+=[^=]/.test(m) },
+  { category: 'API_KEY', isSecret: true, stage: 'pre', re: /\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9_~+/=-])/g, valueGroup: 1, validate: isValidEnvSecretValue },
   {
     category: 'ENV_SECRET_ASSIGNMENT', isSecret: true, stage: 'pre',
     re: /["']?\b(?:[A-Za-z0-9_]{0,32}(?:API_KEY|apiKey|SECRET_KEY|secretKey|SECRET_ACCESS_KEY|SESSION_SECRET|WEBHOOK_SECRET|PRIVATE_KEY|privateKey|ACCESS_TOKEN|accessToken|AUTH_TOKEN|authToken|JWT_SECRET|jwtSecret|SIGNING_SECRET|CLIENT_SECRET|client_secret|AccountKey))\b["']?[ \t]{0,16}[:=][ \t]{0,16}["']?([^\s'"`,;]{12,})["']?/g,

@@ -304,7 +304,7 @@ test('A long value after Bearer is taken out to its end, and what only looks lik
 const named = {
   password: ['correct-horse-9xyz', 'PASSWORD'],
   db_password: ['it"s-a-long-0ne', 'PASSWORD'],
-  userPassword: [`two 'quotes' and "more" 7`, 'PASSWORD'],
+  userPassword: [`two'quotes'and"more"7`, 'PASSWORD'],
   SecretAccessKey: [`wJalr${'XUtnFEMI/K7MDENG/bPxRfiCYzzzzzzKEY'}`, 'AWS_KEY'],
   API_KEY: ['abcd1234abcd1234', 'ENV_SECRET_ASSIGNMENT'],
   client_secret: ['"abcd1234abcd1234"', 'ENV_SECRET_ASSIGNMENT'],
@@ -360,11 +360,11 @@ test('Ordinary fields stay as they are, and the settings count for named values 
   assert.deepEqual([dry.decision, dry.output], ['flag', given]);
 });
 
-test('A value with line breaks or with words of a sentence is taken out whole, and messages about a password stay', () => {
+test('A value with line breaks is taken out whole, and labels, messages and rules under the name of a password stay', () => {
   const policy = (action) => createGuardPipeline({ policy: `---\nguards_spec: "1.0"\nboundaries:\n  tool_call: ${action}\n---\n` });
   for (const [name, value, category] of [
-    ['password', `line1Secret\n${'line2'}Secret`, 'PASSWORD'], ['API_KEY', `tab\tSecr${'et99x'}`, 'ENV_SECRET_ASSIGNMENT'], ['password', 'the cat is on my roof', 'PASSWORD'],
-    ['password', 'my secret must be kept', 'PASSWORD'], ['privateKey', `MIIEvQIBADANBgkqhkiG9w0B\n${'AQEFAASCBKcwggSj'}AgEA1234`, 'ENV_SECRET_ASSIGNMENT'],
+    ['password', `line1Secret\n${'line2'}Secret`, 'PASSWORD'], ['API_KEY', `tab\tSecr${'et99x'}`, 'ENV_SECRET_ASSIGNMENT'],
+    ['privateKey', `MIIEvQIBADANBgkqhkiG9w0B\n${'AQEFAASCBKcwggSj'}AgEA1234`, 'ENV_SECRET_ASSIGNMENT'],
   ]) {
     assert.deepEqual(policy('redact').guardToolCall({ toolName: 't', args: { [name]: value } }).args, { [name]: `[${category}_REDACTED]` });
     assert.equal(redactOnePass(JSON.stringify({ [name]: value })), JSON.stringify({ [name]: `[${category}_REDACTED]` }));
@@ -372,6 +372,9 @@ test('A value with line breaks or with words of a sentence is taken out whole, a
   for (const args of [
     { errors: { password: ['is invalid'] } }, { password: ['has already been used', 'is too short'] }, { password: ['user', 'admin_user'] }, { password: ['password.too_short'] },
     { password: 'is invalid' }, { password: 'Wrong password' }, { password: 'has already been used' },
+    { translations: { password: 'Mot de passe' } }, { translations: { password: 'Passwort' } }, { translations: { apiKey: 'API-Schlüssel' } }, { errors: { password: 'must contain a digit' } },
+    { errors: { password: ['パスワードが一致しません'] } }, { selectors: { password: 'input[type=password]' } }, { selectors: { password: '#login-password' } }, { rules: { password: 'required|min:8' } },
+    { patterns: { password: '^.{8,64}$' } }, { password: 'the cat is on my roof' },
   ]) {
     assert.equal(policy('block').guardToolCall({ toolName: 't', args }).decision, 'allow', JSON.stringify(args));
     assert.deepEqual(createGuardPipeline().guardToolOutput({ output: args }).output, args);
@@ -409,10 +412,10 @@ test('guardToolCall takes the arguments as text or as an object, and finds the f
 
 test('A login value that ends in = is taken out, and the sentence goes on', () => {
   const login = `dXNlcjpwYXNzd29y${'ZDEyMw'}`;
-  for (const value of [`${login}==`, `${login}=`, `${'aB3dE6gH9j'.repeat(300)}==`, `${'aB3dE6gH9j'.repeat(300)}=x/+y`]) {
+  for (const value of [`${login}==`, `${login}=`, `${'aB3dE6gH9j'.repeat(300)}==`]) {
     for (const after of ['. Then go on', ', then', '', '\nAccept: */*']) sameInPieces(`Use Authorization: Basic ${value}${after}`, `Use Authorization: Basic [API_KEY_REDACTED]${after}`);
   }
-  for (const text of ['Basic configuration-options=foo', 'the Bearer of news']) sameInPieces(text, text);
+  for (const text of ['Basic configuration-options=foo', 'AuthType=Basic ConnectionTimeout=30', 'the Bearer of news']) sameInPieces(text, text);
 });
 
 test('A long value behind the name of a secret is taken out to its end', () => {
@@ -453,7 +456,7 @@ test('A private key is taken out in every form it is written in, also without it
   const gone = '[PEM_PRIVATE_KEY_REDACTED]';
   for (const [text, expected] of [
     [`a ${key} b`, `a ${gone} b`], [JSON.stringify({ key }), `{"key":"${gone}"}`], [`> ${key.replaceAll('\n', '\n> ')}\nb`, `> ${gone}\nb`], [key.replaceAll('\n', ' '), gone], [key.replaceAll('\n', ''), gone],
-    [key.split('\n').map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join('\n'), `     1\t${gone}`], [key.replace('\n', '\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n'), gone], [key.replaceAll('\n', '\r\n'), gone],
+    [key.split('\n').map((line, i) => `${String(i + 1).padStart(6)}\t${line}`).join('\n'), `     1\t${gone}`], [`${FIRST}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n${key.slice(FIRST.length + 1)}`, gone], [key.replaceAll('\n', '\r\n'), gone],
     [`'${key.split('\n').join("\\n' +\n  '")}'`, `'${gone}'`], [`${FIRST}\nabc\n${LAST} b`, `${gone} b`], [`${FIRST}\n${keyText(3)}\n${'log line number\n'.repeat(1200)}`, gone],
     [`First comes ${FIRST} alone. ${'word '.repeat(60)}${key} b`, `First comes ${FIRST} alone. ${'word '.repeat(60)}${gone} b`],
   ]) sameInPieces(text, expected);

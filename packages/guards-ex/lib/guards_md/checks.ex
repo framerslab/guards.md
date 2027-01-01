@@ -18,8 +18,10 @@ defmodule GuardsMd.Checks do
   def valid?("AWS_KEY", value, _, _, _), do: value != @aws_sample
   def valid?("STRIPE_KEY", value, _, _, _), do: value != @stripe_sample
 
-  # Only Bearer and Basic have a label before the API key.
-  def valid?("API_KEY", value, _, at, [{start, _} | _]) when start < at, do: env_secret?(value)
+  # Only Bearer and Basic have a label before the API key. "Basic internationalization" is a heading.
+  def valid?("API_KEY", value, _, at, [{start, _} | _]) when start < at do
+    env_secret?(value) and not Regex.match?(~r/\A[A-Za-z][a-z]+\z/, value)
+  end
 
   def valid?("ENV_SECRET_ASSIGNMENT", value, _, _, _), do: env_secret?(value)
 

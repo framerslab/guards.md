@@ -365,6 +365,12 @@ static void TestLongAssignmentInPieces()
 
 TestLongAssignmentInPieces();
 
+foreach (var words in new[] { "Basic internationalization", "Basic settings.service.key", "Bearer process.env.ACCESS_TOKEN" })
+{
+    AssertEqual(words, GuardsEngine.RedactOnePass(words), "words and code behind Basic and Bearer");
+    AssertEqual(words, string.Concat(GuardsEngine.GuardStream(SplitFixed(words, 3))), "the same in pieces");
+}
+
 var streamed3 = string.Concat(GuardsEngine.GuardStream(SplitFixed(sample, 3), parsed));
 AssertEqual(onePass, streamed3, "3-char GuardStream equivalence");
 

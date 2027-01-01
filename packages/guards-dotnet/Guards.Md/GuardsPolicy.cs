@@ -1641,8 +1641,8 @@ public static class GuardsEngine
                 0,
                 1,
                 IsWordBoundaryLeft,
-                static (s, end) => end == s.Length || !IsTokenChar(TokenDrain.Bearer, s[end]),
-                static (val, _, _) => IsValidEnvSecretValue(val)),
+                static (s, end) => end == s.Length || s[end] == '.' || !IsTokenChar(TokenDrain.Bearer, s[end]),
+                static (val, _, _) => IsValidEnvSecretValue(val) && !IsReadableLogin(val)),
             new(
                 "ENV_SECRET_ASSIGNMENT",
                 true,
@@ -2338,6 +2338,17 @@ public static class GuardsEngine
         var passLen = atIdx - colonIdx - 1;
         var hostLen = rest.Length - atIdx - 1;
         return userLen <= 64 && passLen >= 6 && passLen <= 128 && hostLen >= 3 && hostLen <= 200;
+    }
+
+    // "Basic internationalization" is a heading, and "Bearer settings.service.key" is code.
+    private static bool IsReadableLogin(string val)
+    {
+        var parts = val.Split('.');
+        if (parts.Length == 1)
+        {
+            return val.Length > 1 && char.IsAsciiLetter(val[0]) && val.AsSpan(1).IndexOfAnyExceptInRange('a', 'z') < 0;
+        }
+        return Array.TrueForAll(parts, static part => part.Length > 0 && part.All(static ch => char.IsAsciiLetter(ch) || ch == '_'));
     }
 
     private static bool IsValidEnvSecretValue(string val)

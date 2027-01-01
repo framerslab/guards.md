@@ -178,6 +178,8 @@ module GuardsMd
   PENDING_JWT_RE = /(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?\z/
   DRAIN_WORD_RE = /\A[A-Za-z0-9_-]+/
   DRAIN_BEARER_RE = /\A[A-Za-z0-9._~+\/=-]+/
+  # "Basic internationalization" is a heading, and "Bearer settings.service.key" is code.
+  READABLE_LOGIN_RE = /\A(?:[A-Za-z][a-z]+|[A-Za-z_]+(?:\.[A-Za-z_]+)+)\z/
   # A value ends at white space, a quote, a comma or a semicolon. No \u and no \p in here: with them
   # the rule raises on a string of raw bytes, such as the body that Net::HTTP returns.
   ASSIGNMENT_CHAR = /[^[:space:]'"`,;]/
@@ -313,10 +315,10 @@ module GuardsMd
       category: "API_KEY",
       secret: true,
       post: false,
-      re: /(?<![A-Za-z0-9_])(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+\/-]{16,}={0,2})(?![A-Za-z0-9._~+\/=-])/,
+      re: /(?<![A-Za-z0-9_])(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+\/-]{16,}={0,2})(?![A-Za-z0-9_~+\/=-])/,
       group: 1,
       drain: DRAIN_BEARER_RE,
-      validate: ->(val, _m, _txt) { GuardsMd.valid_env_secret_value?(val) }
+      validate: ->(val, _m, _txt) { GuardsMd.valid_env_secret_value?(val) && !READABLE_LOGIN_RE.match?(val) }
     },
     {
       category: "ENV_SECRET_ASSIGNMENT",

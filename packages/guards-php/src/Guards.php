@@ -105,6 +105,8 @@ final class Guards
     private const PENDING_JWT_RE = '~(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?\z~';
     private const DRAIN_WORD_RE = '~\A[A-Za-z0-9_-]+~';
     private const DRAIN_BEARER_RE = '~\A[A-Za-z0-9._\~+/=-]+~';
+    // "Basic internationalization" is a heading, and "Bearer settings.service.key" is code.
+    private const READABLE_LOGIN_RE = '~\A(?:[A-Za-z][a-z]+|[A-Za-z_]+(?:\.[A-Za-z_]+)+)\z~';
     // One character of a value. It ends at white space (Unicode's too), a quote, a comma or a semicolon.
     // Read byte by byte: with the u flag one broken character anywhere in the text would stop the rule.
     private const ASSIGNMENT_CHAR = '(?:(?!\xC2\xA0|\xE1\x9A\x80|\xE2\x80[\x80-\x8A\xA8\xA9\xAF]|\xE2\x81\x9F|\xE3\x80\x80|\xEF\xBB\xBF)'
@@ -1285,9 +1287,9 @@ final class Guards
                 'category' => 'API_KEY',
                 'secret' => true,
                 'post' => false,
-                're' => '~(?<![A-Za-z0-9_])(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._\~+/-]{16,}={0,2})(?![A-Za-z0-9._\~+/=-])~',
+                're' => '~(?<![A-Za-z0-9_])(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._\~+/-]{16,}={0,2})(?![A-Za-z0-9_\~+/=-])~',
                 'group' => 1,
-                'check' => 'env_secret',
+                'check' => 'login',
                 'drain' => self::DRAIN_BEARER_RE,
             ],
             [
@@ -1527,6 +1529,8 @@ final class Guards
                     $valid = $check($val);
                 } elseif ($check === 'env_secret') {
                     $valid = self::isValidEnvSecretValue($val);
+                } elseif ($check === 'login') {
+                    $valid = self::isValidEnvSecretValue($val) && preg_match(self::READABLE_LOGIN_RE, $val) !== 1;
                 } elseif ($check === 'pwd_kv') {
                     $valid = self::isValidPasswordKv($m[1][0], $val, $text, $m[1][1] + strlen($m[1][0]), $vStart);
                 } elseif ($check === 'pwd_mysql') {

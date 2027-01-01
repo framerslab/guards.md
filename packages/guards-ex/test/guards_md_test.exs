@@ -218,6 +218,7 @@ defmodule GuardsMdTest do
 
   test "authorization examples and code stay readable" do
     for text <- [
+          "Basic internationalization",
           "Bearer process.env.ACCESS_TOKEN",
           "Basic settings.service.key",
           "Bearer " <> String.duplicate("Ab7", 5),

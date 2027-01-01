@@ -352,6 +352,11 @@ end
 
 test_long_assignment_in_pieces
 
+["Basic internationalization", "Basic settings.service.key", "Bearer process.env.ACCESS_TOKEN"].each do |text|
+  assert_equal(text, GuardsMd.redact_one_pass(text), "words and code behind Basic and Bearer")
+  assert_equal(text, GuardsMd.guard_stream(split_chunks(text, 3)).to_a.join, "the same in pieces")
+end
+
 streamed_yield = +""
 GuardsMd.guard_stream(split_chunks(sample, 3), policy: parsed) { |piece| streamed_yield << piece }
 assert_equal(one_pass, streamed_yield, "3-char guard_stream yield equivalence")

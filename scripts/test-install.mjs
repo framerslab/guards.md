@@ -452,7 +452,7 @@ await group(async () => {
     ['broken', (p) => p.put(settings, '{"model":'), /not valid JSON/],
     ['with a matcher that leaves out Bash', (p) => change(p, matcher('Read|Edit|Write')), /so Bash goes unchecked/],
     ['with a matcher that leaves out Read', (p) => change(p, matcher('^(Edit|Write|Bash)$')), /so Read goes unchecked/],
-    ['with its hooks switched off', (p) => change(p, (text) => text.replace('{', '{ "disableAllHooks": true,')), /disableAllHooks/],
+    ['with its hooks switched off', (p) => change(p, (text) => `{ "disableAllHooks": true,${text.slice(text.indexOf('{') + 1)}`), /disableAllHooks/],
   ]) {
     const p = place(`lost-${name.replaceAll(' ', '-')}`);
     p.cli(p.dir, 'init', '--hooks');

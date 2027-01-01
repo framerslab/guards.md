@@ -215,7 +215,7 @@ npx mcp-guards wrap-config .mcp.json --off       # each server starts as before
 
 ## In your own app
 
-If your app shows a model's answer while it is being written, a key can arrive in two halves, and a filter that looks at one piece at a time misses it. The library holds back the last 256 characters until it is sure that no secret starts in them.
+If your app shows a model's answer while it is being written, a secret or piece of personal data can span two or more streamed chunks, and a filter that checks one piece at a time misses it. The library holds back the last 256 characters until it is sure that no secret starts in them.
 
 ```bash
 npm install guards-sdk

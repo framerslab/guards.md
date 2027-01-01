@@ -1420,10 +1420,15 @@ Page: https://www.guards.md/spec/
 
 `GUARDS.md` is a file in a repository. It says which files an AI agent can't open, which actions are refused or wait for a person, and what happens to keys, passwords and personal data in what the agent sends and gets. A program reads the first part and holds to it, whatever the agent was told. People and the agent read the rest.
 
+This is version 1.1. It adds rules for actions, and a file that says `"1.0"` keeps working as it is.
+
 ```
 ---
-guards_spec: "1.0"
+guards_spec: "1.1"
 mode: enforce
+actions:
+  publish_package: deny
+  push_code: ask
 deny_paths:
   - ".env"
   - ".env.*"
@@ -1439,11 +1444,11 @@ deny_paths:
 These files stay closed to agents. Ask a person if you need something from one.
 ```
 
-The smallest file does the same, because this list is the default:
+The smallest file closes the same files, because this list is the default. Rules for actions have no default:
 
 ```
 ---
-guards_spec: "1.0"
+guards_spec: "1.1"
 ---
 ```
 
@@ -2748,7 +2753,7 @@ Page: https://www.guards.md/blog/announcing-guards-md/
 
 ## Announcing GUARDS.md
 
-We are releasing version 1.6.0 of our tools and libraries for the `GUARDS.md` 1.0 file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (`MCP`) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and `.env` files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.
+We are releasing version 1.6.0 of our tools and libraries for the `GUARDS.md` file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (`MCP`) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and `.env` files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.
 
 Each boundary is configured explicitly outside the model. Our coding-agent hook checks tool requests before execution, a separate lock command writes native sandbox profiles for Claude Code and Codex, a stdio proxy filters wrapped local MCP servers, and libraries in ten languages redact supported patterns in applications. All ten (JavaScript and TypeScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++, and Elixir) run the same [228 shared conformance cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on every change, on Linux, macOS, and Windows, and give the same answers to [45,041 generated lines](https://github.com/framerslab/guards.md/tree/master/conformance/agree). Rust depends only on `regex-lite`; the others use the standard library alone.
 

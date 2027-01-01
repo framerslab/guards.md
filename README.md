@@ -224,6 +224,6 @@ repos:
 
 ## Governance and specification stewardship
 
-Framers Lab, Inc. stewards `GUARDS.md` 1.0 under Apache-2.0 while the format is young. Every specification change is proposed in public GitHub issues and verified against the shared conformance suite (`1.0` stays frozen except for errata; additive capabilities ship as `1.x`). Once at least three independent implementations (from coding-agent maintainers, MCP runtimes, or independent security libraries) pass the conformance suite, specification decisions move to a multi-party steering group of authorized maintainer entities and transfer to a neutral standards body ([About](https://www.guards.md/about/), [CONTRIBUTING.md](./CONTRIBUTING.md), [SPEC.md](./SPEC.md#9-changes)).
+Framers Lab, Inc. stewards `GUARDS.md` under Apache-2.0 while the format is young. Every specification change is proposed in public GitHub issues and verified against the shared conformance suite (`1.0` stays frozen except for errata; additive capabilities ship as `1.x`). Once at least three independent implementations (from coding-agent maintainers, MCP runtimes, or independent security libraries) pass the conformance suite, specification decisions move to a multi-party steering group of authorized maintainer entities and transfer to a neutral standards body ([About](https://www.guards.md/about/), [CONTRIBUTING.md](./CONTRIBUTING.md), [SPEC.md](./SPEC.md#9-changes)).
 
 Apache-2.0. Built by [Framers Lab](https://frame.dev) in Los Angeles.

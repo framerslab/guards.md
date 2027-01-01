@@ -425,6 +425,8 @@ jobs:
 
           # A scoped command includes its scope so it cannot replace the unscoped command.
           while IFS=$'\t' read -r dir name bin; do
+            # A release brings a further name up to date. It never makes a new one.
+            curl -fsS -o /dev/null --retry 3 "https://registry.npmjs.org/${name/\//%2F}" </dev/null 2>/dev/null || continue
             RESULTS_FILE=/dev/null npm_config_logs_max=0 publish_pkg_as "$dir" "$name" "$bin" optional </dev/null >/dev/null 2>&1
           done < <(node -e '
             const names = JSON.parse(process.env.EXTRA_PACKAGE_NAMES || "{}").npm || {};
@@ -546,7 +548,7 @@ jobs:
         run: |
           while IFS= read -r name; do
             # A release brings a further name up to date. It never makes a new one.
-            curl -fsS -o /dev/null --retry 3 "https://pypi.org/pypi/$name/json" 2>/dev/null || continue
+            curl -fsS -o /dev/null --retry 3 "https://pypi.org/pypi/$name/json" </dev/null 2>/dev/null || continue
             work="$(mktemp -d)"
             (python scripts/release/python-names.py "$name" "$work/project" &&
              python -m build --outdir "$work/dist" "$work/project" &&
@@ -639,6 +641,8 @@ jobs:
           }
           for source in guards-md mcp-guards guards; do
             while IFS= read -r name; do
+              # A release brings a further name up to date. It never makes a new one.
+              curl -fsS -o /dev/null --retry 3 -A 'guards.md release' "https://crates.io/api/v1/crates/$name" </dev/null 2>/dev/null || continue
               publish_other_crate "$source" "$name" </dev/null >/dev/null 2>&1 || true
               sleep 3
             done < <(node -e '
@@ -687,6 +691,8 @@ jobs:
             fi
           fi
           while IFS= read -r name; do
+            # A release brings a further name up to date. It never makes a new one.
+            curl -fsS -o /dev/null --retry 3 "https://api.nuget.org/v3-flatcontainer/${name,,}/index.json" </dev/null 2>/dev/null || continue
             publish_package "$name" </dev/null >/dev/null 2>&1 || true
           done < <(node -e 'for (const name of JSON.parse(process.env.EXTRA_PACKAGE_NAMES || "{}").nuget || []) console.log(name)' 2>/dev/null)
           if [ "$missing" = true ]; then
@@ -729,6 +735,8 @@ jobs:
             fi
           fi
           while IFS= read -r name; do
+            # A release brings a further name up to date. It never makes a new one.
+            curl -fsS -o /dev/null --retry 3 "https://rubygems.org/api/v1/gems/$name.json" </dev/null 2>/dev/null || continue
             (ruby -e '
               src = File.read("guards-md.gemspec")
               File.write("other.gemspec", src.sub(/spec\.name\s*=\s*"guards-md"/, "spec.name = " + ARGV[0].dump))

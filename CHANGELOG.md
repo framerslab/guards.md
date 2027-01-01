@@ -2,7 +2,7 @@
 
 ## 1.5.1, 1 January 2027
 
-**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Where an agent was left out then, such as Claude Code because of a comment or a comma too many in `.claude/settings.json`, take that out and run `npx guards-md@latest init --hooks` once more: earlier versions kept no note of it for `sync` to go by. `doctor` names such a file.
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Where an agent was left out then, such as Claude Code because of a comment or a comma too many in `.claude/settings.json`, take that out and run `npx guards-md@latest init --hooks` once more, with the same `--agent` if you gave one: earlier versions kept no note of it for `sync` to go by. `doctor` names such a file.
 
 **Everyday commands that were refused go through.**
 
@@ -48,7 +48,7 @@ C++ has the same rules for text, except for the one about keys: it still takes o
 - A file that may not be read or written is named in one line, before anything is written into it. `init` goes on without an `AGENTS.md` like that. When the note of what was installed, `.guards/managed.json`, may not be read, `init --hooks`, `sync` and `uninstall` change nothing and end with 1. `doctor` and `check` pass over a folder they may not open.
 - `--help` works after every command, an unknown command is named, and `check` and `names` refuse an option they do not know.
 - `lock` leaves a `config.toml` alone that is not TOML, and prints the lines to add when Codex has a permission profile of your own.
-- `uninstall` names everything of ours that it could not take out, such as a file that may not be written or a block that has lost one of its two marks, and ends with 1. The note stays then, so that the next run can finish. Where it could not read a file, it used to say that the file starts the check. Now it says just that it could not read it.
+- `uninstall` names what of ours it could not take out, such as a file that may not be written or a block that has lost one of its two marks, and ends with 1. The note stays then, so that the next run can finish. Where it could not read a file, it used to say that the file starts the check. Now it says just that it could not read it.
 - A `GUARDS.md` that does not start with a bare `---` is told what to take out or put in. 1.4.0 read a file with a space behind that first `---`, and 1.5.0 refuses it: take the space out.
 
 ## 1.5.0, 1 January 2027

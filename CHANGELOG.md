@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.2, January 2027
+## 1.5.2, 1 January 2027
 
 **The check knows better which folder a command runs in.** In these lines the last command reached the `.env` at the top of the project, and 1.5.1 let them through:
 

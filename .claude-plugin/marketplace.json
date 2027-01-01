@@ -7,13 +7,13 @@
   },
   "metadata": {
     "description": "GUARDS.md, an open format for AI agent guardrails: write the file, look for mistakes in it, and ask whether a path such as .env is closed. The check that refuses an agent's calls is set up with npx guards-md init --hooks.",
-    "version": "1.5.1"
+    "version": "1.5.2"
   },
   "plugins": [
     {
       "name": "guards-md",
       "description": "GUARDS.md, an open format for AI agent guardrails: write the file, look for mistakes in it, and ask whether a path such as .env is closed. The check that refuses an agent's calls is set up with npx guards-md init --hooks.",
-      "version": "1.5.1",
+      "version": "1.5.2",
       "author": {
         "name": "Framers Lab, Inc.",
         "email": "team@frame.dev"

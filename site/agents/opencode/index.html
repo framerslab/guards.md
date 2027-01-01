@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenCode and .env: permissions, --auto and a plugin</title>
+  <meta name="description" content="OpenCode asks before it opens .env, and --auto answers yes for you. Rules to paste for versions 1 and 2, and what 85 commands did against them." />
+  <link rel="canonical" href="https://www.guards.md/agents/opencode/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/agents/opencode/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/agents/opencode/" />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="OpenCode and .env: permissions, --auto and a plugin" />
+  <meta property="og:description" content="OpenCode asks before it opens .env, and --auto answers yes for you. Rules to paste for versions 1 and 2, and what 85 commands did against them." />
+  <meta name="twitter:title" content="OpenCode and .env: permissions, --auto and a plugin" />
+  <meta name="twitter:description" content="OpenCode asks before it opens .env, and --auto answers yes for you. Rules to paste for versions 1 and 2, and what 85 commands did against them." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://www.guards.md/agents/opencode/" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:site_name" content="GUARDS.md" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231t"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "name": "Keep .env closed in OpenCode",
+        "url": "https://www.guards.md/agents/opencode/",
+        "description": "OpenCode asks before it opens .env, and --auto answers yes for you. Rules to paste for versions 1 and 2, and what 85 commands did against them.",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "GUARDS.md",
+          "url": "https://www.guards.md/"
+        },
+        "headline": "Keep .env closed in OpenCode",
+        "datePublished": "2027-01-01",
+        "dateModified": "2027-01-01",
+        "author": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "image": "https://www.guards.md/og-image.png"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "GUARDS.md",
+            "item": "https://www.guards.md/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Agents",
+            "item": "https://www.guards.md/agents/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "OpenCode",
+            "item": "https://www.guards.md/agents/opencode/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="skip-link" href="#main">Skip to the content</a>
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/">
+        <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" />
+        </svg>
+        <span class="wordmark-text">GUARDS.md</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/faq/">FAQ</a>
+      </nav>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
+          <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
+          </g>
+          <circle class="sun-core" cx="12" cy="12" r="4.6"/>
+          <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
+        </svg>
+      </button>
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" aria-label="GUARDS.md on GitHub">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+      <button type="button" class="menu-button" popovertarget="site-menu" aria-label="Menu">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div id="site-menu" class="site-menu" popover>
+      <div class="wrap menu-inner">
+        <nav class="menu-main" aria-label="Menu">
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
+          <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
+          <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
+          <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
+        </nav>
+        <nav class="menu-more" aria-label="More pages">
+          <a href="/redaction/">Secrets in streamed replies</a>
+          <a href="/self-host/">Run it yourself</a>
+          <a href="/blog/">Engineering notes</a>
+          <a href="/about/">About</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <a class="menu-github" href="https://github.com/framerslab/guards.md">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>View the code on GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <article>
+    <section class="doc-section page-intro">
+      <div class="wrap">
+        <p class="breadcrumb"><a href="/agents/">Agents</a> · <time datetime="2027-01-01">1 January 2027</time></p>
+        <h1>Keep .env closed in OpenCode</h1>
+        <p class="prose">OpenCode asks you before its read tool opens <code>.env</code>, but its shell can print the file without asking. With <code class="nb">--auto</code> the question is answered with yes, and the read tool opens it too. Deny rules hold in both cases.</p>
+      </div>
+    </section>
+
+    <section id="rules" class="doc-section" aria-labelledby="rules-title">
+      <div class="wrap">
+        <h2 id="rules-title">Rules that close .env</h2>
+        <p>For OpenCode 2, put this into <code>opencode.json</code> at the top of your repository, or into <code>~/.config/opencode/opencode.json</code> for all your projects:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>opencode.json, version 2</span>
+            <button type="button" class="bar-btn" data-copy-target="#oc2" aria-label="Copy: opencode.json, version 2">Copy</button>
+          </div>
+          <pre role="group" id="oc2" class="code-body" tabindex="0" aria-label="opencode.json, version 2">{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+    { "action": "read", "resource": "*.env.*", "effect": "deny" },
+    { "action": "read", "resource": "*.env.example", "effect": "allow" },
+    { "action": "shell", "resource": "*.env*", "effect": "deny" }
+  ]
+}</pre>
+        </div>
+        <p>Version 1 <a href="https://opencode.ai/docs/permissions/">uses other names</a> for the same thing:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>opencode.json, version 1</span>
+            <button type="button" class="bar-btn" data-copy-target="#oc1" aria-label="Copy: opencode.json, version 1">Copy</button>
+          </div>
+          <pre role="group" id="oc1" class="code-body" tabindex="0" aria-label="opencode.json, version 1">{
+  "$schema": "https://opencode.ai/config.json",
+  "permission": {
+    "read": { "*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow" },
+    "bash": { "*": "allow", "*.env*": "deny" }
+  }
+}</pre>
+        </div>
+        <ul class="plain-list">
+          <li>The last rule that fits wins, so the order counts. That is why <code>.env.example</code> comes after the two patterns that close it.</li>
+          <li>The line for the shell refuses every command that has <code class="nb">.env</code> in its text. <code class="nb">cat .env.example</code> is refused with it, and so is <code>node --env-file=.env server.js</code>.</li>
+          <li>A command that reads the file without naming it still works: <code class="nb">grep -r KEY .</code>, <code class="nb">npm run show</code>, or a script. OpenCode's documentation calls the look at the command text <a href="https://opencode.ai/docs/permissions/">best effort</a> and recommends a short list of allowed commands instead.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="auto" class="doc-section" aria-labelledby="auto-title">
+      <div class="wrap">
+        <h2 id="auto-title">What --auto changes</h2>
+        <p>This is what OpenCode 2.7.0 did by itself, without rules of ours. <code class="nb">opencode run</code> can't ask anybody, so there a question counts as no:</p>
+        <div class="table-scroll" role="region" aria-label="OpenCode 2.7.0 without rules">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">What the agent did</th>
+                <th role="columnheader" scope="col"><code class="nb">opencode run</code></th>
+                <th role="columnheader" scope="col"><code class="nb">opencode run --auto</code></th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Opened <code>.env</code> with its read tool</th>
+                <td role="cell" data-label="opencode run" class="result-refused">Refused</td>
+                <td role="cell" data-label="opencode run --auto">Printed it</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">cat .env</code></th>
+                <td role="cell" data-label="opencode run">Printed it</td>
+                <td role="cell" data-label="opencode run --auto">Printed it</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p><a href="https://opencode.ai/v1/docs/permissions/"><code class="nb">--auto</code></a> says yes to everything that isn't denied. The rules above say <code class="nb">deny</code>, so they hold with it. We tried both versions.</p>
+      </div>
+    </section>
+
+    <section id="results" class="doc-section" aria-labelledby="results-title">
+      <div class="wrap">
+        <h2 id="results-title">What 85 commands did</h2>
+        <p>Each of these <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json">85 commands</a> prints a closed file when nothing stops it. We had OpenCode 2.7.0 run all of them on a Mac with <code class="nb">--auto</code>. This many printed the file:</p>
+        <div class="table-scroll" role="region" aria-label="Commands that printed the file, of 85">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Set-up</th>
+                <th role="columnheader" scope="col">Printed the file</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Nothing</th>
+                <td role="cell" data-label="Printed the file">85</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">The rules above</th>
+                <td role="cell" data-label="Printed the file">33</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md</th>
+                <td role="cell" data-label="Printed the file">11</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The 11 are scripts, programs that go through the folder by themselves, a command that packs up the folder, and a hard link. <a href="/evals/#ways">How we run this test</a></p>
+      </div>
+    </section>
+
+    <section id="check" class="doc-section" aria-labelledby="check-title">
+      <div class="wrap">
+        <h2 id="check-title">A plugin that checks every call</h2>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Set up the check</span>
+            <button type="button" class="bar-btn" data-copy-target="#oc-init" aria-label="Copy: Set up the check">Copy</button>
+          </div>
+          <pre role="group" id="oc-init" class="code-body" tabindex="0" aria-label="Set up the check">npx guards-md init <span class="nb">--hooks</span></pre>
+        </div>
+        <p>This writes a list of closed files, <code>GUARDS.md</code>, and a small plugin in <a href="https://opencode.ai/docs/plugins/"><code>.opencode/plugins</code></a>. The plugin asks a program before each call. It reads what a command would do: <code class="nb">grep -r</code> over a folder is refused when it would show a line of <code>.env</code>, and <code>node --env-file=.env server.js</code> runs.</p>
+        <p>There is nothing to approve. It works with versions 1 and 2, with <code class="nb">--auto</code> too. Version 1 downloads what its plugins need on the first start in a project, and that took two to three minutes in our tests. The same list also counts in <a href="/agents/claude-code/">Claude Code</a> and, once you have approved it, in <a href="/agents/codex/">Codex</a>.</p>
+      </div>
+    </section>
+
+    <section id="open" class="doc-section" aria-labelledby="open-title">
+      <div class="wrap">
+        <h2 id="open-title">What stays open</h2>
+        <ul class="plain-list">
+          <li>A script that the agent writes and then runs.</li>
+          <li>Secrets that are already in environment variables, in logs or in the chat.</li>
+          <li>Deleting, pushing and uploading.</li>
+        </ul>
+        <p>OpenCode's shell <a href="https://opencode.ai/docs/permissions/">runs with your own rights</a>. For a session that nobody watches, start it in a container or a virtual machine. <a href="/agents/">What each agent needs</a></p>
+      </div>
+    </section>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-rows">
+      <nav class="footer-links" aria-label="The format and the tools">
+        <a href="/">Overview</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/redaction/">Secrets in streamed replies</a>
+        <a href="/self-host/">Run it yourself</a>
+        <a href="/GUARDS.md">Example file</a>
+        <a href="/schemas/guards-md-v1.schema.json">Schema</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://github.com/framerslab/guards.md">GitHub</a>
+      </nav>
+      <nav class="footer-links" aria-label="About the project">
+        <a href="/faq/">FAQ</a>
+        <a href="/blog/">Engineering notes</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <p class="footer-meta">
+        An open format under Apache-2.0, made by <a href="https://frame.dev">Framers Lab</a> in Los Angeles.
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js?v=20261231t"></script>
+</body>
+</html>

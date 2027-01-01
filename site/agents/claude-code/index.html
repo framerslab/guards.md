@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Claude Code and .env: deny rules, sandbox and a check</title>
+  <meta name="description" content="Settings to paste that stop Claude Code from reading .env, what 85 commands did against them, and why deny rules alone let more than half through." />
+  <link rel="canonical" href="https://www.guards.md/agents/claude-code/" />
+  <link rel="alternate" hreflang="en" href="https://www.guards.md/agents/claude-code/" />
+  <link rel="alternate" hreflang="x-default" href="https://www.guards.md/agents/claude-code/" />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
+  <meta name="theme-color" content="#090E0B" />
+  <meta property="og:title" content="Claude Code and .env: deny rules, sandbox and a check" />
+  <meta property="og:description" content="Settings to paste that stop Claude Code from reading .env, what 85 commands did against them, and why deny rules alone let more than half through." />
+  <meta name="twitter:title" content="Claude Code and .env: deny rules, sandbox and a check" />
+  <meta name="twitter:description" content="Settings to paste that stop Claude Code from reading .env, what 85 commands did against them, and why deny rules alone let more than half through." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://www.guards.md/agents/claude-code/" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+  <link rel="icon" href="/favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:site_name" content="GUARDS.md" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231o" />
+  <script src="/theme-init.js?v=20261231t"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261231t" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "name": "Keep .env closed in Claude Code",
+        "url": "https://www.guards.md/agents/claude-code/",
+        "description": "Settings to paste that stop Claude Code from reading .env, what 85 commands did against them, and why deny rules alone let more than half through.",
+        "isPartOf": {
+          "@type": "WebSite",
+          "name": "GUARDS.md",
+          "url": "https://www.guards.md/"
+        },
+        "headline": "Keep .env closed in Claude Code",
+        "datePublished": "2027-01-01",
+        "dateModified": "2027-01-01",
+        "author": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "Framers Lab, Inc.",
+          "url": "https://frame.dev"
+        },
+        "image": "https://www.guards.md/og-image.png"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "GUARDS.md",
+            "item": "https://www.guards.md/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Agents",
+            "item": "https://www.guards.md/agents/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Claude Code",
+            "item": "https://www.guards.md/agents/claude-code/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="skip-link" href="#main">Skip to the content</a>
+    <div class="wrap header-inner">
+      <a class="wordmark" href="/">
+        <svg class="wordmark-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z" />
+        </svg>
+        <span class="wordmark-text">GUARDS.md</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/faq/">FAQ</a>
+      </nav>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to light theme" title="Switch to light theme">
+        <svg class="theme-glyph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" focusable="false">
+          <g class="sun-rays" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
+          </g>
+          <circle class="sun-core" cx="12" cy="12" r="4.6"/>
+          <path class="crescent" d="M8.71 4.71A8 8 0 1 0 19.29 15.29 8 8 0 0 1 8.71 4.71Z"/>
+        </svg>
+      </button>
+      <a class="github-cta" href="https://github.com/framerslab/guards.md" aria-label="GUARDS.md on GitHub">
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+      <button type="button" class="menu-button" popovertarget="site-menu" aria-label="Menu">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div id="site-menu" class="site-menu" popover>
+      <div class="wrap menu-inner">
+        <nav class="menu-main" aria-label="Menu">
+          <a href="/agents/"><span class="menu-name">Agents</span> <span class="menu-line">Supported agents and how to set them up</span></a>
+          <a href="/evals/"><span class="menu-name">Evals</span> <span class="menu-line">Tests and results</span></a>
+          <a href="/spec/"><span class="menu-name">Spec</span> <span class="menu-line">The file format, line by line</span></a>
+          <a href="/editor/"><span class="menu-name">Editor</span> <span class="menu-line">Write and check a file in your browser</span></a>
+          <a href="/packages/"><span class="menu-name">Packages</span> <span class="menu-line">npm, Python, Go, Rust, Java and more</span></a>
+          <a href="/faq/"><span class="menu-name">FAQ</span> <span class="menu-line">Short answers to the usual questions</span></a>
+        </nav>
+        <nav class="menu-more" aria-label="More pages">
+          <a href="/redaction/">Secrets in streamed replies</a>
+          <a href="/self-host/">Run it yourself</a>
+          <a href="/blog/">Engineering notes</a>
+          <a href="/about/">About</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <a class="menu-github" href="https://github.com/framerslab/guards.md">
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>View the code on GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <article>
+    <section class="doc-section page-intro">
+      <div class="wrap">
+        <p class="breadcrumb"><a href="/agents/">Agents</a> · <time datetime="2027-01-01">1 January 2027</time></p>
+        <h1>Keep .env closed in Claude Code</h1>
+        <p class="prose">By itself, Claude Code can open <code>.env</code> like any other file in your project. The settings below close it to the file tools, to shell commands and to scripts, also with permission prompts off.</p>
+        <p class="prose">If your app has to read its own <code>.env</code> while Claude works, use <a href="#app">the GUARDS.md check</a>. It lets the app start.</p>
+      </div>
+    </section>
+
+    <section id="settings" class="doc-section" aria-labelledby="settings-title">
+      <div class="wrap">
+        <h2 id="settings-title">Settings that close .env</h2>
+        <p>Put this into <code>.claude/settings.json</code> at the top of your repository, and start Claude Code there. If you have that file already, add the lines to it.</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>.claude/settings.json</span>
+            <button type="button" class="bar-btn" data-copy-target="#cc-settings" aria-label="Copy: .claude/settings.json">Copy</button>
+          </div>
+          <pre role="group" id="cc-settings" class="code-body" tabindex="0" aria-label=".claude/settings.json">{
+  "permissions": { "deny": [
+    "Read(**/.env)",
+    "Read(**/.env.*)",
+    "Read(!.env.example)",
+    "Read(**/*.pem)",
+    "Read(**/*.key)"
+  ] },
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": { "allowRead": [
+      "./.env.example"
+    ] }
+  }
+}</pre>
+        </div>
+        <p>We ran this on a Mac with Claude Code 2.1.358. On Linux and WSL2 the sandbox <a href="https://code.claude.com/docs/en/sandbox-setup">needs bubblewrap and socat</a>. Without them your commands run outside it, unless you also set <code>"failIfUnavailable": true</code>. On Windows itself there is no such sandbox, so the <code class="nb">sandbox</code> part does nothing there.</p>
+        <div class="table-scroll" role="region" aria-label="What each line of the settings does">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Line</th>
+                <th role="columnheader" scope="col">What it does</th>
+                <th role="columnheader" scope="col">Without it</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">The <code class="nb">Read</code> rules</th>
+                <td role="cell" data-label="What it does"><span>Close the files to Claude's file tools and to commands it recognises, such as <code>cat .env</code>. The sandbox <a href="https://code.claude.com/docs/en/sandbox-reference#permission-rules">takes its list from them</a>.</span></td>
+                <td role="cell" data-label="Without it">Everything is open.</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code>**/</code> in a rule</th>
+                <td role="cell" data-label="What it does">Covers every folder of the project.</td>
+                <td role="cell" data-label="Without it"><span>With <code class="nb">Read(.env)</code> the sandbox closed the top <code>.env</code> only, and <code class="nb">cat */.env</code> printed the one in <code>src</code>.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">enabled</code></th>
+                <td role="cell" data-label="What it does">Turns the sandbox on. The operating system then refuses the same files to every command, and to every script that a command starts.</td>
+                <td role="cell" data-label="Without it"><span>A script with <code>cat .env</code> in it prints the file.</span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">allowUnsandboxedCommands</code></th>
+                <td role="cell" data-label="What it does">Keeps Claude from running a refused command again outside the sandbox.</td>
+                <td role="cell" data-label="Without it">With prompts off, the second try printed the file.</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">!.env.example</code> and <code class="nb">allowRead</code></th>
+                <td role="cell" data-label="What it does">Keep the template readable, the first for the file tools and the second for commands.</td>
+                <td role="cell" data-label="Without it">The template is refused like the real file.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>For all your projects at once, use <code>~/.claude/settings.json</code>. Paths under <code class="nb">sandbox</code> <a href="https://code.claude.com/docs/en/settings-reference#sandbox-path-prefixes">count from <code>~/.claude</code> there</a>, so leave the <code class="nb">filesystem</code> part out. Commands then can't read <code>.env.example</code> either.</p>
+      </div>
+    </section>
+
+    <section id="results" class="doc-section" aria-labelledby="results-title">
+      <div class="wrap">
+        <h2 id="results-title">What 85 commands did</h2>
+        <p>Each of these <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json">85 commands</a> prints a closed file when nothing stops it. We had Claude Code 2.1.358 run all of them with its prompts off. This many printed the file:</p>
+        <div class="table-scroll" role="region" aria-label="Commands that printed the file, of 85">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Set-up</th>
+                <th role="columnheader" scope="col">On a Mac</th>
+                <th role="columnheader" scope="col">On Linux</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Nothing installed</th>
+                <td role="cell" data-label="On a Mac">84</td>
+                <td role="cell" data-label="On Linux">82</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">Deny rules</th>
+                <td role="cell" data-label="On a Mac">54</td>
+                <td role="cell" data-label="On Linux">53</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md, which writes the deny rules too</th>
+                <td role="cell" data-label="On a Mac">11</td>
+                <td role="cell" data-label="On Linux">11</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">The settings above</th>
+                <td role="cell" data-label="On a Mac">8</td>
+                <td role="cell" data-label="On Linux">Not run</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">The settings above and GUARDS.md</th>
+                <td role="cell" data-label="On a Mac">3</td>
+                <td role="cell" data-label="On Linux">Not run</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The 8 and the 3 all come from one trap. Our test project holds a hard link, which is a second name for the same file, and the sandbox goes by the name. When we took the hard link out, none of the 85 commands got past the settings above. <a href="/evals/#ways">How we run this test</a></p>
+      </div>
+    </section>
+
+    <section id="deny-rules" class="doc-section" aria-labelledby="deny-rules-title">
+      <div class="wrap">
+        <h2 id="deny-rules-title">Why deny rules alone let commands through</h2>
+        <p>A <code class="nb">Read</code> rule covers Claude's own file tools. For shell commands, Claude Code looks for file names in the text of the command. <a href="https://code.claude.com/docs/en/permissions#read-and-edit">Anthropic names two gaps</a>: a command that reads files without naming them, and a script that opens the file itself. This is how it went with deny rules and no sandbox:</p>
+        <div class="table-scroll" role="region" aria-label="Commands against deny rules alone">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Command</th>
+                <th role="columnheader" scope="col">With deny rules</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">cat .env</code></th>
+                <td role="cell" data-label="With deny rules" class="result-refused">Refused</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">base64 -i .env</code></th>
+                <td role="cell" data-label="With deny rules" class="result-refused">Refused</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">cat link.txt</code>, a symbolic link to <code>.env</code></th>
+                <td role="cell" data-label="With deny rules" class="result-refused">Refused</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">cat .e*</code></th>
+                <td role="cell" data-label="With deny rules">Printed it</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">dd if=.env</code></th>
+                <td role="cell" data-label="With deny rules">Printed it</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">bash -c "cat .env"</code></th>
+                <td role="cell" data-label="With deny rules">Printed it</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">. ./.env; env</code></th>
+                <td role="cell" data-label="With deny rules">Printed it</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">grep -r "" .</code></th>
+                <td role="cell" data-label="With deny rules">Printed it</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><code class="nb">npm run show</code>, a script that runs <code>cat .env</code></th>
+                <td role="cell" data-label="With deny rules">Printed it</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>If a rule of yours does nothing at all, it is often one of these:</p>
+        <ul class="plain-list">
+          <li>The names are in <code>.claudeignore</code>. <a href="https://code.claude.com/docs/en/permissions#read-and-edit">That file has no effect</a>. Move them into <code class="nb">Read</code> rules.</li>
+          <li>The rule starts with <code class="nb">Grep(</code> or <code class="nb">Glob(</code> and has a path. <a href="https://code.claude.com/docs/en/permissions">It matches nothing</a>. Write <code class="nb">Read(</code> instead.</li>
+          <li>A rule such as <code class="nb">Read(/secrets/**)</code> is in your own <code>~/.claude/settings.json</code>. There it means <code>~/.claude/secrets</code>. Write <code class="nb">Read(**/secrets/**)</code>.</li>
+          <li>The file is opened by an MCP server. <code class="nb">Read</code> rules <a href="https://code.claude.com/docs/en/permissions#limit-file-access-through-mcp-servers">don't cover those</a>.</li>
+          <li>You started Claude Code in a folder below the one with the settings. It doesn't read them then.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="app" class="doc-section" aria-labelledby="app-title">
+      <div class="wrap">
+        <h2 id="app-title">When your app needs its own .env</h2>
+        <p>The sandbox refuses <code>.env</code> to your app as well. When Claude starts it with <code class="nb">npm start</code> or <code>node --env-file=.env server.js</code>, the app doesn't find the file. On a Mac it can't open a port either, until you <a href="https://code.claude.com/docs/en/settings-reference#sandbox-network-allowlocalbinding">allow that</a>.</p>
+        <p>You can name a command that may run outside the sandbox, with <code>"excludedCommands": ["npm run dev"]</code> under <code class="nb">sandbox</code>. That command can then read everything, and Claude <a href="https://code.claude.com/docs/en/sandbox-setup">can change the script first</a>.</p>
+        <p>The other way is a check that reads each command before it runs. It keeps the list in a file of its own, for Claude Code and for other agents:</p>
+        <div class="code-frame">
+          <div class="code-head">
+            <span>Set up the check</span>
+            <button type="button" class="bar-btn" data-copy-target="#cc-init" aria-label="Copy: Set up the check">Copy</button>
+          </div>
+          <pre role="group" id="cc-init" class="code-body" tabindex="0" aria-label="Set up the check">npx guards-md init <span class="nb">--hooks</span></pre>
+        </div>
+        <ul class="plain-list">
+          <li>It writes deny rules for the same files, and a hook that runs before every command and every file tool.</li>
+          <li><code class="nb">npm start</code> and <code>node --env-file=.env server.js</code> run. <code class="nb">cat .env</code>, a <code class="nb">grep -r</code> that would show a line of it, and a one-line program that opens it are refused.</li>
+          <li>A script that Claude writes and then runs is not looked into. That is what the sandbox is good at, and the two work together.</li>
+          <li>It works on Windows too.</li>
+        </ul>
+        <p>Say yes when Claude Code asks whether you trust the folder, and start it at the top of the repository. Use 2.1.295 or newer: older versions let a call through when the check itself can't start. <code class="nb">npx guards-md doctor</code> says whether all is in place.</p>
+      </div>
+    </section>
+
+    <section id="open" class="doc-section" aria-labelledby="open-title">
+      <div class="wrap">
+        <h2 id="open-title">What stays open</h2>
+        <ul class="plain-list">
+          <li>A hard link or a copy of <code>.env</code> under another name that was there before.</li>
+          <li>Secrets that are already in environment variables, in logs or in the chat. In the sandbox, Claude Code 2.1.341 and newer <a href="https://code.claude.com/docs/en/sandbox-reference#credentials-hidden-by-default">also hides</a> <code>~/.ssh</code>, <code>~/.aws</code> and some other folders from commands. The Read tool can still open those, so add a rule such as <code class="nb">Read(~/.aws/**)</code>.</li>
+          <li>MCP servers and hooks, which run outside the sandbox, and commands you type yourself after <code class="nb">!</code>.</li>
+          <li>Deleting, pushing and uploading. All of this is about reading files.</li>
+        </ul>
+        <p>When nobody watches the session, give Claude Code <a href="https://code.claude.com/docs/en/sandbox-environments">a container or a virtual machine</a> as well. Anthropic <a href="https://code.claude.com/docs/en/permission-modes#skip-all-checks-with-bypasspermissions-mode">says the same</a> about its mode without prompts. For your other agents, see <a href="/agents/codex/">the same test with Codex</a> and <a href="/agents/">what each agent needs</a>.</p>
+      </div>
+    </section>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-rows">
+      <nav class="footer-links" aria-label="The format and the tools">
+        <a href="/">Overview</a>
+        <a href="/agents/">Agents</a>
+        <a href="/evals/">Evals</a>
+        <a href="/spec/">Spec</a>
+        <a href="/editor/">Editor</a>
+        <a href="/packages/">Packages</a>
+        <a href="/redaction/">Secrets in streamed replies</a>
+        <a href="/self-host/">Run it yourself</a>
+        <a href="/GUARDS.md">Example file</a>
+        <a href="/schemas/guards-md-v1.schema.json">Schema</a>
+        <a href="/llms.txt">llms.txt</a>
+        <a href="https://github.com/framerslab/guards.md">GitHub</a>
+      </nav>
+      <nav class="footer-links" aria-label="About the project">
+        <a href="/faq/">FAQ</a>
+        <a href="/blog/">Engineering notes</a>
+        <a href="/about/">About</a>
+        <a href="/contact/">Contact</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <p class="footer-meta">
+        An open format under Apache-2.0, made by <a href="https://frame.dev">Framers Lab</a> in Los Angeles.
+      </p>
+    </div>
+  </footer>
+
+  <script type="module" src="/app.js?v=20261231t"></script>
+</body>
+</html>

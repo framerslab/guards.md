@@ -1481,7 +1481,7 @@ export function scanDeterministic(text, opts = {}) {
     : [];
 
   const immune = [];
-  if (applyImmunity) {
+  if (applyImmunity && !onlySecrets) { // they only ever spare what is no secret
     for (let i = 0; i < IMMUNE_PATTERNS.length; i += 1) {
       const re = IMMUNE_PATTERNS[i];
       re.lastIndex = 0;

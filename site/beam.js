@@ -1,6 +1,6 @@
 // Tabs, the examples of the home page that play one after the other until the reader takes over, and the strokes of the chart.
-import { bindTabs } from './ui.js?v=20261231r';
-import { trackGuardsSiteEvent } from './app.js?v=20261231r';
+import { bindTabs } from './ui.js?v=20261231s';
+import { trackGuardsSiteEvent } from './app.js?v=20261231s';
 
 const still = window.matchMedia('(prefers-reduced-motion: reduce)');
 const wide = window.matchMedia('(min-width: 60.0625em)');
@@ -161,6 +161,8 @@ function initStage() {
   tabRow.addEventListener('focusin', () => { reader.focuses = true; });
   tabRow.addEventListener('focusout', () => { reader.focuses = false; changed(); });
   document.addEventListener('visibilitychange', changed);
+  // On paper every answer is there.
+  window.addEventListener('beforeprint', stop);
   // The key that pauses has no room on a phone, so there nothing goes on by itself.
   phone.addEventListener('change', stop);
   still.addEventListener('change', () => { stop(); key.hidden = still.matches; });

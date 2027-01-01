@@ -1217,18 +1217,18 @@ html:has(.site-menu:popover-open) {
   }
 
   .tabs {
-    margin-left: -7px;
+    margin-left: -5px;
     gap: 0;
   }
 
   .tab {
     min-width: 0;
-    padding-inline: 7px;
+    padding-inline: 5px;
     font-size: 1.0625rem;
   }
 
   .tab[aria-selected="true"]::after {
-    inset-inline: 7px;
+    inset-inline: 5px;
   }
 }
 
@@ -3519,6 +3519,10 @@ td .copy-row {
 /* On paper nothing plays. */
 
 @media print {
+  .answer::before {
+    display: none;
+  }
+
   .ways[data-plays] svg,
   .ways[data-plays] .count {
     opacity: 1;

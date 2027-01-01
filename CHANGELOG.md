@@ -1,13 +1,37 @@
 # Changelog
 
-## 1.3.7, 31 December 2026
+## 1.5.0, not released yet
 
-**If you installed 1.3.6 or earlier:** run `npx guards-md@latest sync` and commit the change.
+**Run `npx guards-md@latest sync` first and commit it, then add `actions` to your GUARDS.md.** A check from before 1.5.0 does not know `actions` and refuses every call until it is renewed.
 
 - **Action gates (`actions` in `GUARDS.md` 1.0):** Optional `actions` rules (`send_email`, `send_message`, `post_public`, `deploy`, `publish_package`, `spend_money`, `delete_data`, and custom `{ decision, tools, commands, review }` matchers) support `ask` and `deny` across all eight language parsers (`guards-sdk`, Python, Go, Rust, Java 17, .NET 8, Ruby, PHP), coding-agent hooks, and `mcp-guards`.
 - **22 coding agents and IDEs:** Interactive `ask` / `force_ask` and `deny` hooks for Claude Code, Antigravity (`call_mcp_tool` unwrapping), GitHub Copilot, and Gemini CLI; `PreToolUse` `deny` hooks/plugins for Codex, OpenCode, Cursor, Windsurf, Cline, Kimi Code, Qwen Code, AWS Kiro, Factory Droid, and Sourcegraph Amp; and native exclusion/privacy files for JetBrains Junie, Zed, Augment, Trae, Roo Code, Continue, Goose, and Aider.
 - **Installed guardrail packs and session overlays:** Approved installed packs write `.guards/packs.lock.json` on `init --hooks` / `sync`, and `npx guards-md session <apply|status|promote|clear>` (plus self-hosted `POST /api/v1/compile` with `scope: "session"`) applies monotonic tighten-only overlays per session.
 - **Visual editor and self-host pages:** Added `actions` controls, `.agents/hooks.json` and `.claude/settings.json` previews, an interactive action tester, and brand-cohesive DOM syntax highlighting on `/editor/`, plus an interactive Project + Session merge card on `/self-host/`.
+
+## 1.3.7, 31 December 2026
+
+**If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. The check is a new one.
+
+**The check stays out of the way of ordinary work.** These were refused and pass now:
+
+- Sign-in code, its messages, its types and its tests: `errors.password = 'Password is required'`, `{ accessToken: newAccessToken }`, `password: 'Password123!'`, `STRIPE_SECRET_KEY=your_stripe_secret_key`. Keys of a known form and values that are no words are refused as before. A password made of plain words only is no longer seen.
+- An edit that takes a key out of the code, and a patch that only shows one.
+- `grep -rn word .`, `rg word` and `git grep word` when no line of a listed file fits.
+- Starting a program with its `.env`: `node --env-file=.env server.js`, `docker run --env-file .env app`, `docker compose --env-file .env up`. `docker compose config`, `docker run ... env` and `node -p process.env` are refused.
+- `[ -f .env ] || cp .env.example .env`, `cp -n .env.example .env`, `grep -q KEY .env`, `git diff -S '.env'`, `jq -n '.env'`, and a `.pre-commit-config.yaml` without a step of ours.
+
+**More ways to a listed file are closed:**
+
+- One-line programs that name a file with a blank in its path, or join the name: `os.path.join`, `path.join`, `Path(...) / ...`, a name read after `os.chdir`.
+- Commands, programs, file names and `file://` addresses in the arguments of MCP tools and other tools the check doesn't know.
+- git commands that put the files of before the check in place: `reset --keep` and `--merge`, `bisect`, `rebase --onto`, `read-tree`, `sparse-checkout`, `revert`.
+- On a Mac, a look-alike letter in a name (`server.\u212Aey` opens `server.key` there).
+- A name glued to an option (`curl -d@.env`, `gh issue create --body-file=.env`), a text handed to `ssh`, `sqlite3` or `env -S`, `git cat-file --batch`, and names from `git show --name-only` or `git ls-tree` handed to `cat`.
+- Search patterns that ripgrep reads in another way than JavaScript, such as `\p{L}`.
+- A rule with a folder in it, such as `config/prod.yml`, holds in `.claude/worktrees/<name>/` too.
+
+**Faster:** `git log -p | head -50` no longer walks the whole history, a new branch takes fewer git processes, and thousands of line ends behind a command cost nothing. `git log -p` over a history that is too long to look through in a moment is refused, with the way to write it.
 
 ## 1.3.6, 31 December 2026
 

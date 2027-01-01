@@ -432,6 +432,100 @@ await group(async () => {
   is('the value of --agent is no folder', p.cli(p.dir, 'init', '--hooks', '--agent', 'claude').exit === 0);
 });
 
+await group(async () => {
+  const p = place('zed-without-note');
+  p.put('GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: ["reports.csv"]\n---\n');
+  p.cli(p.dir, 'init', '--hooks');
+  fs.rmSync(path.join(p.dir, '.guards/managed.json'));
+  const own = '{"theme":"One Dark","private_files":["**/reports.csv","notes.txt"]}';
+  p.put('.zed/settings.json', own);
+  const r = p.cli(p.dir, 'uninstall');
+  is('without a record Zed keeps every private file', fs.readFileSync(path.join(p.dir, '.zed/settings.json'), 'utf8') === own);
+  is('uninstall names the setting it left alone', r.exit === 0 && /private_files.*\.zed\/settings\.json/.test(r.out), r.out);
+});
+
+await group(async () => {
+  for (const [name, own] of [
+    ['list', '{\n  "theme": "One Dark",\n  "private_files": [\n    // Add local invoice paths here\n  ]\n}\n'],
+    ['object', '{\r\n  /* Add local invoice paths here */\r\n}\r\n'],
+  ]) {
+    const p = place('empty-' + name);
+    const file = '.zed/settings.json';
+    p.put(file, own);
+    p.cli(p.dir, 'init', '--agent', 'zed');
+    const installed = fs.readFileSync(path.join(p.dir, file), 'utf8');
+    is('install keeps the comment in the empty ' + name, installed.includes('Add local invoice paths here') && installed.includes('**/.env'), installed);
+    p.cli(p.dir, 'uninstall');
+    is('uninstall restores the commented ' + name, fs.readFileSync(path.join(p.dir, file), 'utf8') === own);
+  }
+});
+
+await group(async () => {
+  const p = place('empty-settings');
+  const own = {
+    '.zed/settings.json': { private_files: null, theme: 'One Dark' },
+    '.qwen/settings.json': { hooks: { PreToolUse: null } },
+    '.claude/settings.json': { hooks: [], permissions: {} },
+    '.codex/hooks.json': { hooks: null },
+    '.factory/hooks.json': { PreToolUse: [] },
+    '.gemini/settings.json': { hooks: { BeforeTool: [], AfterTool: null } },
+  };
+  for (const [file, value] of Object.entries(own)) p.put(file, JSON.stringify(value));
+  for (let n = 0; n < 2; n += 1) {
+    const r = p.cli(p.dir, 'init', '--agent', 'zed,qwen,claude,codex,factory,gemini');
+    is('empty settings can be filled', r.exit === 0 && p.json('.zed/settings.json').private_files?.length && p.json('.qwen/settings.json').hooks.PreToolUse?.length, r.out);
+  }
+  p.cli(p.dir, 'uninstall');
+  for (const [file, value] of Object.entries(own)) is(file + ' gets its empty settings back', JSON.stringify(p.json(file)) === JSON.stringify(value), JSON.stringify(p.json(file)));
+});
+
+await group(async () => {
+  const p = place('doctor-actions');
+  const rules = '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: ["drafts/"]\nactions:\n  manual_reads:\n    decision: deny\n    tools: ["Read"]\n---\n';
+  p.put('GUARDS.md', rules);
+  p.cli(p.dir, 'init', '--agent', 'claude');
+  const r = p.cli(p.dir, 'doctor');
+  is('doctor expects the action to refuse its second read', r.exit === 0 && /reading src\/index.ts was refused by actions.manual_reads/.test(r.out), r.out);
+  p.put('GUARDS.md', rules.replace('decision: deny', 'decision: ask'));
+  const ask = p.cli(p.dir, 'doctor', '--json');
+  const test = JSON.parse(ask.out).selfTest;
+  is('doctor recognises a request for approval too', ask.exit === 0 && test.passed && test.probeAction?.name === 'manual_reads', ask.out);
+});
+
+await group(async () => {
+  const p = place('empty-sections');
+  for (const key of ['boundaries', 'pii_redaction', 'premise_guard', 'actions']) {
+    p.put('GUARDS.md', `---\nguards_spec: "1.0"\n${key}: {}\n---\n`);
+    const r = p.cli(p.dir, 'check');
+    is('only actions accepts an empty inline map here, checked ' + key, r.exit === (key === 'actions' ? 0 : 1), r.out);
+  }
+});
+
+await group(async () => {
+  const p = place('folder-actions');
+  const top = '---\nguards_spec: "1.0"\n---\n';
+  const child = '---\nguards_spec: "1.0"\nactions:\n  deploy: deny\n---\n';
+  p.put('GUARDS.md', top);
+  p.put('packages/api/GUARDS.md', child);
+  for (const cmd of ['check', 'doctor']) {
+    const r = p.cli(p.dir, cmd, '--json');
+    const result = JSON.parse(r.out);
+    is(cmd + ' names the folder and explains which actions count', result.warnings?.some((note) => note.includes('packages/api/GUARDS.md') && /mcp-guards.*actions.*top/.test(note) && note.includes('guards-sdk')), r.out);
+  }
+  const { createGuardPipeline, parseGuardsPolicy, mergeGuardsPolicies } = await import('../packages/guards-sdk/index.mjs');
+  const policy = mergeGuardsPolicies(parseGuardsPolicy(top), parseGuardsPolicy(child));
+  const call = { toolName: 'Bash', args: { command: 'cd packages/api && npx wrangler deploy' } };
+  is('the SDK applies the folder policy when supplied', createGuardPipeline({ policy }).guardToolCall(call).actionDecision === 'deny');
+  is('the top policy alone leaves the call open', createGuardPipeline({ policy: top }).guardToolCall(call).allowed);
+});
+
+await group(async () => {
+  const p = place('preset-folder');
+  p.put('publishing', 'an unrelated file\n');
+  const r = p.cli(p.dir, 'init', '--hooks', '--agent', 'claude', '--preset', 'publishing', '--dir', 'app');
+  is('the preset name is separate from the install folder', r.exit === 0 && p.has('app/.guards/deny-paths-hook.mjs') && !p.has('GUARDS.md'), r.out);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

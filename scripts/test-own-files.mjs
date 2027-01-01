@@ -396,6 +396,23 @@ group(() => {
 });
 
 group(() => {
+  const p = place('a matcher from before MCP tools with an action');
+  p.cli('init', '--agent', 'codex');
+  p.put('GUARDS.md', '---\nguards_spec: "1.0"\nactions:\n  send_email: deny\n---\n');
+  p.put(codex, approved);
+  const check = p.cli('sync', '--check');
+  is('sync --check names the old file without writing it', check.exit === 1 && check.out.includes(codex) && p.same(codex, approved), check.out);
+  const doctor = p.cli('doctor');
+  is('doctor says how to cover MCP tools', /Codex: .*MCP tools.*guards-md sync/.test(doctor.out), doctor.out);
+  const sync = p.cli('sync');
+  is('sync adds MCP tools and asks for approval', sync.exit === 0 && p.groups(codex)[0]?.matcher.includes('mcp__.*') && /approved again/.test(sync.out), sync.out);
+  is('a second sync has nothing to do', p.cli('sync', '--check').exit === 0);
+  const custom = pretty(config(entry(codexLine(), '^(Bash|my_tool)$')));
+  p.put(codex, custom);
+  is('a matcher the user wrote stays unchanged', p.cli('sync').exit === 0 && p.same(codex, custom));
+});
+
+group(() => {
   const p = place('a wider matcher');
   const other = entry('./audit.sh', 'Read');
   const wide = entry(oldClaude, '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor|mcp__files__.*)$', { timeout: 20, onFailure: 'block' });

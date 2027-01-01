@@ -482,6 +482,8 @@ function patternsThatCloseNothing(text, policy) {
   return out;
 }
 
+const MCP_ACTION_SCOPE = 'mcp-guards reads actions only from GUARDS.md at the top of the folder it starts in or the folder given with --dir.';
+
 function validatePolicyTree(targetDir) {
   const files = discoverGuardsFiles(targetDir);
   if (files.length === 0) {
@@ -490,12 +492,14 @@ function validatePolicyTree(targetDir) {
       rootDir: targetDir,
       filesChecked: 0,
       errors: ['No GUARDS.md found'],
+      warnings: [],
       policies: [],
       rootPolicy: null,
     };
   }
   const parsedByDir = new Map();
   const errors = [];
+  const warnings = [];
   const policies = [];
   for (const file of files) {
     const rel = path.relative(targetDir, file).replace(/\\/g, '/');
@@ -503,6 +507,9 @@ function validatePolicyTree(targetDir) {
       const raw = fs.readFileSync(file, 'utf8');
       const parsed = parseGuardsPolicy(raw);
       const dir = path.dirname(file);
+      if (dir !== targetDir && Object.keys(parsed.actions || {}).length) {
+        warnings.push(`${rel} sets actions in a subfolder. ${MCP_ACTION_SCOPE} guards-sdk uses only the policy your app supplies. Put shared actions in the top-level GUARDS.md.`);
+      }
       errors.push(...patternsThatCloseNothing(raw, parsed).map((why) => `${rel}: ${why}`));
 
       let effective = parsed;
@@ -535,6 +542,7 @@ function validatePolicyTree(targetDir) {
     rootDir: targetDir,
     filesChecked: files.length,
     errors,
+    warnings,
     policies,
     rootPolicy: parsedByDir.get(targetDir) || createDefaultGuardsPolicy(),
   };
@@ -6338,7 +6346,13 @@ function editJsonText(text, root, wanted) {
       // A short list on one line stays on one line.
       const short = inOneLine && kept.length > 0 && fresh.every((f) => !f.includes('\n')) && node.end - node.start + fresh.join(', ').length < 140;
       if (kept.length === 0) {
-        edits.push([open, close, fresh.length > 0 ? `${line}${fresh.join(`,${line}`)}${eol}${indentAt(node.start)}` : '']);
+        // Keep the space for notes in an otherwise empty list or object, including when our last entry goes away.
+        const before = text.slice(open, gone[0]?.at ?? close);
+        const after = gone.length ? text.slice(gone[gone.length - 1].end, close) : before;
+        const head = gone.length && before.includes('/') ? before : '';
+        const tail = after.includes('/') ? after.replace(/^([ \t]*),/, '$1') : '';
+        const inside = fresh.length ? `${line}${fresh.join(`,${line}`)}${tail ? '' : eol + indentAt(node.start)}` : '';
+        edits.push([open, close, head + inside + tail]);
       } else if (g > 0 && g === gaps.length - 1 && !short && (gone.length === 0) !== (fresh.length === 0) && noteBehind(kept[g - 1].end)) {
         // The last setting has a comment behind it. That stays on its line, and ours go below it.
         const at = kept[g - 1].end;
@@ -6540,8 +6554,9 @@ const ownCommands = (agent, below) => ({
 })[agent] || [plainCommand(agent), `node ${HOOK_FILE}`];
 
 const CLAUDE_MATCHER = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor|mcp__.*)$';
-// Codex names an MCP tool mcp__server__tool. A person's approval holds for one matcher, so an entry that is there keeps its own.
+// Codex names an MCP tool mcp__server__tool. Through 1.3.2 our matcher left those tools out.
 const CODEX_MATCHER = '^(apply_patch|read_file|write_file|edit_file|view_file|Bash|shell|exec_command|mcp__.*)$';
+const OLD_CODEX_MATCHER = CODEX_MATCHER.replace('|mcp__.*', '');
 // What earlier versions wrote there. Any other matcher is the user's.
 const OLD_CLAUDE_MATCHERS = [
   '^(Read|Edit|MultiEdit|Write|NotebookEdit)$',
@@ -6553,7 +6568,7 @@ const OLD_CLAUDE_MATCHERS = [
 // An action of a project may name any tool (actions.<name>.tools). Claude Code and Codex start the check only for the tools their matcher
 // names, so then it is every tool. An entry with a matcher of the user's own stays as it is.
 const EVERY_TOOL = '*';
-const OUR_CODEX_MATCHERS = [CODEX_MATCHER, CODEX_MATCHER.replace('|mcp__.*', '')]; // the second until 1.3.2
+const OUR_CODEX_MATCHERS = [CODEX_MATCHER, OLD_CODEX_MATCHER];
 const actionsNameTools = (policy) => Object.values(policy?.actions || {}).some((rule) => Array.isArray(rule?.tools) && rule.tools.length > 0);
 
 // Whose entry it is: 'ours', 'theirs' for a line of the user's that starts this folder's hook in its own way, or '' for
@@ -7092,8 +7107,7 @@ function readManagedManifest(dir) {
     ...empty,
     claudePermissionsDeny: now.length > then.length ? now : then,
     openCodePermissions: ourRun(listIn('.opencode/opencode.json', (s) => s.permissions).map(openCodeRuleKey), legacyOpenCodeRuleKeys(listed)),
-    zedPrivateFiles: listIn('.zed/settings.json', (s) => s.private_files).filter((p) => listed.includes(p)),
-    createdFiles: ['.claude/settings.json', '.codex/hooks.json', '.opencode/opencode.json', '.opencode/package.json', '.cursor/hooks.json', '.windsurf/hooks.json', '.gemini/settings.json', '.qwen/settings.json', '.factory/hooks.json', '.kiro/hooks/guards-md.json', '.zed/settings.json'],
+    createdFiles: ['.claude/settings.json', '.codex/hooks.json', '.opencode/opencode.json', '.opencode/package.json', '.cursor/hooks.json', '.windsurf/hooks.json', '.gemini/settings.json'],
     old: true,
     guessed: why,
   };
@@ -7572,15 +7586,16 @@ function planSettings(ctx, agent, change, made = {}) {
   const opened = openSettings(file, agentComments(agent));
   const at = (holder, key, kind) => settingAt(opened, holder, key, kind);
   const wanted = change(structuredClone(opened.text === null ? made : opened.value), at, (h) => whoseHook(h, agent, ctx.dir, ctx.below));
-  const were = emptyParts(opened.value);
-  const filled = opened.text !== null && !opened.root ? [''] : were.filter((p) => !emptyParts(wanted).includes(p));
+  const remaining = new Map(emptyParts(wanted));
+  const filled = opened.text !== null && !opened.root ? [''] : emptyParts(opened.value).filter(([p, kind]) => remaining.get(p) !== kind);
   return { writes: [[file, settingsText(opened, wanted)]], settings: wanted, wereEmpty: filled.length > 0 ? { [AGENT_FILES[agent][0]]: filled } : {} };
 }
 
-// The empty lists and objects in a settings file, two levels deep, as 'permissions.deny'.
+// Keep the kind too: a null or an empty list may have become an object during installation.
 const emptyParts = (value, before = '') => Object.entries(value).flatMap(([k, v]) => {
-  if (!v || typeof v !== 'object') return [];
-  if (Object.keys(v).length === 0) return [before + k];
+  if (v === null) return [[before + k, 'null']];
+  if (typeof v !== 'object') return [];
+  if (Object.keys(v).length === 0) return [[before + k, Array.isArray(v) ? 'list' : 'object']];
   return Array.isArray(v) || before ? [] : emptyParts(v, `${k}.`);
 });
 
@@ -7622,13 +7637,13 @@ const PLANS = {
       const hooks = at(settings, 'hooks', 'object');
       const groups = at(hooks, 'PreToolUse', 'list');
       const command = codexCommand(ctx.below);
-      // A person's approval in Codex holds for exactly this entry. While what 1.3.2 wrote still works, sync leaves it alone.
-      // Only an action that names tools changes it: the hook then has to start for them too, and sync says that it needs a new approval.
+      // A person's approval holds for this entry. Renew it only when an action needs a wider matcher.
+      const oldMatchers = ctx.everyTool ? OUR_CODEX_MATCHERS : ctx.hasActions ? [OLD_CODEX_MATCHER] : [];
       const ours = groups.filter((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => h?.command === command));
-      if (ctx.refresh && ours.length > 0 && !(ctx.everyTool && ours.some((g) => OUR_CODEX_MATCHERS.includes(g.matcher)))) return settings;
+      if (ctx.refresh && ours.length > 0 && !ours.some((g) => oldMatchers.includes(g.matcher))) return settings;
       // onFailure: a hook that cannot start refuses the call too (Codex 0.175; older ones skip the key).
       const hook = { type: 'command', command, commandWindows: codexWindowsCommand(ctx.below, ctx.inGit), onFailure: 'block' };
-      return { ...settings, hooks: { ...hooks, PreToolUse: withOurHook(groups, whose, { ...(ctx.everyTool ? { matcher: EVERY_TOOL, oldMatchers: OUR_CODEX_MATCHERS } : { matcher: CODEX_MATCHER }), hook }) } };
+      return { ...settings, hooks: { ...hooks, PreToolUse: withOurHook(groups, whose, { matcher: ctx.everyTool ? EVERY_TOOL : CODEX_MATCHER, oldMatchers, hook }) } };
     });
   },
   opencode(ctx) {
@@ -8269,6 +8284,7 @@ function applyHooksInstallation(args, opts = {}) {
     // With mode: dry-run, or tool_call off or flag, no listed file is closed, so no agent gets a rule or an ignore line for one.
     closed: dryPolicy ? [] : denyPaths,
     listed: denyPaths,
+    hasActions: Object.keys(policy.actions || {}).length > 0,
     everyTool: actionsNameTools(policy),
   };
 
@@ -8316,7 +8332,11 @@ function applyHooksInstallation(args, opts = {}) {
       for (const [file, text, mode] of writes) put(file, text, mode);
       for (const plan of plans) {
         Object.assign(next, plan.note);
-        Object.assign(next.wereEmpty, plan.wereEmpty);
+        for (const [rel, filled] of Object.entries(plan.wereEmpty || {})) {
+          const saved = next.wereEmpty[rel] || [];
+          const known = new Set(saved.map((part) => Array.isArray(part) ? part[0] : part));
+          next.wereEmpty[rel] = [...saved, ...filled.filter((part) => !known.has(Array.isArray(part) ? part[0] : part))];
+        }
         byHand.push(...(plan.byHand || []));
         gone.push(...(plan.gone || []));
       }
@@ -8668,6 +8688,10 @@ function cmdUninstall(args) {
   attempt(AGENT_FILES.zed[0], (file) => {
     const rel = AGENT_FILES.zed[0];
     const opened = openSettings(file, true);
+    if (!note.agents.includes('zed') && !note.zedPrivateFiles.length) {
+      if (Object.hasOwn(opened.value, 'private_files')) left.push(`Left private_files in ${here(file)} unchanged. There is no record of adding entries there.`);
+      return;
+    }
     const next = structuredClone(opened.value);
     if (Array.isArray(next.private_files)) {
       const ours = new Set(note.zedPrivateFiles || []);
@@ -8814,19 +8838,26 @@ function cmdUninstall(args) {
 
 // Takes out the lists and objects that are empty now and were not before, unless the user had them empty at the start.
 function pruneEmptied(next, before, keep = []) {
-  const were = new Set([...emptyParts(before), ...keep]);
+  // Older records hold only the name. Keep that part as it is when it empties.
+  const were = new Map(keep.map((part) => Array.isArray(part) ? part : [part, 'keep']));
+  const untouched = new Map(emptyParts(before));
   for (;;) {
-    const emptied = emptyParts(next).filter((p) => !were.has(p));
-    if (emptied.length === 0) return;
-    for (const p of emptied) {
-      if (Object.hasOwn(next, p)) {
-        delete next[p];
-        continue;
-      }
+    let removed = false;
+    for (const [p, kind] of emptyParts(next)) {
+      const original = were.get(p);
+      if (original === 'keep' || original === kind || (!original && untouched.has(p))) continue;
       const [outer, ...inner] = p.split('.');
-      if (inner.length === 0) delete next[outer];
-      else if (next[outer] && typeof next[outer] === 'object') delete next[outer][inner.join('.')];
+      const holder = Object.hasOwn(next, p) ? next : next[outer];
+      const key = holder === next ? p : inner.join('.');
+      if (original === 'null') holder[key] = null;
+      else if (original === 'list') holder[key] = [];
+      else if (original === 'object') holder[key] = {};
+      else if (!original) {
+        delete holder[key];
+        removed = true;
+      }
     }
+    if (!removed) return;
   }
 }
 
@@ -8878,7 +8909,7 @@ function folderArgs(cmd, args) {
       console.error('Name a folder after --dir.');
       process.exit(1);
     }
-    const optionValue = (!oneFolder || cmd === 'init') && /^--(?:agents?|tool|policy-url|idle-flush-ms)$/.test(previous);
+    const optionValue = (!oneFolder || cmd === 'init') && /^--(?:agents?|tool|policy-url|preset|idle-flush-ms)$/.test(previous);
     if (previous !== '--dir' && (arg.startsWith('-') || optionValue)) return arg;
     if (oneFolder && seen) {
       console.error(`guards-md ${cmd} takes only one folder, so put quotes around a path with spaces.`);
@@ -8911,6 +8942,7 @@ function cmdCheck(args) {
     filesChecked: res.filesChecked,
     customDetectorsCount: customRes.detectors.length,
     errors: allErrors,
+    ...(res.warnings.length ? { warnings: res.warnings } : {}),
     policies: res.policies,
   };
   if (jsonOut) {
@@ -8924,6 +8956,7 @@ function cmdCheck(args) {
     console.error(`FAIL: ${allErrors.length} error(s) in GUARDS.md files under ${targetDir}`);
     for (const e of allErrors) console.error(`  - ${e}`);
   }
+  if (!jsonOut) for (const warning of res.warnings) console.error(`Warning: ${warning}`);
   process.exitCode = allOk ? 0 : 1;
 }
 
@@ -9003,6 +9036,12 @@ function cmdDoctor(args) {
       }
     }
     if (agent === 'codex' && present.length > 0) note = `Doctor cannot see whether the hook is approved. ${CODEX_APPROVAL}`;
+    if (agent === 'codex' && configured && Object.keys(tree.rootPolicy?.actions || {}).length > 0) {
+      const groups = openSettings(path.join(dir, relFiles[0])).value.hooks?.PreToolUse;
+      if (Array.isArray(groups) && groups.some((g) => g?.matcher === OLD_CODEX_MATCHER && Array.isArray(g.hooks) && g.hooks.some((h) => whoseHook(h, agent, dir, below) === 'ours'))) {
+        note = `the old matcher skips MCP tools. Run npx guards-md sync and approve the updated hook. ${note}`;
+      }
+    }
     if ((agent === 'claude' || agent === 'codex') && configured && actionsNameTools(tree.rootPolicy) && !startsForEveryTool(agent, dir, below)) note = `an action in GUARDS.md names tools, and this agent does not start the check for all of them. To change that: npx guards-md sync${note ? `. ${note}` : ''}`;
     return { agent, configured, files: present, ...(note ? { note } : {}) };
   });
@@ -9050,9 +9089,21 @@ function cmdDoctor(args) {
     selfTest.asked = [`${probeToolName === 'Read' ? 'Reading' : 'Editing'} ${probeDenyPath}`, `reading ${allowCandidate}`];
     selfTest.denyEnvExitCode = denyRun.status;
     selfTest.allowSrcExitCode = allowRun.status;
-    const isSoftMode = tree.rootPolicy?.mode === 'dry-run' || (hasDenyRule && tree.rootPolicy?.boundaries?.toolCall === 'flag');
-    const expectedDeny = isSoftMode ? 0 : 2;
-    selfTest.passed = denyRun.status === expectedDeny && allowRun.status === 0;
+    // A Read which passes the path check may need approval or be refused by an action.
+    const readAction = (file) => inForce.mode === 'dry-run' ? null
+      : evaluateActionGate(inForce, { toolName: 'Read', toolArgs: { file_path: file }, host: 'claude' });
+    const matches = (run, rule) => {
+      const answer = firstJson(run.stdout);
+      if (!rule?.matched) return run.status === 0 && !answer?.permissionDecision;
+      return run.status === (rule.decision === 'deny' ? 2 : 0) && answer?.permissionDecision === rule.decision
+        && answer.permissionDecisionReason === rule.reason;
+    };
+    const action = readAction(allowCandidate);
+    const firstOk = inForce.mode === 'dry-run' ? denyRun.status === 0
+      : hasDenyRule && inForce.boundaries.toolCall === 'flag' ? matches(denyRun, readAction(probeDenyPath)) : denyRun.status === 2;
+    const secondOk = matches(allowRun, action);
+    if (secondOk && action?.matched) selfTest.probeAction = { name: action.action, decision: action.decision };
+    selfTest.passed = firstOk && secondOk;
   }
 
   const gitHalf = git.files.length > 0 && git.missing.length > 0;
@@ -9063,6 +9114,7 @@ function cmdDoctor(args) {
     policyValid: tree.ok,
     filesChecked: tree.filesChecked,
     errors: tree.errors,
+    ...(tree.warnings.length ? { warnings: tree.warnings } : {}),
     hookInstalled,
     ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
     selfTest,
@@ -9078,8 +9130,12 @@ function cmdDoctor(args) {
     console.log(`${ok ? 'OK' : 'NOT OK'}: ${os.homedir() && isInside(os.homedir(), dir) ? path.join('~', path.relative(os.homedir(), dir)) : dir}`);
     console.log(`  Policy:   ${tree.filesChecked} GUARDS.md file${tree.filesChecked === 1 ? '' : 's'} read, ${tree.ok ? 'no mistakes' : 'with mistakes'}`);
     for (const e of tree.errors) console.log(`            ${e}`);
+    for (const warning of tree.warnings) console.log(`  Warning:  ${warning}`);
     if (selfTest.ran) {
-      console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.`);
+      const action = selfTest.probeAction;
+      const second = action ? `${action.decision === 'deny' ? 'was refused by' : 'needs approval under'} actions.${action.name}`
+        : selfTest.allowSrcExitCode === 0 ? 'was let through' : 'was not let through';
+      console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}, ${selfTest.asked[1]} ${second}.`);
     } else if (session.bad) {
       console.log(`  Check:    ${hookInstalled ? 'refuses every call because of a session file, see below' : 'not installed'}`);
     } else {
@@ -9984,26 +10040,17 @@ function cmdMcpWrap(args) {
   const sendToClient = (msg) => writeJsonRpcMessage(process.stdout, msg, clientFraming);
   const sendToChild = (msg) => writeJsonRpcMessage(child.stdin, msg, childFraming || clientFraming);
 
-  // Answers a call that is refused. Nobody waits for the answer to a call without an id: it is only not passed on, and the log says so.
-  const refuse = (msg, reason, { asError = jsonrpcErrors, data } = {}) => {
-    if (!hasJsonRpcId(msg)) process.stderr.write(`guards-md mcp-wrap did not pass on a call without an id: ${reason}\n`);
-    else if (asError) sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason, ...(data ? { data } : {}) } });
-    else sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
-  };
+  const invalid = () => ({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } });
+  const isMessage = (msg) => msg && typeof msg === 'object' && !Array.isArray(msg)
+    && (typeof msg.method === 'string' || Object.hasOwn(msg, 'result') || Object.hasOwn(msg, 'error'));
 
-  const onClientMessage = (msg, framing) => {
-    clientFraming = framing;
-    if (childFraming === null) childFraming = framing;
-
-    if (!msg || typeof msg !== 'object') return;
-    // Several calls in one array: a server may run them all, so none is passed on. Each that waits for an answer gets one.
-    if (Array.isArray(msg)) {
-      const reason = 'GUARDS.md: calls in a batch are not passed on. Send each call by itself.';
-      for (const one of msg) if (hasJsonRpcId(one) && !Array.isArray(one) && typeof one.method === 'string') sendToClient({ jsonrpc: '2.0', id: one.id, error: { code: -32600, message: reason } });
-      process.stderr.write(`guards-md mcp-wrap did not pass on a batch of ${msg.length}.\n`);
-      return;
-    }
-    const isRequest = typeof msg.method === 'string' && hasJsonRpcId(msg);
+  // The same checks and answers for a single call and for each member of a batch.
+  const checkClient = (msg, reply) => {
+    const refuse = (request, reason, { asError = jsonrpcErrors, data } = {}) => {
+      if (!hasJsonRpcId(request)) process.stderr.write(`guards-md mcp-wrap did not pass on a call without an id: ${reason}\n`);
+      else if (asError) reply({ jsonrpc: '2.0', id: request.id, error: { code: -32002, message: reason, ...(data ? { data } : {}) } });
+      else reply({ jsonrpc: '2.0', id: request.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
+    };
     const { policy, bad } = inForce();
     const effScanOpts = policyToScanOptions(policy, {
       customDetectors: mergeWithRepoDetectors(policy),
@@ -10090,22 +10137,40 @@ function cmdMcpWrap(args) {
       }
     }
 
-    if (isRequest) {
-      pendingRequests.set(rpcIdKey(msg.id), { method: msg.method });
-    }
-    sendToChild(msg);
+    return true;
   };
 
-  const onChildMessage = (msg, framing) => {
-    childFraming = framing;
-    if (!msg || typeof msg !== 'object') return;
-    if (Array.isArray(msg)) { // each message in it is looked through and passed on by itself
-      for (const one of msg) if (!Array.isArray(one)) onChildMessage(one, framing);
-      return;
+  const onClientMessage = (msg, framing) => {
+    clientFraming = framing;
+    if (childFraming === null) childFraming = framing;
+    const batch = Array.isArray(msg);
+    if (batch && !msg.length) return sendToClient(invalid());
+    const forward = [];
+    const replies = [];
+    const pending = [];
+    for (const one of batch ? msg : [msg]) {
+      if (batch ? !isMessage(one) : !one || typeof one !== 'object') {
+        if (batch) replies.push(invalid());
+        continue;
+      }
+      if (!checkClient(one, (answer) => replies.push(answer))) continue;
+      forward.push(one);
+      if (typeof one.method === 'string' && hasJsonRpcId(one)) {
+        const request = { method: one.method, index: replies.length };
+        pendingRequests.set(rpcIdKey(one.id), request);
+        pending.push(request);
+        replies.push(null);
+      }
     }
+    if (replies.length > pending.length && pending.length) {
+      // A mixed batch gets one response array. Only requests with an id need a reply from the server.
+      const group = { replies, left: pending.length };
+      for (const request of pending) request.group = group;
+    } else if (replies.length && !pending.length) sendToClient(batch ? replies : replies[0]);
+    if (forward.length) sendToChild(batch ? forward : forward[0]);
+  };
 
-    const reqMeta = hasJsonRpcId(msg) ? pendingRequests.get(rpcIdKey(msg.id)) : null;
-    if (hasJsonRpcId(msg)) pendingRequests.delete(rpcIdKey(msg.id));
+  const checkChild = (msg, reqMeta) => {
     const { policy } = inForce();
     const effOutScanOpts = policyToScanOptions(policy, {
       customDetectors: mergeWithRepoDetectors(policy),
@@ -10156,22 +10221,18 @@ function cmdMcpWrap(args) {
       if (deniedEmbeddedUri && !dryRun) {
         const reason = `GUARDS.md deny_paths blocked embedded MCP resource "${deniedEmbeddedUri}"`;
         if (reqMeta?.method === 'resources/read' || jsonrpcErrors) {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-        } else {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
+          return { jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } };
         }
-        return;
+        return { jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } };
       }
 
       if (shouldBlock && stats.hitCount > 0) {
         const cats = Array.from(stats.categories).join(', ');
         const reason = `GUARDS.md boundaries.tool_output blocked MCP response (${cats})`;
         if (reqMeta?.method === 'resources/read' || jsonrpcErrors) {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-        } else {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
+          return { jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } };
         }
-        return;
+        return { jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } };
       }
     }
 
@@ -10197,7 +10258,33 @@ function cmdMcpWrap(args) {
       }
     }
 
-    sendToClient(msg);
+    return msg;
+  };
+
+  const onChildMessage = (msg, framing) => {
+    childFraming = framing;
+    const batch = Array.isArray(msg);
+    if (batch && !msg.length) return sendToChild(invalid());
+    const forward = [];
+    const errors = [];
+    for (const one of batch ? msg : [msg]) {
+      if (batch ? !isMessage(one) : !one || typeof one !== 'object') {
+        if (batch) errors.push(invalid());
+        continue;
+      }
+      const key = hasJsonRpcId(one) && typeof one.method !== 'string' ? rpcIdKey(one.id) : null;
+      const request = key && pendingRequests.get(key);
+      if (request) pendingRequests.delete(key);
+      const answer = checkChild(one, request);
+      if (request?.group) {
+        const { group } = request;
+        group.replies[request.index] = answer;
+        group.left -= 1;
+        if (!group.left) sendToClient(group.replies);
+      } else forward.push(answer);
+    }
+    if (errors.length) sendToChild(errors);
+    if (forward.length) sendToClient(batch ? forward : forward[0]);
   };
 
   const feedClient = createJsonRpcReader(onClientMessage, (err) => {
@@ -10444,6 +10531,7 @@ function cmdMcpServer(args) {
             rootDir: tree.rootDir,
             filesChecked: tree.filesChecked,
             errors: tree.errors,
+            ...(tree.warnings.length ? { warnings: tree.warnings } : {}),
             policies: tree.policies,
           };
           reply({
@@ -11335,7 +11423,9 @@ function printHelp(binName = 'guards-md') {
 Usage:
   mcp-guards [--dir <path>] [--jsonrpc-errors] -- <server-command> [args...]
   mcp-guards --server [--dir <path>]
-  mcp-guards wrap-config <mcp.json> [--dry-run]`);
+  mcp-guards wrap-config <mcp.json> [--dry-run]
+
+${MCP_ACTION_SCOPE}`);
     return;
   }
   if (binName.includes('create-guards') || binName.includes('create-guardrails')) {

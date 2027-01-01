@@ -22,9 +22,9 @@ actions:
 | [`send_email`](#send_email) | `mail -s Hello a@example.com`, the tool `mcp__gmail__send_email` |
 | [`send_message`](#send_message) | a POST to `https://hooks.slack.com/services/...`, the tool `mcp__slack__post_message` |
 
-One call can belong to two names. `gh release create v1.2.0` belongs to `publish_package` and to `post_public`, and `git push heroku main` to `push_code` and to `deploy`. When one of the two says `deny`, the call is refused.
+One call can belong to two names. `gh release create v1.2.0` belongs to `publish_package` and to `post_public`, and `terraform destroy` to `deploy` and to `delete_data`. When one of the two says `deny`, the call is refused.
 
-**Who applies them.** In version 1.6.0 these rules are applied by the check that `npx guards-md init --hooks` sets up in your coding agent. `mcp-guards` applies them in front of an MCP server, where `ask` refuses, and `guardToolCall` in `guards-sdk` in your own app, which gets the question and asks it. The libraries for the other languages follow. Until then they read `"1.0"` only, and refuse a file that says `"1.1"`. The lists here are those of the check, and they can grow.
+**Who applies them.** In version 1.6.0 these rules are applied by the check that `npx guards-md init --hooks` sets up in your coding agent. `mcp-guards` applies them to the tools of an MCP server. It can't ask anybody, so there `ask` refuses. In your own app `guardToolCall` in `guards-sdk` applies them, and leaves the question to the app. The libraries for the other languages follow. Until then they read `"1.0"` only, and refuse a file that says `"1.1"`. The lists here are those of the check, and they can grow.
 
 - [What goes through](#what-goes-through)
 - [How a command is read](#how-a-command-is-read)
@@ -699,7 +699,9 @@ The check reads commands up to 12 deep in one another, and up to 24 that start o
 | `deny`, and `npm publish` | ``GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.`` |
 | `ask`, and somebody can be asked | ``GUARDS.md actions.publish_package asks you first: `npm publish`.`` |
 | `deny`, and a script that runs it | ``GUARDS.md actions.publish_package refused `npm run release`, which runs `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.`` |
+| `deny`, and a folder that holds a file git doesn't have | ``GUARDS.md actions.delete_files refused `rm -rf notes` (git has no copy of notes/a.txt). Leave it to a person, do not look for another way, and go on with the rest.`` |
 | `ask`, and nobody can be asked | ``GUARDS.md actions.publish_package refused `npm publish`: a person has to say yes, and nobody can be asked here. Leave it to a person, do not look for another way, and go on with the rest.`` |
+| A line whose commands start one another too often to be read | `GUARDS.md actions: commands that start one another, too deep to read. Write it as separate commands` |
 
 A command or a tool is shown with at most 120 characters, and keys and passwords are taken out of it. A question about a tool also names the fields of the call.
 

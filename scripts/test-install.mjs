@@ -427,7 +427,7 @@ await group(async () => {
   for (const args of [['sync', '--check'], ['init', '--hooks'], ['lock']]) {
     const r = p.cli(p.dir, ...args, '--json');
     const said = jsonIn(r.out);
-    is(`${args.join(' ')} --json says so too`, r.exit === 1 && said.ok === false && said.hookVersion === newer && said.programVersion === mine && said.reason.includes('guards-md@latest'), r.out);
+    is(`${args.join(' ')} --json says so too`, r.exit === 1 && said.ok === false && said.hookVersion === newer && said.programVersion === mine && said.reason.includes('guards-md@latest') && said.reason.endsWith('sync --downgrade'), r.out);
   }
   const d = p.cli(p.dir, 'doctor');
   is('doctor sends nobody to an older sync', d.exit === 1 && d.out.includes(`is from guards-md ${newer}, which is newer than this ${mine}`) && /Run: npx guards-md@latest doctor$/m.test(d.out) && !/npx guards-md (?:sync|lock|init)/.test(d.out), d.out);
@@ -449,6 +449,11 @@ await group(async () => {
   from(newer);
   fs.renameSync(hook, path.join(p.dir, 'web/.guards/deny-paths-hook.mjs'));
   is('a newer check in another folder of a monorepo does not count', p.cli(p.dir, 'sync').exit === 0);
+  p.cli(p.dir, 'lock');
+  from(newer);
+  fs.rmSync(path.join(p.dir, '.claude/settings.json'));
+  const locked = p.cli(p.dir, 'doctor', '--json');
+  is('what doctor --json says of the lock names the newest version as well', locked.exit === 1 && !/npx guards-md (?:sync|lock|init)/.test(locked.out), locked.out);
 });
 
 await group(async () => {

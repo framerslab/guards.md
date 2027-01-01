@@ -1490,6 +1490,12 @@ group(() => {
     p.put('.aider.conf.yml', conf);
     p.cli('init', '--agent', 'aider');
   }
+  const twice = clean.replace('# guards-md:end', 'lint-cmd: make lint\n# guards-md:end');
+  p.put('.aider.conf.yml', twice);
+  for (const args of [['sync'], ['sync', '--check'], ['doctor']]) {
+    const r = p.cli(...args);
+    is(`a lint-cmd of their own below ours in the block replaces it, and ${args.join(' ')} says so`, r.exit === 0 && p.same('.aider.conf.yml', twice) && r.out.includes('To add the check by hand: set lint-cmd to'), r.out);
+  }
   const without = clean.replace(/lint-cmd:.*\n/, 'lint-cmd: make lint\n');
   p.put('.aider.conf.yml', without);
   const r = p.cli('sync', '--check');
@@ -1602,6 +1608,7 @@ group(() => {
     ['a read', 'read:\n  - TEAM.md\n', command, 'put GUARDS.md under read.'],
     ['a read that only a comment names GUARDS.md in', 'read: TEAM.md # not GUARDS.md\n', command, 'put GUARDS.md under read.'],
     ['a read with GUARDS.md in it', 'read:\n- TEAM.md\n- GUARDS.md\n', command, ''],
+    ['a read in brackets over several lines', 'read: [\n"TEAM.md",\nGUARDS.md\n]\n', command, ''],
     ['a lint-cmd', 'lint-cmd:\n  - "python: ruff"\n', read, `set lint-cmd to "${lint}" or call that from your own lint command.`],
     ['a lint-cmd that starts the check', `lint-cmd: "ruff && ${lint}"\n`, read, ''],
   ]) for (const end of ['\n', '\r\n']) {
@@ -1619,6 +1626,29 @@ group(() => {
     p.cli('uninstall');
     is(`${what}: uninstall leaves the rest byte for byte`, p.same(aider, inLines(conf + own)), p.text(aider));
   }
+});
+
+group(() => {
+  // Behind a closing brace or a "..." line a line of ours would make the file invalid.
+  const p = place('Aider settings that nothing can follow');
+  const block = `# guards-md:start\nread:\n  - GUARDS.md\nlint-cmd: "${lint}"\n# guards-md:end\n`;
+  for (const [what, own, missing] of [
+    ['JSON with a read', '{\n"read": ["TEAM.md"],\n"model": "x"\n}\n', true],
+    ['JSON with a lint-cmd', '{\n"lint-cmd": "eslint"\n}\n', true],
+    ['JSON on one line behind a comment', '# team\n---\n{"model": "x"}\n', true],
+    ['JSON that has the check', `{"read": ["GUARDS.md"], "lint-cmd": "${lint}"}\n`, false],
+    ['an end mark behind a read', 'read: TEAM.md\n...\n', true],
+    ['an end mark and neither key', 'model: x\n...\n', true],
+  ]) for (const before of [own, own + block]) { // 1.5.1 wrote below some of them
+    p.put(aider, before);
+    for (const args of [['init', '--agent', 'aider'], ['sync'], ['sync', '--check'], ['doctor']]) {
+      const r = p.cli(...args);
+      is(`${what}: ${args.join(' ')} leaves the file as it was and ${missing ? 'says what to add by hand' : 'has nothing to add'}`, r.exit === 0 && p.same(aider, own) && r.out.includes('To add the check by hand: put GUARDS.md under read, and set lint-cmd to') === missing, r.out + p.text(aider));
+    }
+  }
+  const above = `${block}model: x\n...\n`;
+  p.put(aider, above);
+  is('an end mark below our block is in nobody\'s way', p.cli('sync').exit === 0 && p.same(aider, above) && !/by hand/.test(p.cli('doctor').out), p.text(aider));
 });
 
 group(() => {

@@ -8482,8 +8482,9 @@ function stopAtNewerCheck(dir, command, json = false) {
   if (!hookVersion) return;
   const withDir = (line) => (dir === process.cwd() ? line : commandWithPath(line, dir));
   const reason = `The check in this project is from guards-md ${hookVersion}, and this is ${CLI_VERSION}. Nothing was changed. Run: ${command === 'sync' ? withDir('npx guards-md@latest sync') : `npx guards-md@latest ${command}, with the same options`}`;
-  if (json) console.log(JSON.stringify({ ok: false, hookVersion, programVersion: CLI_VERSION, reason }, null, 2));
-  else console.error(`${reason}\nTo put the older check in its place instead: ${withDir(`npx guards-md@${CLI_VERSION} sync --downgrade`)}`);
+  const text = `${reason}\nTo put the older check in its place instead: ${withDir(`npx guards-md@${CLI_VERSION} sync --downgrade`)}`;
+  if (json) console.log(JSON.stringify({ ok: false, hookVersion, programVersion: CLI_VERSION, reason: text }, null, 2));
+  else console.error(text);
   process.exit(1);
 }
 
@@ -9820,27 +9821,31 @@ function withoutAiderBlock(text, at) {
 }
 const withoutComments = (text) => text.replace(/(^|\s)#.*$/gm, '$1');
 // What a key says at the top level of a text, with the lines that belong to it, or null. Of two the last one counts.
-const aiderValue = (text, key) => [...text.matchAll(new RegExp(`^["']?${key}["']?[ \\t]*:.*(?:\\r?\\n(?:[ \\t#-].*)?)*`, 'gm'))].map((m) => withoutComments(m[0])).pop() ?? null;
-// Which of our keys a person sets outside our block. A second one would replace the first when Aider reads the file, so that key is theirs, and
-// the other one stays ours. Where lines of their own stand in the block it is left as it is, and only what follows it can replace it.
+const aiderValue = (text, key) => [...text.matchAll(new RegExp(`^["']?${key}["']?[ \\t]*:(?:[ \\t]*\\[[^\\]]*\\])?.*(?:\\r?\\n(?:[ \\t#-].*)?)*`, 'gm'))].map((m) => withoutComments(m[0])).pop() ?? null;
+// Whether a line of ours at the end would break the file: behind the closing brace of settings in braces, as JSON has them, or behind a "..." line.
+const isShutAider = (text, at, theirs) => /^\s*(?:(?:%.*|---)\s+)*\{/.test(withoutComments(theirs)) || /^\.{3}(?:\s|$)/m.test(withoutComments(at ? text.slice(0, at.from) : text));
+// Which of our keys a person sets. A second one would replace the first when Aider reads the file, so that key is theirs, and the other one stays
+// ours. Where lines of their own stand in the block it is left as it is, and of a key that is there twice the last one counts.
 function aiderKeys(text) {
   const at = findBlock(text, IGNORE_START, IGNORE_END);
+  const block = withoutComments(aiderLines(text, at).join(''));
   const hasOwn = aiderLines(text, at).some(isOwnAiderLine);
   const theirs = withoutAddedLines(text, at);
-  const outside = hasOwn ? text.slice(at.to) : theirs;
-  return { at, hasOwn, theirs, outside, ours: AIDER_KEYS.filter((k) => aiderValue(outside, k.key) === null) };
+  const isShut = isShutAider(text, at, theirs);
+  const said = ({ key, has }) => (isShut ? withoutComments(theirs) : aiderValue(hasOwn ? text.slice(has.test(block) ? at.from : at.to) : theirs, key));
+  const ours = AIDER_KEYS.filter((k) => said(k) === null);
+  return { at, block, hasOwn, theirs, isShut, ours, open: AIDER_KEYS.filter((k) => !ours.includes(k) && !k.has.test(said(k))) };
 }
 // What a person has to add by hand to a key of their own, or ''. It is no fault, since they decided it, and it is said each time.
 function aiderByHand(text) {
-  const { outside, ours } = aiderKeys(text);
-  const open = AIDER_KEYS.filter((k) => !ours.includes(k) && !k.has.test(aiderValue(outside, k.key)));
+  const { isShut, open } = aiderKeys(text);
   if (open.length === 0) return '';
-  return `${AGENT_FILES.aider[0]} already sets ${inWords(open.map((k) => k.key))}, so that is left as it is. To add the check by hand: ${open.map((k) => k.todo).join(', and ')}.`;
+  const why = isShut ? `A line added at the end of ${AGENT_FILES.aider[0]} would break it, so it is left as it is` : `${AGENT_FILES.aider[0]} already sets ${inWords(open.map((k) => k.key))}, so that is left as it is`;
+  return `${why}. To add the check by hand: ${open.map((k) => k.todo).join(', and ')}.`;
 }
 // What is gone from the Aider settings of what we put there, and what to do: null where nothing is.
 function aiderLacks(text) {
-  const { at, hasOwn, ours } = aiderKeys(text);
-  const block = withoutComments(aiderLines(text, at).join(''));
+  const { block, hasOwn, ours } = aiderKeys(text);
   const lacks = ours.filter((k) => !k.has.test(block));
   if (lacks.length === 0) return null;
   return {
@@ -11610,7 +11615,7 @@ function cmdDoctor(args) {
     ...(hookInstalled ? { hookVersion: newer || hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
     selfTest,
     agents,
-    lock: (({ agents: on, behind, left, openings = [] }) => ({ on, behind: behind.map((f) => here(f).replace(/\\/g, '/')), left, openings }))(lock),
+    lock: (({ agents: on, behind, left, openings = [] }) => ({ on, behind: behind.map((f) => here(f).replace(/\\/g, '/')), left: left.map((l) => ({ ...l, reason: latest(l.reason) })), openings }))(lock),
   };
 
   if (jsonOut) {

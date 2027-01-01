@@ -2183,7 +2183,7 @@ async def guard_async_stream(
 
 def convert_guardrails_md(source_markdown: str) -> str:
     """Convert a legacy GUARDRAILS.md document into a valid GUARDS.md 1.0 file."""
-    norm = source_markdown.replace("\r\n", "\n")
+    norm = (source_markdown[1:] if source_markdown.startswith("\ufeff") else source_markdown).replace("\r\n", "\n")
     mode = "enforce"
     extra_deny: List[str] = []
     body = norm.strip()

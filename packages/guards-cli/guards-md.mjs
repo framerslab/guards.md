@@ -11657,6 +11657,10 @@ function cmdConvertGuardrails(args) {
     else if (args[i] === '--dry-run') dryRun = true;
     else if (args[i] === '--report') report = true;
     else if (!args[i].startsWith('-') && !source) source = args[i];
+    else {
+      console.error(args[i] === '--out' ? 'Missing value for --out' : args[i].startsWith('-') ? `Unknown option "${args[i]}" for convert-guardrails` : `Two files were named: ${source} and ${args[i]}`);
+      process.exit(1);
+    }
   }
   if (!source) {
     console.error('Usage: guards-md convert-guardrails <source-file> [--out <dest>] [--dry-run] [--report] [--force]');
@@ -11666,9 +11670,31 @@ function cmdConvertGuardrails(args) {
   const dest = outPath ?? path.join(path.dirname(srcPath), 'GUARDS.md');
   const folder = path.dirname(dest);
   const below = gitFolderBelowTop(folder) ?? (folder !== process.cwd() && isInside(process.cwd(), folder));
-  const rendered = convertGuardrailsMd(policyTextAt(fs, srcPath));
-  const converted = below ? rendered.replace(/^mode: (?:enforce|dry-run)\n/m, '') : rendered;
-  const parsed = parseGuardsFile(converted);
+  const fail = (why) => {
+    console.error(`${why}. Nothing was written.`);
+    process.exit(1);
+  };
+  const kindOf = (file) => fs.statSync(file, { throwIfNoEntry: false });
+  if (!kindOf(srcPath)) fail(`There is no file ${srcPath}`);
+  if (kindOf(srcPath).isDirectory()) fail(`${srcPath} is a folder. Name the file in it`);
+  let text;
+  let converted;
+  let parsed;
+  try {
+    text = policyTextAt(fs, srcPath).replace(/^\uFEFF/, '');
+    // Without its end the header would be taken for text, and the list in it would be lost.
+    if (/^---\r?\n/.test(text) && !/\n---[ \t]*(?:\r?\n|$)/.test(text)) fail(`${srcPath} starts a header with --- in line 1, and no second --- ends it`);
+    const rendered = convertGuardrailsMd(text);
+    converted = below ? rendered.replace(/^mode: (?:enforce|dry-run)\n/m, '') : rendered;
+    parsed = parseGuardsFile(converted);
+  } catch (err) {
+    fail(`${srcPath} could not be converted: ${(err instanceof Error ? err.message : String(err)).replace(/^GUARDS\.md (?=line \d)/, '')}`);
+  }
+  if (!dryRun && !kindOf(folder)?.isDirectory()) fail(`There is no folder ${folder}`);
+  if (!dryRun && kindOf(dest)?.isDirectory()) fail(`${dest} is a folder. Name the file to write`);
+  // Only the header closes files. What the text asks for in words is named, so that a person can put it on the list.
+  const inWordsOnly = [...new Set(text.split('\n').filter((l) => NEGATIVE_READ_LINE_RE.test(l)).flatMap(extractPathsFromInstructionLine))]
+    .filter((p) => !matchDenyPath(synthesizePathFromGlob(p), parsed.piiRedaction.denyPaths));
 
   if (dryRun) {
     process.stdout.write(converted);
@@ -11680,6 +11706,7 @@ function cmdConvertGuardrails(args) {
     fs.writeFileSync(dest, converted, 'utf8');
     console.log(`Converted ${srcPath} -> ${dest}`);
   }
+  if (inWordsOnly.length > 0) console.error(`The text also asks to leave these alone, and deny_paths does not close them: ${inWordsOnly.join(', ')}. To close them, add them to deny_paths in ${dryRun ? 'the new file' : dest}.`);
 
   if (report) {
     const summary = {
@@ -11689,6 +11716,7 @@ function cmdConvertGuardrails(args) {
       mode: parsed.mode,
       denyPaths: parsed.piiRedaction.denyPaths,
       boundaries: parsed.boundaries,
+      namedButOpen: inWordsOnly,
     };
     const outStream = dryRun ? process.stderr : process.stdout;
     outStream.write(`Migration report: ${JSON.stringify(summary)}\n`);

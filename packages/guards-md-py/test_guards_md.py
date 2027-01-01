@@ -681,6 +681,12 @@ class GuardsMdConformanceTest(unittest.TestCase):
             joined_neg,
         )
 
+    def test_convert_reads_the_header_behind_a_byte_order_mark(self) -> None:
+        source = '---\nmode: dry-run\ndeny_paths:\n  - "customers.csv"\n---\n# Team\n'
+        converted = guards_md.convert_guardrails_md("\ufeff" + source)
+        self.assertEqual(converted, guards_md.convert_guardrails_md(source))
+        self.assertIn('  - "customers.csv"\n', converted)
+
     def test_init_force_keeps_the_old_policy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "app"

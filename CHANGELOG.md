@@ -18,7 +18,7 @@ They are refused now. A folder that the line makes itself counts as there, as be
 - `cd app && cd .. && cd lib && grep -rn KEY .`
 - `cd app 2>/dev/null; cp .env.example .env`, when `app` has no `.env` yet.
 
-**Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. While 1.5.1 and 1.5.2 were made, more than six million of them found what our written lists had not. The test runs for 45 seconds on Linux, macOS and Windows.
+**Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. While 1.5.1 and 1.5.2 were made, more than seven million of them found what our written lists had not. The test runs for 45 seconds on Linux, macOS and Windows.
 
 **A search is asked about ignored folders and about the folder above.** `rg -g secrets -g 'secrets/**' KEY .` goes into a folder that git ignores and showed the `.env` in it. Claude Code's search did the same with these two patterns, and the one in VS Code with the second alone. A search that starts above the project, with `..` as its path, showed the project's closed files. Both are refused now, and so is a search of a folder that holds too many files to be looked through: the message asks for the folders you need. What the check says was compared with what ripgrep prints for more than 2,400 searches.
 

@@ -10074,7 +10074,7 @@ function runHookRuntime(deps) {
       // Each round of a loop starts where the one before ended: in for d in a .; do cd $d && b; cd ..; done that can be another folder. Then its commands are read
       // once more, from there.
       const rounds = new Map(); // of each loop that is being read: its first command, the folders a round began in, and those of a continue
-      let isFollowed = 5000; // so many commands are read again
+      let stillToRead = 5000; // so many commands are read again
       const beginRounds = (id, at) => {
         const scope = loopScopes.get(id);
         rounds.set(id, { at, left: 3, began: inScope(firm, scope), skipped: [[], [], []] });
@@ -10088,7 +10088,7 @@ function runHookRuntime(deps) {
           if (!it) continue;
           const ends = [dirs, places, firm].map((map, i) => join(inScope(map, loopScopes.get(id)), it.skipped[i]));
           const fresh = ends[2].filter((dir) => !it.began.includes(dir));
-          const again = fresh.length > 0 && it.left > 0 && (isFollowed -= at - it.at) > 0;
+          const again = fresh.length > 0 && it.left > 0 && (stillToRead -= at - it.at) > 0;
           it.began = join(it.began, fresh);
           [dirs, places, firm].forEach((map, i) => {
             const branch = branchOf(map, id);
@@ -10203,7 +10203,7 @@ function runHookRuntime(deps) {
       const makesFolders = ({ head, own }) => (head === 'git' ? !/^(?:clean|status|log|diff|show|add|commit|grep|blame|fetch|push|branch|tag|remote|config|rev-parse|ls-files)$/.test(own[1]?.text)
         : head === 'find' ? own.some((w, i) => /^-(?:exec|ok)/.test(w.text) && makesFolders({ head: programName(own[i + 1]?.text), own: own.slice(i + 1) }))
           : NAMES_FOLDER_RE.test(head) || !(SILENT_RE.test(head) || MAKES_NONE_RE.test(head) || functions.has(head)));
-      const made = { any: false, paths: new Set(), names: [] }; // every folder can be made by now, these are by mkdir, and cp and its like were given those names
+      const made = { any: false, paths: new Set(), filled: new Set() }; // every folder can be made by now, these are by mkdir, and cp and its like fill those
       let asked = 0; // so many units were looked at for it
       const noteMade = (v) => {
         const inside = made.any ? undefined : textOfShell(v); // sh -c 'mkdir new'
@@ -10214,15 +10214,15 @@ function runHookRuntime(deps) {
           return;
         }
         if (made.any || !makesFolders(v)) return;
-        const isMkdir = v.head === 'mkdir';
         const given = v.xargs ? textsInto(v, true).join(' ').split(/\s+/).filter(Boolean) : [];
         const names = [...v.own.slice(1).filter((w) => !/^-/.test(w.text)), ...given.map((text) => ({ text, glob: text }))];
-        made.any = !NAMES_FOLDER_RE.test(v.head) || (v.xargs && given.length === 0) || names.some((w) => w.text.includes(UNKNOWN) || hasPattern(w.glob || '') || (!isMkdir && /(?:^|\/)\.?\/?$/.test(w.text)));
-        for (const [i, { text }] of made.any ? [] : names.entries()) {
-          if (!isMkdir) made.names.push((i < names.length - 1 && !v.own.some((w) => /^(?:-t|--target-directory)/.test(w.text)) ? hPath.basename(text) : text).toLowerCase()); // mv app/a new makes new, or new/a
-          for (const from of isMkdir ? v.dirs : []) {
-            for (let dir = hPath.resolve(from, text); dir !== hPath.dirname(dir) && dir !== from && !made.paths.has(dir.toLowerCase()); dir = hPath.dirname(dir)) made.paths.add(dir.toLowerCase());
-          }
+        const isMkdir = v.head === 'mkdir' || (v.head === 'install' && v.own.some((w) => /^-[a-zA-Z]*d/.test(w.text)));
+        const makes = isMkdir ? names : names.length > 1 ? names.slice(-1) : [{ text: '.', glob: '.' }]; // mv app/* new makes new, or something in it
+        made.any = !NAMES_FOLDER_RE.test(v.head) || (v.xargs && given.length === 0) || v.own.some((w) => /^(?:-t|--target-directory)/.test(w.text)) || makes.some((w) => w.text.includes(UNKNOWN) || hasPattern(w.glob || ''));
+        for (const { text } of made.any ? [] : makes) for (const from of v.dirs) {
+          const to = hPath.resolve(from, text).toLowerCase();
+          if (!isMkdir) made.filled.add(to);
+          for (let dir = to; isMkdir && dir !== hPath.dirname(dir) && dir !== from.toLowerCase() && !made.paths.has(dir); dir = hPath.dirname(dir)) made.paths.add(dir);
         }
       };
       // Whether nothing in front can have taken a folder away.
@@ -10234,9 +10234,9 @@ function runHookRuntime(deps) {
       const canBeMade = (folders, words) => {
         if (asked === 0) around.forEach(noteMade);
         for (; asked < units.length; asked += 1) noteMade(units[asked]);
-        const parts = () => words.flatMap((w) => w.text.toLowerCase().split('/')).filter((part) => !/^\.{0,2}$/.test(part));
-        return made.any || ((made.paths.size > 0 || made.names.length > 0) && (words.some((w) => w.text.includes(UNKNOWN) || hasPattern(w.glob))
-          || folders.some((dir) => made.paths.has(dir.toLowerCase())) || (made.names.length > 0 && parts().some((part) => made.names.some((name) => name.includes(part))))));
+        if (made.any || made.paths.size + made.filled.size === 0) return made.any;
+        const isFilled = (dir) => { for (let at = dir; ; at = hPath.dirname(at)) if (made.filled.has(at) || at === hPath.dirname(at)) return made.filled.has(at); };
+        return words.some((w) => w.text.includes(UNKNOWN) || hasPattern(w.glob)) || folders.some((dir) => made.paths.has(dir.toLowerCase()) || (made.filled.size > 0 && isFilled(dir.toLowerCase())));
       };
       // The texts a command is handed on its standard input, as far as they are written here. With `files`, also what
       // stands in a file it is handed: a list of names.

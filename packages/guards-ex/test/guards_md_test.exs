@@ -150,6 +150,14 @@ defmodule GuardsMdTest do
     end
   end
 
+  test "a broken byte does not hide the phone that follows" do
+    prefix = String.duplicate("a ", 126) <> <<255>> <> " call "
+    check_pieces(
+      prefix <> "415 555 0100, at 12 Ocean Drive",
+      prefix <> "[PHONE], at [STREET_ADDRESS]"
+    )
+  end
+
   test "long_assignment_in_pieces" do
     parts = ["ACCESS_TOKEN=" <> String.duplicate("Az7_", 600), "~Final42, done"]
     expected = "ACCESS_TOKEN=[ENV_SECRET_ASSIGNMENT_REDACTED], done"

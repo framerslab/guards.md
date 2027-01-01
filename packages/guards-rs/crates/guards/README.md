@@ -48,7 +48,7 @@ Parse the root file, then call `merge_subfolder(&parent, child_markdown, "apps/p
 
 ## Test it
 
-The 228 test cases that every language version shares are in the crate:
+The 234 test cases that every language version shares are in the crate:
 
 ```rust
 use guards::{verify_conformance, EMBEDDED_FIXTURES_JSON};

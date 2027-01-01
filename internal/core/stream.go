@@ -429,11 +429,14 @@ func (s *StreamRedactor) applyDrain(incoming []rune) ([]rune, bool) {
 			}
 		}
 		return nil, true
-	case "custom_ident", "bearer", "assignment":
+	case "custom_ident", "bearer", "padded", "assignment":
 		for i, r := range incoming {
 			keep := isCustomIdentRune(r)
-			if s.drainMode == "bearer" {
-				keep = keep || strings.ContainsRune("._~+/=", r)
+			if s.drainMode == "bearer" && r == '=' {
+				s.drainMode = "padded"
+			}
+			if s.drainMode == "bearer" || s.drainMode == "padded" {
+				keep = keep || strings.ContainsRune("~+/=", r) || (r == '.' && s.drainMode == "bearer")
 			} else if s.drainMode == "assignment" {
 				keep = !strings.ContainsRune(" \t\r\n\v\f'\"`,;", r)
 			}
@@ -685,6 +688,8 @@ func (s *StreamRedactor) Push(chunk string) string {
 				out.WriteString(FormatTag(rm.match, rm.rawValue, s.scanOpts.Style, s.styleCounts))
 				s.drainMode = drainModeForCategory(cat)
 				switch {
+				case bearer && strings.HasSuffix(rm.rawValue, "="):
+					s.drainMode = "padded"
 				case bearer:
 					s.drainMode = "bearer"
 				case cat == "ENV_SECRET_ASSIGNMENT" || (cat == "JWT_BEARER" && afterSecretRe.MatchString(left)):

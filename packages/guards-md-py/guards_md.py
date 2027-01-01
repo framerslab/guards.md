@@ -1113,6 +1113,25 @@ def _extract_valid_iban_end(text: str, start: int) -> Optional[int]:
     return None
 
 
+_THREE_GROUPS = _detector(r"^[0-9]{3}[ \t][0-9]{3}[ \t][0-9]{4}\Z")
+_PHONE_CUE = _detector(
+    r"\b(?:(?:tele|cell)?phones?|tel|call|calling|mobile|cell|fax|contact|sms|whatsapp)\b[^\n]{0,24}\Z|"
+    r"\b(?:text|number)\b[ \t:#.]{0,3}\Z", re.I
+)
+_AMBIGUOUS_STREET = _detector(r"\b(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)\b")
+_NOT_STREET = _detector(
+    r"[ \t][a-z]|^[0-9]+[ \t]+[KMGTPkmgtp][Ii]?[Bb]\b|\b(?:Google|Hard|USB|Flash|External|Shared|Network)[ \t]+Drive\b"
+)
+
+
+def _is_valid_phone(val: str, text: str, start: int) -> bool:
+    if not _THREE_GROUPS.match(val):
+        return True
+    # JavaScript counts two places for a character outside the BMP.
+    left = re.sub(r"[\U00010000-\U0010ffff]", "!!", text[max(0, start - 40):start])
+    return _PHONE_CUE.search(left) is not None
+
+
 def _is_valid_ssn(val: str, full_text: str = "", start: int = 0) -> bool:
     if "-" in val or " " in val:
         parts = re.split(r"[-\s]", val)
@@ -1348,7 +1367,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "API_KEY",
         True,
         "pre",
-        _detector(r"\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9._~+/=-])"),
+        _detector(r"\b(?:Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9_~+/=-])"),
         1,
         lambda m, _f, _s, _m2: _is_valid_env_secret_value(m),
     ),
@@ -1529,16 +1548,19 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         _detector(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,16}\b"),
         None,
         lambda m, f, s, _m2: not re.search(r"@(?:example\.(?:com|org|net)|localhost|test\.local)$", m, re.I | re.ASCII)
-        and not (m.lower().startswith("git@") and f[s + len(m) : s + len(m) + 1] == ":")
+        and not (m.lower().startswith("git@") and (
+            f.startswith(":", s + len(m))
+            or (f.startswith("/", s + len(m)) and f[max(0, s - 6):s].lower() == "ssh://")
+        ))
         and not re.search(r"@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)$", m, re.I | re.ASCII),
     ),
     (
         "PHONE",
         False,
         "post",
-        _detector(r"(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-.\s][2-9]\d{2}[-.\s]\d{4}(?!\d)"),
+        _detector(r"(?<!\d)(?:\+?1[-.\s]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[-. \t][2-9]\d{2}[-. \t]\d{4}(?!\d)"),
         None,
-        None,
+        lambda m, f, s, _m2: _is_valid_phone(m, f, s),
     ),
     (
         "IP_ADDRESS",
@@ -1586,7 +1608,7 @@ _RULES: Tuple[Tuple[str, bool, str, re.Pattern[str], Optional[int], Any], ...] =
         "post",
         _detector(r"\b\d{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\.?(?:[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?\b"),
         None,
-        None,
+        lambda m, f, s, _m2: not _AMBIGUOUS_STREET.search(m) or not _NOT_STREET.search(m),
     ),
     (
         "SOCIAL_HANDLE",
@@ -1957,9 +1979,19 @@ class StreamRedactor:
                 self._drain_tail = ""
             else:
                 return ""
-        elif self._drain_mode in ("bearer", "assignment"):
-            stop = r"[^A-Za-z0-9._~+/=-]" if self._drain_mode == "bearer" else r"[\s'\"\x60,;]"
-            stop_m = re.search(stop, chunk, re.ASCII)
+        elif self._drain_mode in ("bearer", "padded", "assignment"):
+            if self._drain_mode == "assignment":
+                stop_m = re.search(r"[\s'\"\x60,;]", chunk, re.ASCII)
+            else:
+                # A dot belongs to the value only before its first equals sign.
+                start = 0
+                if self._drain_mode == "bearer":
+                    separator = re.search(r"[^A-Za-z0-9._~+/-]", chunk)
+                    if not separator:
+                        return ""
+                    start = separator.start()
+                    self._drain_mode = "padded"
+                stop_m = re.compile(r"[^A-Za-z0-9_~+/=-]").search(chunk, start)
             if not stop_m:
                 return ""
             chunk = chunk[stop_m.start():]
@@ -2053,7 +2085,7 @@ class StreamRedactor:
             )
             left = win[max(0, start - 96):start]
             if category in ("JWT_BEARER", "API_KEY") and _AFTER_BEARER_RE.search(left):
-                self._drain_mode = "bearer"
+                self._drain_mode = "padded" if win.endswith("=") else "bearer"
             elif category == "JWT_BEARER":
                 self._drain_mode = "assignment" if _AFTER_SECRET_NAME_RE.search(left) else "identifier"
             elif category == "ENV_SECRET_ASSIGNMENT":

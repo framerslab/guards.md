@@ -199,6 +199,21 @@ final class Detectors {
     private static final Pattern EMAIL_ASSET_RE =
             Pattern.compile(
                     "@[1-4]x\\.(?:png|jpg|jpeg|svg|webp|gif)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern THREE_GROUPS_RE =
+            Pattern.compile("[0-9]{3}[ \\t][0-9]{3}[ \\t][0-9]{4}");
+    private static final Pattern NON_BMP_RE = Pattern.compile("[\\x{10000}-\\x{10ffff}]");
+    private static final Pattern PHONE_CUE_RE =
+            Pattern.compile(
+                    WB + "(?:(?:tele|cell)?phones?|tel|call|calling|mobile|cell|fax|contact|sms|whatsapp)"
+                            + WB + "[^\\n]{0,24}\\z|"
+                            + WB + "(?:text|number)" + WB + "[ \\t:#.]{0,3}\\z",
+                    Pattern.CASE_INSENSITIVE);
+    private static final Pattern AMBIGUOUS_STREET_RE =
+            Pattern.compile(WB + "(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)" + WB);
+    private static final Pattern NOT_STREET_RE =
+            Pattern.compile(
+                    "[ \\t][a-z]|^[0-9]+[ \\t]+[KMGTPkmgtp][Ii]?[Bb]" + WB
+                            + "|" + WB + "(?:Google|Hard|USB|Flash|External|Shared|Network)[ \\t]+Drive" + WB);
     private static final Pattern FOUR_DIGITS_RE = Pattern.compile("[0-9]{4,}");
     private static final Pattern CRYPTO_CUE_RE =
             Pattern.compile(
@@ -512,7 +527,7 @@ final class Detectors {
                         false,
                         Pattern.compile(
                                 WB
-                                        + "(?:Bearer|Basic)[ \\t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9._~+/=-])"),
+                                        + "(?:Bearer|Basic)[ \\t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?![A-Za-z0-9_~+/=-])"),
                         1,
                         (m, f, s) -> isValidEnvSecretValue(m)));
         r.add(
@@ -753,12 +768,9 @@ final class Detectors {
                                         s + m.length() < f.length()
                                                 ? f.charAt(s + m.length())
                                                 : '\0';
-                                if (nextCh == ':') {
-                                    return false;
-                                }
-                                if ((nextCh == '/' || nextCh == ':')
-                                        && s >= 6
-                                        && f.regionMatches(true, s - 6, "ssh://", 0, 6)) {
+                                if (nextCh == ':'
+                                        || (nextCh == '/' && s >= 6
+                                                && f.regionMatches(true, s - 6, "ssh://", 0, 6))) {
                                     return false;
                                 }
                             }
@@ -772,13 +784,16 @@ final class Detectors {
                         Pattern.compile(
                                 "(?<![0-9])(?:\\+?1[-."
                                         + WS
-                                        + "]?)?(?:\\([2-9][0-9]{2}\\)|[2-9][0-9]{2})[-."
-                                        + WS
-                                        + "][2-9][0-9]{2}[-."
-                                        + WS
-                                        + "][0-9]{4}(?![0-9])"),
+                                        + "]?)?(?:\\([2-9][0-9]{2}\\)|[2-9][0-9]{2})[-. \\t][2-9][0-9]{2}[-. \\t][0-9]{4}(?![0-9])"),
                         0,
-                        null));
+                        (m, f, s) -> {
+                            if (!THREE_GROUPS_RE.matcher(m).matches()) {
+                                return true;
+                            }
+                            // The pattern counts a surrogate pair as one character. JavaScript counts two.
+                            String left = f.substring(Math.max(0, s - 40), s);
+                            return PHONE_CUE_RE.matcher(NON_BMP_RE.matcher(left).replaceAll("!!")).find();
+                        }));
         r.add(
                 new Rule(
                         "IP_ADDRESS",
@@ -842,7 +857,8 @@ final class Detectors {
                                         + "[0-9]{1,6}[ \\t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \\t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)\\.?(?:[ \\t]{0,4},?[ \\t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \\t]{0,4}[A-Za-z0-9-]{1,10})?"
                                         + WB),
                         0,
-                        null));
+                        (m, f, s) -> !AMBIGUOUS_STREET_RE.matcher(m).find()
+                                || !NOT_STREET_RE.matcher(m).find()));
         r.add(
                 new Rule(
                         "SOCIAL_HANDLE",

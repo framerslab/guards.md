@@ -87,13 +87,47 @@ defmodule GuardsMd.Checks do
   def valid?("EMAIL", value, text, at, _) do
     [name, domain] = value |> String.downcase(:ascii) |> String.split("@")
     last = at + byte_size(value)
-    git = name == "git" and last < byte_size(text) and :binary.at(text, last) == ?:
+    next = if last < byte_size(text), do: :binary.at(text, last)
+
+    git =
+      name == "git" and
+        (next == ?: or (next == ?/ and String.downcase(before(text, at, 6), :ascii) == "ssh://"))
 
     not git and domain not in ~w(example.com example.org example.net localhost test.local) and
       not Regex.match?(~r/\A[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)\z/, domain)
   end
 
+  def valid?("PHONE", value, text, at, _) do
+    cue =
+      ~r"""
+      \b(?:(?:tele|cell)?phones?|tel|call|calling|mobile|cell|fax|contact|sms|whatsapp)\b
+      [^\n]{0,24}\z|\b(?:text|number)\b[ \t:#.]{0,3}\z
+      """ix
+
+    not Regex.match?(~r/\A[0-9]{3}[ \t][0-9]{3}[ \t][0-9]{4}\z/, value) or
+      Regex.match?(cue, phone_context(before(text, at, 40)))
+  end
+
+  def valid?("STREET_ADDRESS", value, _, _, _) do
+    ambiguous = ~r/\b(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)\b/
+
+    other =
+      ~r"""
+      [ \t][a-z]|\A[0-9]+[ \t]+[KMGTPkmgtp][Ii]?[Bb]\b|
+      \b(?:Google|Hard|USB|Flash|External|Shared|Network)[ \t]+Drive\b
+      """x
+
+    not Regex.match?(ambiguous, value) or not Regex.match?(other, value)
+  end
+
   def valid?(_, _, _, _, _), do: true
+
+  # Only ASCII words count. Each UTF-16 unit takes one place, as in JavaScript.
+  defp phone_context(left) do
+    for <<unit::16 <- :unicode.characters_to_binary(left, :utf8, :utf16)>>, into: "" do
+      if unit < 128, do: <<unit>>, else: "!"
+    end
+  end
 
   defp before(text, at, count) do
     # At most four bytes per preceding code point.

@@ -11,6 +11,8 @@ defmodule GuardsMd.Stream do
 
   alias GuardsMd.{Detectors, Policy}
 
+  @padded ~r/[^A-Za-z0-9_~+\/=-]/
+
   @derive {Inspect, only: [:hold, :token, :block]}
   defstruct [
     :config,
@@ -58,7 +60,6 @@ defmodule GuardsMd.Stream do
   def finish(%__MODULE__{config: nil}), do: ""
 
   def finish(%__MODULE__{} = state) do
-    unless String.valid?(state.bytes), do: raise(ArgumentError, "Expected UTF-8 text")
     {out, _} = consume(state, state.bytes, true)
     out
   end
@@ -73,24 +74,43 @@ defmodule GuardsMd.Stream do
 
   defp feed(%{step: step} = state, input, acc) do
     <<frame::binary-size(step), _::binary>> = input
+    size = step - incomplete(frame)
+    {out, state} = consume(state, binary_part(frame, 0, size), false)
+    feed(state, suffix(input, size), [out | acc])
+  end
 
-    valid =
-      case :unicode.characters_to_binary(frame, :utf8, :utf8) do
-        text when is_binary(text) -> text
-        {:incomplete, text, _} -> text
-        {:error, _, _} -> raise ArgumentError, "Expected UTF-8 text"
+  defp incomplete(frame) do
+    case :unicode.characters_to_binary(frame) do
+      {:incomplete, _, tail} -> byte_size(tail)
+      {:error, _, <<_, rest::binary>>} -> incomplete(rest)
+      _ -> 0
+    end
+  end
+
+  # Give the Unicode patterns valid text at the same byte offsets. Emit the original bytes.
+  defp scan_text(text) do
+    if String.valid?(text) do
+      text
+    else
+      for ch <- String.codepoints(text), into: "" do
+        if String.valid?(ch), do: ch, else: <<1>>
       end
-
-    {out, state} = consume(state, valid, false)
-    feed(state, suffix(input, byte_size(valid)), [out | acc])
+    end
   end
 
   defp consume(%{drain: :pem} = state, text, final) do
     end_block(state, state.buf <> text, final)
   end
 
+  defp consume(%{drain: :bearer} = state, text, final) do
+    case Regex.run(~r/[^A-Za-z0-9._~+\/-]/, text, return: :index) do
+      nil -> {"", state}
+      [{at, _}] -> consume(%{state | drain: @padded}, suffix(text, at), final)
+    end
+  end
+
   defp consume(%{drain: re} = state, text, final) when not is_nil(re) do
-    case Regex.run(re, text, return: :index, capture: :first) do
+    case Regex.run(re, scan_text(text), return: :index, capture: :first) do
       nil -> {"", state}
       [{at, _}] -> consume(%{state | drain: nil}, suffix(text, at), final)
     end
@@ -135,7 +155,8 @@ defmodule GuardsMd.Stream do
 
   defp flush(state, buf, final) do
     base = byte_size(state.left)
-    text = state.left <> buf
+    raw = state.left <> buf
+    text = scan_text(raw)
     cut = if final, do: byte_size(text), else: max(base, tail_start(text, state.hold))
     open = if not final and cut > base, do: pending(text, state.config.active, base)
 
@@ -146,10 +167,10 @@ defmodule GuardsMd.Stream do
     else
       hits = Enum.filter(Detectors.scan(text, state.config), &(elem(&1, 0) >= base))
       {cut, drain} = boundary(state, text, hits, open, cut, final)
-      {out, counts} = Detectors.render(text, hits, base, cut, state.config.style, state.counts)
+      {out, counts} = Detectors.render(raw, hits, base, cut, state.config.style, state.counts)
       left = binary_part(text, 0, cut)
       context = suffix(left, tail_start(left, 144))
-      state = %{state | counts: counts, left: :binary.copy(context), buf: suffix(text, cut)}
+      state = %{state | counts: counts, left: :binary.copy(context), buf: suffix(raw, cut)}
 
       case drain do
         nil ->
@@ -284,7 +305,7 @@ defmodule GuardsMd.Stream do
         nil
 
       "API_KEY" in active and Regex.match?(authorization, left) ->
-        ~r/[^A-Za-z0-9._~+\/=-]/
+        if String.ends_with?(text, "="), do: @padded, else: :bearer
 
       "ENV_SECRET_ASSIGNMENT" in active and Regex.match?(assignment, left) ->
         terminator("ENV_SECRET_ASSIGNMENT", text, at)

@@ -28,7 +28,7 @@ your-command | guards-md pipe
 # Look through what is about to be committed
 guards-md pre-commit
 
-# Run the 228 test cases that every language version shares
+# Run the 234 test cases that every language version shares
 guards-md verify-conformance
 ```
 

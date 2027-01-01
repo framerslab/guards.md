@@ -1964,7 +1964,7 @@ class Scanner {
       case Check::four_digits: return side_.find(lib.digits4, value);
       case Check::wallet: return !starts_with(value, "0x") || close_by(lib.near_wallet, at, 48, 48);
       case Check::login: return is_login(value);
-      case Check::phone: return !is_three_groups(value) || close_by(lib.near_phone, at, 40, 0);
+      case Check::phone: return !is_three_groups(value) || near_phone(at);
       case Check::hardware: return !behind_a_year(at);
       case Check::street: return !side_.find(lib.often_no_street, value) || !side_.find(lib.no_street, value);
       case Check::handle: return value.front() != 'u' || !behind_a_folder(at);
@@ -1990,6 +1990,20 @@ class Scanner {
   static bool is_three_groups(std::string_view value) {
     const auto gap = [&](std::size_t n) { return value[n] == ' ' || value[n] == '\t'; };
     return value.size() == 12 && gap(3) && gap(7);
+  }
+
+  // Only ASCII words count. Keep one place per UTF-16 unit, as in JavaScript.
+  bool near_phone(std::size_t at) {
+    std::array<char, 40> left{};
+    std::size_t start = left.size();
+    while (start > 0 && at > 0) {
+      const std::size_t prev = char_before(text_, at);
+      --start;
+      if (byte_at(text_, prev) < 0x80) left[start] = text_[prev];
+      if (at - prev == 4 && start > 0) --start;
+      at = prev;
+    }
+    return side_.find(library().near_phone, std::string_view(left.data() + start, left.size() - start));
   }
 
   // 2026-12-31-23-59-59-01 is a time.

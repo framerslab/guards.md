@@ -104,7 +104,8 @@ final class Guards
     private const PENDING_URI_RE = '~(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^ \t\r\n\'"]{0,256}\z~i';
     private const PENDING_JWT_RE = '~(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?\z~';
     private const DRAIN_WORD_RE = '~\A[A-Za-z0-9_-]+~';
-    private const DRAIN_BEARER_RE = '~\A[A-Za-z0-9._\~+/=-]+~';
+    private const DRAIN_BEARER_RE = '~\A[A-Za-z0-9._\~+/-]*(?:=[A-Za-z0-9_\~+/=-]*)?~';
+    private const DRAIN_PADDED_RE = '~\A[A-Za-z0-9_\~+/=-]+~';
     // "Basic internationalization" is a heading, and "Bearer settings.service.key" is code.
     private const READABLE_LOGIN_RE = '~\A(?:[A-Za-z][a-z]+|[A-Za-z_]+(?:\.[A-Za-z_]+)+)\z~';
     // One character of a value. It ends at white space (Unicode's too), a quote, a comma or a semicolon.
@@ -803,7 +804,7 @@ final class Guards
         $maxBlockRaw = (int) ($pr['maxBlockChars'] ?? 4096);
         // An open key block can be discarded as soon as it fills the holdback.
         $maxBlock = min($holdback, $maxBlockRaw > 0 ? $maxBlockRaw : 4096);
-        $leftLimit = 96;
+        $leftLimit = 120;
         $style = (string) ($pr['style'] ?? 'placeholder');
         $counts = [];
         $categories = self::expandCategories($pr);
@@ -830,8 +831,12 @@ final class Guards
             }
 
             if ($drain !== null) {
+                $padded = $drain === self::DRAIN_BEARER_RE && str_contains($chunk, '=');
                 $chunk = preg_replace($drain, '', $chunk);
                 if ($chunk === '') {
+                    if ($padded) {
+                        $drain = self::DRAIN_PADDED_RE;
+                    }
                     continue;
                 }
                 $drain = null;
@@ -948,6 +953,9 @@ final class Guards
                         $leftContext = self::trimLeftContextUtf8($leftContext . $sampleMatched, $leftLimit);
                         $emitted .= self::formatTag($m, substr($window, $m['start'], $m['end'] - $m['start']), $style, $counts);
                         $drain = $m['drain'] ?? self::DRAIN_WORD_RE;
+                        if ($drain === self::DRAIN_BEARER_RE && str_ends_with($window, '=')) {
+                            $drain = self::DRAIN_PADDED_RE;
+                        }
                         $buf = '';
                         if ($emitted !== '') {
                             yield $emitted;
@@ -1417,9 +1425,9 @@ final class Guards
                 'category' => 'PHONE',
                 'secret' => false,
                 'post' => true,
-                're' => '~(?<![0-9])((?:\+1[ -]?)?\([2-9][0-9]{2}\)[ -]?[2-9][0-9]{2}-[0-9]{4}|\+[1-9][0-9]{7,14})(?![0-9])~',
+                're' => '~(?<![0-9])((?:\+?1[-. \t\r\n\x0b\f]?)?(?:\([2-9][0-9]{2}\)|[2-9][0-9]{2})[-. \t][2-9][0-9]{2}[-. \t][0-9]{4}|(?:\+1[ -]?)?\([2-9][0-9]{2}\)[2-9][0-9]{2}-[0-9]{4}|\+[1-9][0-9]{7,14})(?![0-9])~',
                 'group' => 1,
-                'check' => null,
+                'check' => 'phone',
             ],
             [
                 'category' => 'IP_ADDRESS',
@@ -1465,9 +1473,9 @@ final class Guards
                 'category' => 'STREET_ADDRESS',
                 'secret' => false,
                 'post' => true,
-                're' => '~(?<![A-Za-z0-9_])([0-9]{1,5} [A-Z][A-Za-z0-9 .\'-]{2,40} (?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr))(?![A-Za-z0-9_])~',
+                're' => '~(?<![A-Za-z0-9_])([0-9]{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)(?:\.?[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?)(?![A-Za-z0-9_])~',
                 'group' => 1,
-                'check' => null,
+                'check' => 'street',
             ],
             [
                 'category' => 'SOCIAL_HANDLE',
@@ -1547,6 +1555,11 @@ final class Guards
                     $valid = self::isValidLuhn($val);
                 } elseif ($check === 'email') {
                     $valid = self::isValidEmail($val, $text, $vEnd);
+                } elseif ($check === 'phone') {
+                    $valid = self::isValidPhone($val, $text, $vStart);
+                } elseif ($check === 'street') {
+                    $valid = !preg_match('~\b(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)\b~', $val)
+                        || !preg_match('~[ \t][a-z]|^[0-9]+[ \t]+[KMGTPkmgtp][Ii]?[Bb]\b|\b(?:Google|Hard|USB|Flash|External|Shared|Network)[ \t]+Drive\b~', $val);
                 }
 
                 if (!$valid) {
@@ -1898,6 +1911,17 @@ final class Guards
         return ($sum % 10) === 0;
     }
 
+    private static function isValidPhone(string $val, string $text, int $start): bool
+    {
+        if (!preg_match('~^[0-9]{3}[ \t][0-9]{3}[ \t][0-9]{4}\z~', $val)) {
+            return true;
+        }
+        // Keep offsets in bytes. Count a UTF-8 character as one unit, or two outside the BMP.
+        $left = substr($text, max(0, $start - 120), min($start, 120));
+        $left = preg_replace('~[\xc2-\xdf][\x80-\xbf]|[\xe0-\xf4][\x80-\xbf]{2}~', '!', $left);
+        return preg_match('~\b(?:(?:tele|cell)?phones?|tel|call|calling|mobile|cell|fax|contact|sms|whatsapp)\b[^\n]{0,24}\z|\b(?:text|number)\b[ \t:#.]{0,3}\z~i', substr($left, -40)) === 1;
+    }
+
     private static function isValidEmail(string $val, string $fullText, int $endPos): bool
     {
         $atIdx = strrpos($val, '@');
@@ -1908,8 +1932,12 @@ final class Guards
         if (in_array($domain, ['example.com', 'example.org', 'example.net', 'localhost', 'test.local'], true)) {
             return false;
         }
-        if (strncasecmp($val, 'git@', 4) === 0 && $endPos < strlen($fullText) && $fullText[$endPos] === ':') {
-            return false;
+        if (strncasecmp($val, 'git@', 4) === 0 && $endPos < strlen($fullText)) {
+            $start = $endPos - strlen($val);
+            if ($fullText[$endPos] === ':' || ($fullText[$endPos] === '/' && $start >= 6
+                && substr_compare($fullText, 'ssh://', $start - 6, 6, true) === 0)) {
+                return false;
+            }
         }
         if (preg_match('~\A[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)\z~', $domain) === 1) {
             return false;

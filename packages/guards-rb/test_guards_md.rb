@@ -352,6 +352,13 @@ end
 
 test_long_assignment_in_pieces
 
+["\xff call ".b, "\xff call ".dup.force_encoding("UTF-8")].each do |before|
+  text = before + "415 555 0100, at 12 Ocean Drive"
+  expected = before.b + "[PHONE], at [STREET_ADDRESS]"
+  assert_equal(expected, GuardsMd.redact_one_pass(text), "phone after a broken byte")
+  assert_equal(expected, GuardsMd.guard_stream([before, "415 555 0100, at 12 Ocean Drive"]).to_a.join, "broken byte in a stream")
+end
+
 ["Basic internationalization", "Basic settings.service.key", "Bearer process.env.ACCESS_TOKEN"].each do |text|
   assert_equal(text, GuardsMd.redact_one_pass(text), "words and code behind Basic and Bearer")
   assert_equal(text, GuardsMd.guard_stream(split_chunks(text, 3)).to_a.join, "the same in pieces")

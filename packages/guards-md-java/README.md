@@ -81,7 +81,7 @@ Parse the root file, then call `Guards.mergeSubfolder(parent, childMarkdown, "ap
 The jar is also a small program:
 
 ```bash
-# Run the 228 test cases that every language version shares
+# Run the 234 test cases that every language version shares
 java -jar guards-md-1.5.1.jar verify-conformance
 
 # Look for mistakes in every GUARDS.md of the repository

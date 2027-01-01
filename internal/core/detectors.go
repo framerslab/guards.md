@@ -329,7 +329,7 @@ var (
 			category:      "API_KEY",
 			isSecret:      true,
 			stage:         "pre",
-			re:            regexp.MustCompile(`(Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?:$|[^A-Za-z0-9._~+/=-])`),
+			re:            regexp.MustCompile(`(Bearer|Basic)[ \t]{1,8}([A-Za-z0-9._~+/-]{16,}={0,2})(?:$|[^A-Za-z0-9_~+/=-])`),
 			boundaryGroup: 1,
 			valueGroup:    2,
 			leftCheck:     wordBoundaryLeft,
@@ -553,7 +553,8 @@ var (
 				}
 				if strings.HasPrefix(strings.ToLower(val), "git@") {
 					endPos := valStart + len(val)
-					if endPos < len(fullText) && fullText[endPos] == ':' {
+					if endPos < len(fullText) && (fullText[endPos] == ':' ||
+						(fullText[endPos] == '/' && valStart >= 6 && strings.EqualFold(fullText[valStart-6:valStart], "ssh://"))) {
 						return false
 					}
 				}
@@ -567,10 +568,13 @@ var (
 			category:      "PHONE",
 			isSecret:      false,
 			stage:         "post",
-			re:            regexp.MustCompile(`((?:\+?1[-. \t\r\n\v\f]?)?(?:\([2-9][0-9]{2}\)|[2-9][0-9]{2})[-. \t\r\n\v\f][2-9][0-9]{2}[-. \t\r\n\v\f][0-9]{4})(?:$|[^0-9])`),
+			re:            regexp.MustCompile(`((?:\+?1[-. \t\r\n\v\f]?)?(?:\([2-9][0-9]{2}\)|[2-9][0-9]{2})[-. \t][2-9][0-9]{2}[-. \t][0-9]{4})(?:$|[^0-9])`),
 			boundaryGroup: 1,
 			valueGroup:    1,
 			leftCheck:     notDigitLeft,
+			validate: func(val, fullText string, valStart int, _ []int, _ int) bool {
+				return !threeGroupsRe.MatchString(val) || phoneCueRe.MatchString(phoneContext(fullText, valStart))
+			},
 		},
 		{
 			category: "IP_ADDRESS",
@@ -633,6 +637,9 @@ var (
 			boundaryGroup: 1,
 			valueGroup:    1,
 			leftCheck:     wordBoundaryLeft,
+			validate: func(val, _ string, _ int, _ []int, _ int) bool {
+				return !ambiguousStreetRe.MatchString(val) || !notStreetRe.MatchString(val)
+			},
 		},
 		{
 			category:      "SOCIAL_HANDLE",

@@ -55,6 +55,19 @@ var (
 		`(?i)@[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)$`,
 	)
 
+	threeGroupsRe = regexp.MustCompile(`^[0-9]{3}[ \t][0-9]{3}[ \t][0-9]{4}$`)
+
+	phoneCueRe = regexp.MustCompile(
+		`(?i)\b(?:(?:tele|cell)?phones?|tel|call|calling|mobile|cell|fax|contact|sms|whatsapp)\b[^\n]{0,24}$|` +
+			`\b(?:text|number)\b[ \t:#.]{0,3}$`,
+	)
+
+	ambiguousStreetRe = regexp.MustCompile(`\b(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)\b`)
+
+	notStreetRe = regexp.MustCompile(
+		`[ \t][a-z]|^[0-9]+[ \t]+[KMGTPkmgtp][Ii]?[Bb]\b|\b(?:Google|Hard|USB|Flash|External|Shared|Network)[ \t]+Drive\b`,
+	)
+
 	fourDigitsRe = regexp.MustCompile(`[0-9]{4,}`)
 
 	mysqlContextCueRe = regexp.MustCompile(
@@ -219,6 +232,23 @@ func sliceRunesLeft(s string, bytePos int, maxRunes int) string {
 		cur -= w
 	}
 	return s[cur:bytePos]
+}
+
+// Only ASCII words count. Leave one place per UTF-16 unit, as in JavaScript.
+func phoneContext(s string, start int) string {
+	var left [40]byte
+	i := len(left)
+	for i > 0 && start > 0 {
+		r, size := utf8.DecodeLastRuneInString(s[:start])
+		start -= size
+		i--
+		if r < utf8.RuneSelf {
+			left[i] = byte(r)
+		} else if r > 0xffff && i > 0 {
+			i--
+		}
+	}
+	return string(left[i:])
 }
 
 // sliceRunesWindow returns a substring spanning up to leftRunes before bytePos and rightRunes from bytePos.

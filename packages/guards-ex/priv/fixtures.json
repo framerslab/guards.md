@@ -878,6 +878,36 @@
       "id": "stream-19-key-between-non-ascii-letters",
       "payloadParts": ["密钥是sk-", "proj-Ab3ZAb3ZAb3ZAb3ZAb3ZAb3ZAb3ZAb3ZAb3ZAb3Zは"],
       "expected": "密钥是[OPENAI_KEY_REDACTED]は"
+    },
+    {
+      "id": "stream-20-git-logins-and-mail",
+      "payloadParts": ["git@github.com", ":framerslab/guards.md.git\ngit+ssh://", "git@github.com", "/framerslab/guards.md.git\nwrite to git@example-company.com today"],
+      "expected": "git@github.com:framerslab/guards.md.git\ngit+ssh://git@github.com/framerslab/guards.md.git\nwrite to [EMAIL] today"
+    },
+    {
+      "id": "stream-21-phone-or-three-numbers",
+      "payloadParts": ["256 512 1024\ncall ", "415 555 0100\nphone: 415 555 0100\n415-555-0100\n(415) 555-0100\ntext: 415\t555 0100\nnumber    415 555 0100", "\nαcall 415 555 0100\ncall🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂415 555 0100\ncall🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂415 555 0100\ncall\n415 555 0100"],
+      "expected": "256 512 1024\ncall [PHONE]\nphone: [PHONE]\n[PHONE]\n[PHONE]\ntext: [PHONE]\nnumber    415 555 0100\nαcall [PHONE]\ncall🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂[PHONE]\ncall🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂415 555 0100\ncall\n415 555 0100"
+    },
+    {
+      "id": "stream-22-phone-after-emitted-word",
+      "payloadParts": ["call ", "415 555 0100 The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The package should reach the customer at their offi", "ce or at their home on Friday."],
+      "expected": "call [PHONE] The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The package should reach the customer at their office or at their home on Friday."
+    },
+    {
+      "id": "stream-23-streets-and-drives",
+      "payloadParts": ["3 files in Google Drive\n500 GB Hard Drive\n2 ways in the Way\n1600 Pennsylvania ", "Avenue\n12 Ocean Drive"],
+      "expected": "3 files in Google Drive\n500 GB Hard Drive\n2 ways in the Way\n[STREET_ADDRESS]\n[STREET_ADDRESS]"
+    },
+    {
+      "id": "stream-24-period-after-padding",
+      "payloadParts": ["Authorization: Basic dXNlcjpwYXNzd29yZDEyMw==", ". Then\nBearer dXNlcjpwYXNzd29yZDEyMw", "==. Then"],
+      "expected": "Authorization: Basic [API_KEY_REDACTED]. Then\nBearer [API_KEY_REDACTED]. Then"
+    },
+    {
+      "id": "stream-25-period-after-long-bearer",
+      "payloadParts": ["Bearer Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9Abc9", "==", ". Then"],
+      "expected": "Bearer [API_KEY_REDACTED]. Then"
     }
   ],
   "convertGuardrailsCases": [

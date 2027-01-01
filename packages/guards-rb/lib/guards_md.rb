@@ -177,7 +177,11 @@ module GuardsMd
   PENDING_URI_RE = /(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^ \t\r\n'"]{0,256}\z/i
   PENDING_JWT_RE = /(?<![A-Za-z0-9_-])eyJ([A-Za-z0-9_-]{0,8192})(?:\.(?:e|ey|eyJ([A-Za-z0-9_-]{0,16384})(\.[A-Za-z0-9_-]{0,15})?)?)?\z/
   DRAIN_WORD_RE = /\A[A-Za-z0-9_-]+/
-  DRAIN_BEARER_RE = /\A[A-Za-z0-9._~+\/=-]+/
+  DRAIN_BEARER_RE = /\A[A-Za-z0-9._~+\/-]*(?:=[A-Za-z0-9_~+\/=-]*)?/
+  DRAIN_PADDED_RE = /\A[A-Za-z0-9_~+\/=-]+/
+  PHONE_CUE_RE = /\b(?:(?:tele|cell)?phones?|tel|call|calling|mobile|cell|fax|contact|sms|whatsapp)\b[^\n]{0,24}\z|\b(?:text|number)\b[ \t:#.]{0,3}\z/i
+  AMBIGUOUS_STREET_RE = /\b(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)\b/
+  NOT_STREET_RE = /[ \t][a-z]|\A[0-9]+[ \t]+[KMGTPkmgtp][Ii]?[Bb]\b|\b(?:Google|Hard|USB|Flash|External|Shared|Network)[ \t]+Drive\b/
   # "Basic internationalization" is a heading, and "Bearer settings.service.key" is code.
   READABLE_LOGIN_RE = /\A(?:[A-Za-z][a-z]+|[A-Za-z_]+(?:\.[A-Za-z_]+)+)\z/
   # A value ends at white space, a quote, a comma or a semicolon. No \u and no \p in here: with them
@@ -442,8 +446,9 @@ module GuardsMd
       category: "PHONE",
       secret: false,
       post: true,
-      re: /(?<![0-9])((?:\+1[ -]?)?\([2-9][0-9]{2}\)[ -]?[2-9][0-9]{2}-[0-9]{4}|\+[1-9][0-9]{7,14})(?![0-9])/,
-      group: 1
+      re: /(?<![0-9])((?:\+?1[-. \t\r\n\x0b\f]?)?(?:\([2-9][0-9]{2}\)|[2-9][0-9]{2})[-. \t][2-9][0-9]{2}[-. \t][0-9]{4}|(?:\+1[ -]?)?\([2-9][0-9]{2}\)[2-9][0-9]{2}-[0-9]{4}|\+[1-9][0-9]{7,14})(?![0-9])/,
+      group: 1,
+      validate: ->(val, m, txt) { GuardsMd.valid_phone?(val, txt, m.begin(1)) }
     },
     {
       category: "IP_ADDRESS",
@@ -484,8 +489,9 @@ module GuardsMd
       category: "STREET_ADDRESS",
       secret: false,
       post: true,
-      re: /(?<![A-Za-z0-9_])([0-9]{1,5} [A-Z][A-Za-z0-9 .'-]{2,40} (?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr))(?![A-Za-z0-9_])/,
-      group: 1
+      re: /(?<![A-Za-z0-9_])([0-9]{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)(?:\.?[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?)(?![A-Za-z0-9_])/,
+      group: 1,
+      validate: ->(val, _m, _txt) { !AMBIGUOUS_STREET_RE.match?(val) || !NOT_STREET_RE.match?(val) }
     },
     {
       category: "SOCIAL_HANDLE",
@@ -891,6 +897,7 @@ module GuardsMd
       pr = active["piiRedaction"]
       return text unless pr["enabled"]
 
+      text = text.b unless text.valid_encoding? && text.encoding.ascii_compatible?
       matches, = scan_spans(text, pr)
       return text if matches.empty?
 
@@ -937,7 +944,7 @@ module GuardsMd
       max_token = [holdback, configured_max_tok].max
       # An open key block can be discarded as soon as it fills the holdback.
       max_block = [holdback, pr["maxBlockChars"].to_i.positive? ? pr["maxBlockChars"].to_i : 4096].min
-      left_limit = 96
+      left_limit = 120
       counts = pr["style"] == "indexed-placeholder" ? Hash.new(0) : nil
       categories = expand_categories(pr)
       pem_active = categories.include?("PEM_PRIVATE_KEY")
@@ -957,8 +964,21 @@ module GuardsMd
         chunk = raw_chunk.to_s
         next if chunk.empty?
 
+        # Raw and broken strings must still be scanned, even across a chunk boundary.
+        unless chunk.valid_encoding? && chunk.encoding.ascii_compatible?
+          chunk = chunk.b
+        end
+        if chunk.encoding == Encoding::BINARY || buf.encoding == Encoding::BINARY || left_context.encoding == Encoding::BINARY
+          chunk = chunk.b
+          buf.force_encoding(Encoding::BINARY)
+          left_context.force_encoding(Encoding::BINARY)
+          pem_drain_tail.force_encoding(Encoding::BINARY)
+        end
+
         if drain
+          padded = drain == DRAIN_BEARER_RE && chunk.include?("=")
           chunk = chunk.sub(drain, "")
+          drain = DRAIN_PADDED_RE if padded
           next if chunk.empty?
 
           drain = nil
@@ -1060,6 +1080,7 @@ module GuardsMd
             left_context = next_left.length > left_limit ? next_left[-left_limit, left_limit] : next_left
             emitted << format_tag(m, window[m[:start]...m[:finish]], pr["style"], counts)
             drain = m[:drain] || DRAIN_WORD_RE
+            drain = DRAIN_PADDED_RE if drain == DRAIN_BEARER_RE && window.end_with?("=")
             buf = +""
             yield emitted unless emitted.empty?
             oversized_prefix_emitted = true
@@ -1320,13 +1341,26 @@ module GuardsMd
       (sum % 10).zero?
     end
 
+    def valid_phone?(val, full_text, start)
+      return true unless /\A[0-9]{3}[ \t][0-9]{3}[ \t][0-9]{4}\z/.match?(val)
+
+      # Count UTF-16 units even on raw bytes. A four-byte character leaves two non-word bytes.
+      left = full_text[[0, start - 120].max...start].b
+      left.gsub!(/[\xc2-\xdf][\x80-\xbf]|[\xe0-\xf4][\x80-\xbf]{2}/n, "!") unless left.ascii_only?
+      PHONE_CUE_RE.match?(left.length > 40 ? left[-40, 40] : left)
+    end
+
     def valid_email?(val, full_text, end_pos)
       at_idx = val.rindex("@")
       return false if at_idx.nil? || at_idx <= 0
 
       domain = val[(at_idx + 1)..].downcase
       return false if %w[example.com example.org example.net localhost test.local].include?(domain)
-      return false if val.downcase.start_with?("git@") && end_pos < full_text.length && full_text[end_pos] == ":"
+      if val.downcase.start_with?("git@")
+        start = end_pos - val.length
+        return false if full_text[end_pos] == ":"
+        return false if full_text[end_pos] == "/" && start >= 6 && full_text[start - 6, 6].casecmp?("ssh://")
+      end
       return false if /\A[1-4]x\.(?:png|jpg|jpeg|svg|webp|gif)\z/.match?(domain)
 
       true

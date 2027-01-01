@@ -331,6 +331,14 @@ public static class GuardsEngine
 
     private static readonly Regex RoutingCueRegex = new(@"(?:routing|aba|rtn|ach|wire|bank)", NonBtCI);
 
+    private static readonly Regex ThreeGroupsRegex = new(@"^[0-9]{3}[ \t][0-9]{3}[ \t][0-9]{4}\z", NonBt);
+    private static readonly Regex PhoneCueRegex = new(
+        @"(?:^|[^A-Za-z0-9_])(?:(?:(?:tele|cell)?phones?|tel|call|calling|mobile|cell|fax|contact|sms|whatsapp)" +
+        @"(?:[^A-Za-z0-9_\n][^\n]{0,23})?|(?:text|number)[ \t:#.]{0,3})\z", NonBtCI);
+    private static readonly Regex AmbiguousStreetRegex = new(@"\b(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)\b", NonBt);
+    private static readonly Regex NotStreetRegex = new(
+        @"[ \t][a-z]|^[0-9]+[ \t]+[KMGTPkmgtp][Ii]?[Bb]\b|\b(?:Google|Hard|USB|Flash|External|Shared|Network)[ \t]+Drive\b", NonBt);
+
     private static readonly DetectorRule[] Rules = BuildDetectorRules();
 
     private static HashSet<string> BuildAllCategories()
@@ -1121,6 +1129,10 @@ public static class GuardsEngine
                 var idx = 0;
                 while (idx < incoming.Length && IsTokenChar(_drain, incoming[idx]))
                 {
+                    if (_drain == TokenDrain.Bearer && incoming[idx] == '=')
+                    {
+                        _drain = TokenDrain.Padded;
+                    }
                     idx++;
                 }
                 if (idx == incoming.Length)
@@ -1271,7 +1283,7 @@ public static class GuardsEngine
                         var nextLeft = _leftContext + sampleMatched;
                         _leftContext = nextLeft.Length > _leftLimit ? nextLeft[^_leftLimit..] : nextLeft;
                         outSb.Append(FormatTag(m, window.Substring(m.Start, m.End - m.Start), _policy.PiiRedaction.Style, _counts));
-                        _drain = m.Drain;
+                        _drain = m.Drain == TokenDrain.Bearer && window.EndsWith('=') ? TokenDrain.Padded : m.Drain;
                         _buf.Clear();
                         return outSb.ToString();
                     }
@@ -1447,11 +1459,12 @@ public static class GuardsEngine
 
     private readonly record struct ImmuneSpan(int Start, int End);
 
-    private enum TokenDrain { None, Word, Bearer, Assignment }
+    private enum TokenDrain { None, Word, Bearer, Padded, Assignment }
 
     private static bool IsTokenChar(TokenDrain drain, char ch) =>
         IsAsciiWord(ch) || ch == '-' ||
-        (drain == TokenDrain.Bearer && ".~+/=".Contains(ch)) ||
+        (drain == TokenDrain.Bearer && ch == '.') ||
+        ((drain == TokenDrain.Bearer || drain == TokenDrain.Padded) && "~+/=".Contains(ch)) ||
         (drain == TokenDrain.Assignment && !IsStreamSpace(ch) && !char.IsSeparator(ch) &&
             !"\uFEFF'\"`,;".Contains(ch));
 
@@ -1837,12 +1850,13 @@ public static class GuardsEngine
                 "PHONE",
                 false,
                 true,
-                new Regex(@"(?:\+1[ -]?)?\([2-9][0-9]{2}\)[ -]?[2-9][0-9]{2}-[0-9]{4}|\+[1-9][0-9]{7,14}", NonBt),
+                new Regex(@"(?:\+?1[-. \t\r\n\x0b\f]?)?(?:\([2-9][0-9]{2}\)|[2-9][0-9]{2})[-. \t][2-9][0-9]{2}[-. \t][0-9]{4}|(?:\+1[ -]?)?\([2-9][0-9]{2}\)[2-9][0-9]{2}-[0-9]{4}|\+[1-9][0-9]{7,14}", NonBt),
                 0,
                 0,
                 IsNotDigitLeft,
                 IsNotDigitRight,
-                null),
+                static (val, text, m) => !ThreeGroupsRegex.IsMatch(val)
+                    || PhoneCueRegex.IsMatch(text.AsSpan(Math.Max(0, m.Index - 40), Math.Min(m.Index, 40)))),
             new(
                 "IP_ADDRESS",
                 false,
@@ -1897,12 +1911,14 @@ public static class GuardsEngine
                 "STREET_ADDRESS",
                 false,
                 true,
-                new Regex(@"[0-9]{1,5} [A-Z][A-Za-z0-9.'-]*(?: [A-Za-z0-9.'-]+){0,3} (?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr)", NonBt),
+                new Regex(@"[0-9]{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}" +
+                    @"(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Circle|Cir|Trail|Trl)" +
+                    @"(?:\.?[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?", NonBt),
                 0,
                 0,
                 IsWordBoundaryLeft,
                 IsWordBoundaryRight,
-                static (val, _, _) => val.Length <= 64),
+                static (val, _, _) => !AmbiguousStreetRegex.IsMatch(val) || !NotStreetRegex.IsMatch(val)),
             new(
                 "SOCIAL_HANDLE",
                 false,
@@ -2579,9 +2595,14 @@ public static class GuardsEngine
         {
             return false;
         }
-        if (val.StartsWith("git@", StringComparison.OrdinalIgnoreCase) && endPos < fullText.Length && fullText[endPos] == ':')
+        if (val.StartsWith("git@", StringComparison.OrdinalIgnoreCase) && endPos < fullText.Length)
         {
-            return false;
+            var start = endPos - val.Length;
+            if (fullText[endPos] == ':' || (fullText[endPos] == '/' && start >= 6
+                && fullText.AsSpan(start - 6, 6).Equals("ssh://", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
         }
         if (domain.StartsWith("1x.", StringComparison.Ordinal)
             || domain.StartsWith("2x.", StringComparison.Ordinal)

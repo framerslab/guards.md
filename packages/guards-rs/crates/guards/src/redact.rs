@@ -143,6 +143,8 @@ enum ValidatorKind {
     Npi,
     Ssn,
     Email,
+    Phone,
+    Street,
     FourDigits,
     CryptoEthContext,
 }
@@ -190,6 +192,10 @@ struct CompiledEngine {
     npi_cue: Regex,
     ssn_cue: Regex,
     eth_cue: Regex,
+    three_groups: Regex,
+    phone_cue: Regex,
+    ambiguous_street: Regex,
+    not_street: Regex,
     four_digits: Regex,
     ansi_sgr: Regex,
     ansi_partial: Regex,
@@ -709,12 +715,12 @@ fn build_engine() -> CompiledEngine {
             is_secret: false,
             stage: Stage::Post,
             re: must_re(
-                "(?:\\+?1[-. \\t\\r\\n]?)?(?:\\([2-9][0-9]{2}\\)|[2-9][0-9]{2})[-. \\t\\r\\n][2-9][0-9]{2}[-. \\t\\r\\n][0-9]{4}",
+                "(?:\\+?1[-. \\t\\r\\n]?)?(?:\\([2-9][0-9]{2}\\)|[2-9][0-9]{2})[-. \\t][2-9][0-9]{2}[-. \\t][0-9]{4}",
             ),
             left: EdgeRule::Digit,
             right: EdgeRule::Digit,
             value_group: None,
-            validator: ValidatorKind::None,
+            validator: ValidatorKind::Phone,
         },
         DetectorRule {
             category: "IP_ADDRESS",
@@ -780,7 +786,7 @@ fn build_engine() -> CompiledEngine {
             left: EdgeRule::Word,
             right: EdgeRule::Word,
             value_group: None,
-            validator: ValidatorKind::None,
+            validator: ValidatorKind::Street,
         },
         DetectorRule {
             category: "SOCIAL_HANDLE",
@@ -871,6 +877,18 @@ fn build_engine() -> CompiledEngine {
         eth_cue: must_re(
             "(?i)(?:^|[^0-9A-Za-z_])(?:eth|ethereum|wallet|address|crypto|usdc|usdt)(?:$|[^0-9A-Za-z_])",
         ),
+        three_groups: must_re(r"^[0-9]{3}[ \t][0-9]{3}[ \t][0-9]{4}$"),
+        phone_cue: must_re(concat!(
+            r"(?i)\b(?:(?:tele|cell)?phones?|tel|call|calling|mobile|cell|fax|contact|sms|whatsapp)\b[^\n]{0,24}$|",
+            r"\b(?:text|number)\b[ \t:#.]{0,3}$",
+        )),
+        ambiguous_street: must_re(
+            r"\b(?:Drive|Dr|Way|Court|Ct|Terrace|Ter|Circle|Cir|Trail|Trl)\b",
+        ),
+        not_street: must_re(concat!(
+            r"[ \t][a-z]|^[0-9]+[ \t]+[KMGTPkmgtp][Ii]?[Bb]\b|",
+            r"\b(?:Google|Hard|USB|Flash|External|Shared|Network)[ \t]+Drive\b",
+        )),
         four_digits: must_re("[0-9]{4}"),
         ansi_sgr: must_re("\\x1b\\[[0-9;]*m"),
         ansi_partial: must_re("\\x1b(?:\\[[0-9;]*)?$"),
@@ -1014,7 +1032,7 @@ fn check_right_edge(rule: EdgeRule, text: &str, end: usize, matched: &str) -> bo
         EdgeRule::BearerRight => !matches!(
             next,
             Some(c) if c.is_ascii_alphanumeric()
-                || matches!(c, '.' | '_' | '~' | '+' | '/' | '-' | '=')
+                || matches!(c, '_' | '~' | '+' | '/' | '-' | '=')
         ),
         EdgeRule::CreditCard => !matches!(
             next,
@@ -1382,8 +1400,13 @@ fn is_valid_email(val: &str, full_text: &str, end: usize) -> bool {
             return false;
         }
     }
-    if lower.starts_with("git@") && full_text[end..].starts_with(':') {
-        return false;
+    if lower.starts_with("git@") {
+        let before = char_window_around(full_text, end - val.len(), 6, 0);
+        if full_text[end..].starts_with(':')
+            || (full_text[end..].starts_with('/') && before.eq_ignore_ascii_case("ssh://"))
+        {
+            return false;
+        }
     }
     for retina in &["@1x.", "@2x.", "@3x.", "@4x."] {
         if let Some((_, ext)) = lower.rsplit_once(retina) {
@@ -1457,6 +1480,24 @@ fn validate_candidate(kind: ValidatorKind, ctx: &MatchCtx<'_>, eng: &CompiledEng
         }
         ValidatorKind::Ssn => is_valid_ssn(val, full_text, start, eng),
         ValidatorKind::Email => is_valid_email(val, full_text, end),
+        ValidatorKind::Phone => {
+            if !eng.three_groups.is_match(val) {
+                return true;
+            }
+            // Only ASCII words count. Keep one place per UTF-16 unit.
+            let left = char_window_around(full_text, start, 40, 0);
+            if left.is_ascii() {
+                return eng.phone_cue.is_match(left);
+            }
+            let context: String = left
+                .encode_utf16()
+                .map(|u| if u < 128 { u as u8 as char } else { '!' })
+                .collect();
+            eng.phone_cue.is_match(&context)
+        }
+        ValidatorKind::Street => {
+            !eng.ambiguous_street.is_match(val) || !eng.not_street.is_match(val)
+        }
         ValidatorKind::FourDigits => eng.four_digits.is_match(val),
         ValidatorKind::CryptoEthContext => {
             if val.starts_with("0x") {
@@ -2029,6 +2070,7 @@ enum DrainMode {
     EnvValSingle,
     Token,
     Bearer,
+    Padded,
     Assignment,
     CustomIdent,
 }
@@ -2065,6 +2107,7 @@ impl DrainMode {
             }
             Self::CustomIdent => !is_jwt_char(ch),
             Self::Bearer => !is_jwt_char(ch) && !matches!(ch, '.' | '~' | '+' | '/' | '='),
+            Self::Padded => !is_jwt_char(ch) && !matches!(ch, '~' | '+' | '/' | '='),
             Self::Assignment => {
                 ch.is_ascii_whitespace() || matches!(ch, '\x0b' | '\'' | '"' | '`' | ',' | ';')
             }
@@ -2458,9 +2501,13 @@ impl StreamRedactor {
                         return String::new();
                     }
                 }
-                other_mode => {
+                mut other_mode => {
                     let mut stop_byte = None;
                     for (b_idx, ch) in incoming.char_indices() {
+                        if other_mode == DrainMode::Bearer && ch == '=' {
+                            other_mode = DrainMode::Padded;
+                            self.drain_mode = Some(other_mode);
+                        }
                         if other_mode.is_stop_char(ch) {
                             stop_byte = Some(b_idx);
                             break;
@@ -2585,6 +2632,7 @@ impl StreamRedactor {
                     self.drain_mode = Some(match h.category.as_str() {
                         "CUSTOM_DENYLIST" => DrainMode::CustomIdent,
                         "DATABASE_URI" => DrainMode::Uri,
+                        _ if bearer && matched_slice.ends_with('=') => DrainMode::Padded,
                         _ if bearer => DrainMode::Bearer,
                         "JWT_BEARER" if eng.after_secret_name.is_match(left) => {
                             DrainMode::Assignment

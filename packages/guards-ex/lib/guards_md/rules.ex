@@ -268,8 +268,9 @@ defmodule GuardsMd.Rules do
 
   defp phone do
     ~r"""
-    (?<![0-9])((?:\+1[ -]?)?\([2-9][0-9]{2}\)[ -]?[2-9][0-9]{2}-[0-9]{4}|\+[1-9][0-9]
-    {7,14})(?![0-9])
+    (?<![0-9])((?:\+?1[-. \t\r\n\x0b\f]?)?(?:\([2-9][0-9]{2}\)|[2-9][0-9]{2})
+    [-. \t][2-9][0-9]{2}[-. \t][0-9]{4}|
+    (?:\+1[ -]?)?\([2-9][0-9]{2}\)[2-9][0-9]{2}-[0-9]{4}|\+[1-9][0-9]{7,14})(?![0-9])
     """ux
   end
 
@@ -308,8 +309,11 @@ defmodule GuardsMd.Rules do
 
   defp street_address do
     ~r"""
-    (?<![A-Za-z0-9_])([0-9]{1,5}[ ][A-Z][A-Za-z0-9 .'-]{2,40}[ ](?:Street|St|Avenue|Ave|
-    Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr))(?![A-Za-z0-9_])
+    (?<![A-Za-z0-9_])([0-9]{1,6}[ \t]{1,4}(?:[A-Za-z0-9.]{1,20}[ \t]{1,4}){1,4}
+    (?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|
+    Terrace|Ter|Circle|Cir|Trail|Trl)
+    (?:\.?[ \t]{0,4},?[ \t]{0,4}(?:Apt|Suite|Ste|Unit|\#)[ \t]{0,4}[A-Za-z0-9-]{1,10})?)
+    (?![A-Za-z0-9_])
     """ux
   end
 

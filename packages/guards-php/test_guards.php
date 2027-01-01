@@ -368,6 +368,11 @@ function testLongAssignmentInPieces(): void
 
 testLongAssignmentInPieces();
 
+$parts = ["\xff call ", '415 555 0100, at 12 Ocean Drive'];
+$expected = "\xff call [PHONE], at [STREET_ADDRESS]";
+assertSameValue($expected, Guards::redactOnePass(implode('', $parts)), 'phone after a broken byte');
+assertSameValue($expected, implode('', iterator_to_array(Guards::guardStream($parts), false)), 'broken byte in a stream');
+
 foreach (['Basic internationalization', 'Basic settings.service.key', 'Bearer process.env.ACCESS_TOKEN'] as $words) {
     assertSameValue($words, Guards::redactOnePass($words), 'words and code behind Basic and Bearer');
     $output = implode('', iterator_to_array(Guards::guardStream(splitChunks($words, 3)), false));

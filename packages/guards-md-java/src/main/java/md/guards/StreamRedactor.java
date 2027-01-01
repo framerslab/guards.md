@@ -29,6 +29,7 @@ public final class StreamRedactor {
         ENV_VAL_SINGLE,
         TOKEN,
         BEARER,
+        PADDED,
         ASSIGNMENT,
         CUSTOM_IDENT
     }
@@ -300,12 +301,17 @@ public final class StreamRedactor {
                 return "";
             }
         } else if (drainMode == DrainMode.CUSTOM_IDENT
-                || drainMode == DrainMode.BEARER || drainMode == DrainMode.ASSIGNMENT) {
+                || drainMode == DrainMode.BEARER || drainMode == DrainMode.PADDED
+                || drainMode == DrainMode.ASSIGNMENT) {
             int idx = 0;
             while (idx < incoming.length()) {
                 char ch = incoming.charAt(idx);
+                if (drainMode == DrainMode.BEARER && ch == '=') {
+                    drainMode = DrainMode.PADDED;
+                }
                 boolean keep = switch (drainMode) {
                     case BEARER -> Detectors.isCustomTokenChar(ch) || ".~+/=".indexOf(ch) >= 0;
+                    case PADDED -> Detectors.isCustomTokenChar(ch) || "~+/=".indexOf(ch) >= 0;
                     case ASSIGNMENT -> " \t\r\n\013\f'\"`,;".indexOf(ch) < 0;
                     default -> Detectors.isCustomTokenChar(ch);
                 };
@@ -427,7 +433,7 @@ public final class StreamRedactor {
                                 case "DATABASE_URI" -> DrainMode.URI;
                                 case "JWT_BEARER", "API_KEY" -> {
                                     if (bearer) {
-                                        yield DrainMode.BEARER;
+                                        yield matchedSlice.endsWith("=") ? DrainMode.PADDED : DrainMode.BEARER;
                                     }
                                     if ("API_KEY".equals(m.category())) {
                                         yield DrainMode.TOKEN;

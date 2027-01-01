@@ -2,6 +2,14 @@
 
 ## 1.5.2, January 2027
 
+**The text checks in the other languages follow JavaScript in four more cases.**
+
+- Git addresses such as `git+ssh://git@github.com/framerslab/guards.md.git` keep their host. A message to `git@example-company.com` still loses the address.
+- `256 512 1024` stays as written. A word such as `call` or `phone` tells the check to take out a number written with spaces or tabs, even when the word came in an earlier piece.
+- `3 files in Google Drive` and `500 GB Hard Drive` stay as written. The check still takes out `12 Ocean Drive`.
+- After a `Basic` or `Bearer` value that ends in `=`, the check takes out the value and keeps the full stop, even in a long reply.
+- Ruby and Elixir keep checking the rest of a reply after a broken UTF-8 character.
+
 **A search behind a `cd` that fails is judged where it runs.** `cd frontend && npm test`, and `grep -rn KEY .` on the next line: when there is no `frontend`, the search runs in the folder where the line began, and a `.env` there was shown. The same held for `cat .e*`, `find . -exec cat` and `rm -rf ./.e*`. The check goes back with the shell now. Behind `git clone ... && cd app` it stays in `app`, since the line itself makes that folder. A `cd` whose own list ends with `&`, a `cd` with a redirect and `command cd` may have moved another shell, so both folders count, and `$PWD` stands for each of them. An `&` elsewhere in the line changes nothing: `cd apps/web; npm run dev & sleep 3; cp .env.example .env` goes through now.
 
 **Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. In the night before 1.5.1 more than two million of them found what our written lists had not. It runs for 45 seconds on Linux, macOS and Windows.

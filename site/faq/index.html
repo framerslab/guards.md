@@ -131,7 +131,7 @@
             "name": "Why not just a denylist?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Have one as well. The agent's own rules cost nothing, and they stop the plain command. They compare the words of a command, though, and the same file can be printed in many ways. On a Mac, Claude Code's own deny rules let 55 of 85 commands print a closed file, such as bash -c \"cat .env\". The GUARDS.md check let 11 through, because it also reads what a command starts. The results, and all 85 commands"
+              "text": "Have one as well. The agent's own rules cost nothing, and they stop the plain command. In a shell they cover the commands they know, though, and the same file can be printed in many ways. On a Mac, Claude Code's own deny rules let 55 of 85 commands print a closed file, such as bash -c \"cat .env\". The GUARDS.md check let 11 through, because it also reads what a command starts. The results, and all 85 commands"
             }
           },
           {
@@ -409,7 +409,7 @@
         </article>
         <article id="denylist" class="faq-item">
           <h2>Why not just a denylist?</h2>
-          <p>Have one as well. The agent's own rules cost nothing, and they stop the plain command. They compare the words of a command, though, and the same file can be printed in many ways. On a Mac, Claude Code's own deny rules let 55 of 85 commands print a closed file, such as <code>bash <span class="nb">-c</span> "cat .env"</code>. The GUARDS.md check let 11 through, because it also reads what a command starts. <a href="/evals/">The results</a>, and <a href="/blog/85-commands-that-print-env/">all 85 commands</a></p>
+          <p>Have one as well. The agent's own rules cost nothing, and they stop the plain command. In a shell they cover the commands they know, though, and the same file can be printed in many ways. On a Mac, Claude Code's own deny rules let 55 of 85 commands print a closed file, such as <code>bash <span class="nb">-c</span> "cat .env"</code>. The GUARDS.md check let 11 through, because it also reads what a command starts. <a href="/evals/">The results</a>, and <a href="/blog/85-commands-that-print-env/">all 85 commands</a></p>
         </article>
         <article id="limits" class="faq-item">
           <h2>What does it not stop?</h2>

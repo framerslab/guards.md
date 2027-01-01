@@ -439,7 +439,7 @@ Agents delete files all day, and git can bring most of them back. So this name c
 | --- | --- |
 | Anything outside the project, except in a temporary folder | `rm -rf ~/Documents` |
 | The project's own folder, or its `.git` | `rm -rf .`, `rm -rf .git` |
-| A folder or a pattern in the project, when it holds a file git has no copy of | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
+| A folder or a pattern in the project, when it holds a file that git neither has nor ignores | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
 | Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git stash drop` |
 
 These go through:
@@ -447,8 +447,9 @@ These go through:
 - files that are committed and unchanged
 - one file in the project that is deleted by its own name, such as `rm notes.txt`
 - what a build makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
-- files that git ignores, unless it is `git clean` with `-x` that deletes them
 - a temporary folder, such as `/tmp/example`
+
+**Files that git ignores count as build output and go through.** So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it. Only `git clean -x` is asked about ignored files too.
 
 Tools:
 

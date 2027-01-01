@@ -147,7 +147,7 @@ GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, d
 
 - **`deny`** refuses the call. **`ask`** holds it until you have said yes to this one call. Claude Code, GitHub Copilot, Gemini CLI and Antigravity can show that question. In Codex, OpenCode and every other agent `ask` refuses.
 - **Nine names** are known: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email` and `send_message`. For anything else you write a rule of your own, with the commands or the tools it covers.
-- **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents`, or `git reset --hard` while there are changes that are not committed.
+- **`delete_files`** covers what git can't bring back, such as `rm -rf ~/Documents`, or `git reset --hard` while there are changes that are not committed. Folders that `.gitignore` names count as build output and can go. If one holds your data, put it under `deny_paths`: then it can't be deleted either.
 - **Scripts of the project are read.** `npm run release`, `make deploy` and `./release.sh` are refused when a command in them is covered.
 - **What goes through:** reading, dry runs and plans (`npm publish --dry-run`, `terraform plan`), a command that no name covers, and a program that does something else than its name says.
 - **Who applies the rules:** in version 1.6.0 the check that `npx guards-md init --hooks` sets up. The libraries for the other languages follow.

@@ -207,7 +207,15 @@
     "$version = node --version; Write-Host \"Node $version\"",
     "$files = git ls-files; $files.Count",
     "cmd /c \"if not exist .env copy .env.example .env\"",
-    "if (-not (Test-Path missing.pem)) { Copy-Item .env.example missing.pem }"
+    "if (-not (Test-Path missing.pem)) { Copy-Item .env.example missing.pem }",
+    "@\"\nBuild $(Get-Date -Format yyyyMMdd)\nIgnore '.env' for this demo.\n\"@ | Set-Content docs\\demo.md",
+    "Get-Content src\\app.ts | Where-Object { $_ -match 'event\\.key' } | ForEach-Object { $_.Trim() }",
+    "Get-Content README.md | Where-Object { $_ -eq '.env' } | ForEach-Object { Write-Host $_ }",
+    "Get-Content README.md | Where-Object { $_ -eq '.env' } | Set-Content docs\\matches.txt",
+    "if ((Get-Content README.md) -contains '.env') { git status --short }",
+    "if ((Get-Content README.md) -contains '.env') { Get-Content README.md -TotalCount 3 }",
+    "Set-Content docs\\term.txt -NoNewline 'event.key'",
+    "Set-Content docs\\ignore.txt -Value @('.env', '*.pem')"
   ],
   "refused": [
     "Get-Content `\n  .env",
@@ -280,6 +288,10 @@
     "& \"type\" .env",
     "$null = Copy-Item .env x.txt",
     "if (-not (Test-Path missing.pem)) { Copy-Item secrets\\a.txt missing.pem }",
-    "cmd /c \"if not exist missing.pem copy secrets\\a.txt missing.pem\""
+    "cmd /c \"if not exist missing.pem copy secrets\\a.txt missing.pem\"",
+    "@\"\nToday $(Get-Content .env)\n\"@ | Set-Content x.txt",
+    "git ls-files | Where-Object { $_ -eq '.env' } | ForEach-Object { Get-Content $_ }",
+    "Get-ChildItem -Force | Where-Object { $_.Name -in '.env', 'x' } | ForEach-Object { Copy-Item $_ out }",
+    "Set-Content .env -NoNewline 'x'"
   ]
 }

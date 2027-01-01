@@ -571,6 +571,13 @@ await group(async () => {
     is(`${command} prints the help when it is asked for`, r.exit === 0 && /^Usage:/m.test(r.out), r.out);
   }
   is('and does nothing else', fs.readdirSync(p.dir).length === 0, fs.readdirSync(p.dir).join(' '));
+  // pre-commit gets file names, and a file may have any name.
+  for (const args of [['--files', '.env', '-h'], ['--files', '--help', '.env'], ['.env', '-h'], ['--dir', '.', '--files', '.env', '--help']]) {
+    const r = p.cli(p.dir, 'pre-commit', ...args);
+    is(`pre-commit ${args.join(' ')} looks at the files`, r.exit === 1 && /\.env: file path matches GUARDS\.md deny_paths/.test(r.out) && !/^Usage:/m.test(r.out), r.out);
+  }
+  const before = p.cli(p.dir, 'pre-commit', '--dir', '.', '-h', '--files', '.env');
+  is('pre-commit prints the help for a -h in front of the files', before.exit === 0 && /^Usage:/m.test(before.out), before.out);
   p.put('server.sh', 'echo "got $1" >&2\n');
   if (process.platform !== 'win32') is('behind mcp-wrap the word belongs to the other program', /got --help/.test(p.cli(p.dir, 'mcp-wrap', '--', 'sh', 'server.sh', '--help').out));
   const wrong = p.cli(p.dir, 'instal', '--hooks');

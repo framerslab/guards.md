@@ -14431,7 +14431,9 @@ export function runGuardsCli(rawArgs = process.argv.slice(2), rawBin = process.a
   }
 
   const [cmd, ...given] = rawArgs;
-  if (cmd === 'help' || (COMMANDS_WITH_HELP.has(cmd) && asksForHelp(given))) {
+  // Behind the first file a commit check is handed file names, and a file may be called -h.
+  const firstFile = cmd === 'pre-commit' ? given.findIndex((a, i) => a === '--files' || (!a.startsWith('-') && given[i - 1] !== '--dir')) : -1;
+  if (cmd === 'help' || (COMMANDS_WITH_HELP.has(cmd) && asksForHelp(firstFile < 0 ? given : given.slice(0, firstFile)))) {
     printHelp(binBase);
     return;
   }

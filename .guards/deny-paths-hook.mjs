@@ -7232,7 +7232,6 @@ function runHookRuntime(deps) {
         i += 1;
         endCommand(ch + ch);
       } else if (ch === ';' || ch === '&' || ch === '|') {
-        if (ch === '&') run.isBackgrounded = true; // a cd in front of it can have moved a shell of its own
         endCommand(ch);
         if (ch === '|' && next === '&') i += 1; // |& hands on both outputs
       } else {
@@ -9921,6 +9920,21 @@ function runHookRuntime(deps) {
         return now && more ? Array.from(new Set([...now, ...more])) : null;
       };
       const ever = new Set(); // every folder the line has been in
+      // cd app && npm start & grep x: with an & behind the whole list the cd moves a shell of its own. In cd app; npm start & it does not.
+      const isLeftRunning = (c) => {
+        for (let i = commands.indexOf(c); i < commands.length; i += 1) {
+          const one = commands[i];
+          let mark = one.then;
+          if (one.scope !== c.scope && one.scope.startsWith(`${c.scope}.`)) { // in ( ) the last mark is the one behind the bracket
+            const group = `${c.scope}.${one.scope.slice(c.scope.length + 1).split('.')[0]}`;
+            const next = commands[i + 1];
+            mark = next && `${next.scope}.`.startsWith(`${group}.`) ? undefined : run.closed.get(group);
+            if (mark === undefined) continue;
+          } else if (one.loops.length - one.front.filter((word) => /^(?:fi|done|\})$/.test(word)).length > c.loops.length) continue;
+          if (!/^(?:&&|\|\|?)$/.test(mark)) return mark === '&';
+        }
+        return false;
+      };
       const stoodIn = standsIn;
       let prior;
       // The texts a command is handed on its standard input, as far as they are written here. With `files`, also what
@@ -10068,8 +10082,8 @@ function runHookRuntime(deps) {
               : !SILENT_RE.test(v.head) && !/^(?:|test|\[\[?|ls|cat|head|tail|grep|sort|uniq|cut|awk|find|xargs|wc|stat|file|which|type|builtin|command|exec)$/.test(v.head));
           const isQuietSoFar = !units.some(canMake);
           // A cd with an & in the line, with < or > or behind command can have moved another shell, or none.
-          const isHere = c.sure && !c.piped && c.then !== '|' && !run.isBackgrounded && /^(?:cd|chdir|pushd|popd|set-location)$/i.test(c.words.slice(c.front.length).find((w) => w.text !== 'builtin')?.text) && c.from.length === 0 && c.to.every((w) => w.text === '/dev/null');
-          const isSure = Boolean(there) && c.sure && c.front.length === 0 && !c.piped && c.then !== '|' && c.from.length + c.to.length === 0 && !run.isBackgrounded && there.every(isFolder)
+          const isHere = c.sure && !c.piped && c.then !== '|' && !isLeftRunning(c) && /^(?:cd|chdir|pushd|popd|set-location)$/i.test(c.words.slice(c.front.length).find((w) => w.text !== 'builtin')?.text) && c.from.length === 0 && c.to.every((w) => w.text === '/dev/null');
+          const isSure = Boolean(there) && c.sure && c.front.length === 0 && !c.piped && c.then !== '|' && c.from.length + c.to.length === 0 && !isLeftRunning(c) && there.every(isFolder)
             && units.every((v) => /^(?:|cd|echo|printf|true|false|:|test|\[\[?|pwd|ls|cat|export|set|mkdir|touch|cp)$/.test(v.head));
           if (!isSure && isChained) before.set(c.scope, before.has(c.scope) ? placesWith(c.scope, before.get(c.scope)) : near);
           places.set(c.scope, isSure || isChained ? there : placesWith(c.scope, there));
@@ -10077,7 +10091,7 @@ function runHookRuntime(deps) {
           else if (made.length > 0) {
             const both = Array.from(new Set([...made, ...here])).slice(0, 20);
             if (isQuietSoFar) wasIn.set(c.scope, wasIn.get(c.scope) || here); // nobody has made it, so the cd fails
-            else if (c.loops.length > 0 || c.inCase || run.isBackgrounded) wasIn.set(c.scope, wasIn.get(c.scope) || both); // in an if or a case it may not run at all, and with & in another shell
+            else if (c.loops.length > 0 || c.inCase || isLeftRunning(c)) wasIn.set(c.scope, wasIn.get(c.scope) || both); // in an if or a case it may not run at all, and with & in another shell
             dirs.set(c.scope, c.joined === '||' ? both : made);
           }
           else if (madeHere.length > 0 && c.then !== '&') dirs.set(c.scope, Array.from(new Set([...madeHere, ...here])).slice(0, 20));

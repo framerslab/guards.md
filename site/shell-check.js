@@ -5350,7 +5350,7 @@ function runHookRuntime(deps) {
     }
   }
   // Whether the check goes on when the files of a branch hold none: the line that started it knows the copy, the copy is there, and the agent keeps
-  // its hooks for the session. Cursor and the Local sessions of VS Code (tool_name) read them again when their file goes, and then start none.
+  // its hooks for the session. Cursor and the Local sessions of VS Code (tool_name) read them again when their file changes, and may then start none.
   const goesOnFromGit = (root) => {
     const readsAgain = agent === 'cursor' || (agent === 'copilot' && payload.tool_name !== undefined);
     const git = globalThis.guardsCopy === 1 && !readsAgain && gitOf(root);

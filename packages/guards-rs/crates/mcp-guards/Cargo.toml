@@ -22,5 +22,5 @@ name = "firewall_smoke"
 harness = false
 
 [dependencies]
-guards = { version = "1.5.0", path = "../guards" }
+guards = { version = "1.5.1", path = "../guards" }
 serde_json = "1.0"

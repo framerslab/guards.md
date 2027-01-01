@@ -1,6 +1,6 @@
 {
   "name": "guards-md",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "mcpName": "io.github.framerslab/guards-md",
   "description": "GUARDS.md, a simple, open format for AI agent guardrails. Hooks for Claude Code, Codex, OpenCode, GitHub Copilot and other coding agents refuse calls that name .env, keys or another file on its list, also with permission prompts turned off.",
   "license": "Apache-2.0",

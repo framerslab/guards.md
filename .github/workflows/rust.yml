@@ -191,8 +191,8 @@ jobs:
           cargo package -p guards
           rm -rf target/ci-vendor
           cargo vendor target/ci-vendor >/dev/null
-          tar -xzf target/package/guards-1.5.0.crate -C target/ci-vendor
-          printf '{"files":{}}\n' > target/ci-vendor/guards-1.5.0/.cargo-checksum.json
+          tar -xzf target/package/guards-1.5.1.crate -C target/ci-vendor
+          printf '{"files":{}}\n' > target/ci-vendor/guards-1.5.1/.cargo-checksum.json
           VENDOR_DIR="$(node -p 'require("node:path").resolve("target/ci-vendor").replace(/\\/g, "/")')"
           cargo --config "source.crates-io.replace-with='ci-vendor'" \
                 --config "source.ci-vendor.directory='${VENDOR_DIR}'" \
@@ -227,7 +227,7 @@ jobs:
             exit 1
           fi
 
-          VER="1.5.0"
+          VER="1.5.1"
           echo "Publishing guards v${VER}..."
           cargo publish -p guards
 

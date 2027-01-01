@@ -1346,7 +1346,7 @@ We keep a list of shell commands an agent might try. The check has to refuse 1,9
 | Open, copy or change a closed file from PowerShell or `cmd` | 69 | Refused |
 | Everyday work, and commands that only look like the ones above | 1,559 | Let through |
 
-[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it, [on Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml) with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.5.0 refused 11. Five of them read a real `.env` file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.
+[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it, [on Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml) with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.5.1 refused 11. Five of them read a real `.env` file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.
 
 ### Installing and removing
 
@@ -1719,14 +1719,14 @@ npx guards-md init --hooks
 | Language | Install | Good to know |
 | JavaScript, TypeScript | `npm install guards-sdk` | For Node 18 and newer, Deno, Bun, Cloudflare Workers and the browser. It needs no other package. |
 | Python | `pip install guards-md` | For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command `guards-md` comes with it. |
-| Go | `go get guards.md@v1.5.0` | For Go 1.22 and newer, without dependencies. As a command: `go run guards.md/cmd/guards-md@latest` |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.5.0 guards` | For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository. |
-| Java, Kotlin, Scala | `curl -LO https://github.com/framerslab/guards.md/releases/download/v1.5.0/guards-md-1.5.0.jar` | One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet. |
+| Go | `go get guards.md@v1.5.1` | For Go 1.22 and newer, without dependencies. As a command: `go run guards.md/cmd/guards-md@latest` |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.5.1 guards` | For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository. |
+| Java, Kotlin, Scala | `curl -LO https://github.com/framerslab/guards.md/releases/download/v1.5.1/guards-md-1.5.1.jar` | One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet. |
 | .NET, C# | `dotnet add package Guards.Md` | For .NET 8 and newer, without other packages. Tested with .NET 8. |
 | Ruby | `gem install guards-md` | For Ruby 3.1 and newer, without other gems. |
-| PHP | `curl -fsSL --create-dirs -o src/Guards.php https://raw.githubusercontent.com/framerslab/guards.md/v1.5.0/packages/guards-php/src/Guards.php` | One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project. |
+| PHP | `curl -fsSL --create-dirs -o src/Guards.php https://raw.githubusercontent.com/framerslab/guards.md/v1.5.1/packages/guards-php/src/Guards.php` | One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project. |
 | C++ | `curl -LO https://raw.githubusercontent.com/framerslab/guards.md/master/packages/guards-cpp/include/guards.hpp` | One header for C++17 and newer, without other libraries. It has a C interface too. |
-| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.5.0", sparse: "packages/guards-ex"}` | A line for `deps` in mix.exs, for Elixir 1.15 and newer, without other packages. Not on Hex yet, so Mix takes it from the repository. |
+| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.5.1", sparse: "packages/guards-ex"}` | A line for `deps` in mix.exs, for Elixir 1.15 and newer, without other packages. Not on Hex yet, so Mix takes it from the repository. |
 
 None of them needs an account, and all of them are under Apache-2.0. With every change they run the same [228 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on [Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml).
 
@@ -2436,7 +2436,7 @@ Page: https://www.guards.md/blog/announcing-guards-md/
 
 ## Announcing GUARDS.md
 
-We are releasing version 1.5.0 of our tools and libraries for the `GUARDS.md` 1.0 file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (`MCP`) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and `.env` files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.
+We are releasing version 1.5.1 of our tools and libraries for the `GUARDS.md` 1.0 file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (`MCP`) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and `.env` files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.
 
 Each boundary is configured explicitly outside the model. Our coding-agent hook checks tool requests before execution, a separate lock command writes native sandbox profiles for Claude Code and Codex, a stdio proxy filters wrapped local MCP servers, and libraries in ten languages redact supported patterns in applications. All ten (JavaScript and TypeScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++, and Elixir) run the same [228 shared conformance cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on every change, on Linux, macOS, and Windows, and give the same answers to [45,041 generated lines](https://github.com/framerslab/guards.md/tree/master/conformance/agree). Rust depends only on `regex-lite`; the others use the standard library alone.
 
@@ -2477,7 +2477,7 @@ Assume `deny_paths` closes `.env`, `**/*.key`, and `exports/**`, and stream reda
 
 ### Evaluation results
 
-Every pull request in `framerslab/guards.md` runs against [3,542 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (1,983 evasions refused and 1,559 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.5.0 refused 11 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
+Every pull request in `framerslab/guards.md` runs against [3,542 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (1,983 evasions refused and 1,559 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.5.1 refused 11 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
 
 The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):
 
@@ -2566,14 +2566,14 @@ For application redaction and policy checks, each runtime's current install comm
 | Runtime | Install or artifact | Notes |
 | [JavaScript, TypeScript](https://www.guards.md/packages/#javascript) | `npm install guards-sdk` | Node 18+, Deno, Bun, Cloudflare Workers, and browsers; zero dependencies; 228 shared cases. |
 | [Python](https://www.guards.md/packages/#python) | `pip install guards-md` | Python 3.9+ (tested 3.11 to 3.13); standard library only; 228 shared cases. |
-| [Go (Golang)](https://www.guards.md/packages/#go) | `go get guards.md@v1.5.0` | Go 1.22+; standard library only; 228 shared cases. |
-| [Rust](https://www.guards.md/packages/#rust) | `cargo add --git https://github.com/framerslab/guards.md --tag v1.5.0 guards` | Rust 1.74+; depends only on `regex-lite`; git tag until crates.io publish; 228 shared cases. |
-| [Java, Kotlin, Scala](https://www.guards.md/packages/#java) | Release artifact `guards-md-1.5.0.jar` (`md.guards:guards-md`) | Java 17+, Kotlin, and Scala 2.13 / 3; standard library only; GitHub release jar until Maven Central; 228 shared cases. |
+| [Go (Golang)](https://www.guards.md/packages/#go) | `go get guards.md@v1.5.1` | Go 1.22+; standard library only; 228 shared cases. |
+| [Rust](https://www.guards.md/packages/#rust) | `cargo add --git https://github.com/framerslab/guards.md --tag v1.5.1 guards` | Rust 1.74+; depends only on `regex-lite`; git tag until crates.io publish; 228 shared cases. |
+| [Java, Kotlin, Scala](https://www.guards.md/packages/#java) | Release artifact `guards-md-1.5.1.jar` (`md.guards:guards-md`) | Java 17+, Kotlin, and Scala 2.13 / 3; standard library only; GitHub release jar until Maven Central; 228 shared cases. |
 | [.NET, C#](https://www.guards.md/packages/#dotnet) | `dotnet add package Guards.Md` | .NET 8+; standard library only; dedicated .NET test suite; 228 shared cases. |
 | [Ruby](https://www.guards.md/packages/#ruby) | `gem install guards-md` | Ruby 3.1+; standard library only; 228 shared cases. |
-| [PHP](https://www.guards.md/packages/#php) | Single file `packages/guards-php/src/Guards.php` at `v1.5.0` | PHP 8.1+; standard library only; direct file download until Packagist; dedicated PHP test suite; 228 shared cases. |
+| [PHP](https://www.guards.md/packages/#php) | Single file `packages/guards-php/src/Guards.php` at `v1.5.1` | PHP 8.1+; standard library only; direct file download until Packagist; dedicated PHP test suite; 228 shared cases. |
 | [C++](https://www.guards.md/packages/#cpp) | Single header `packages/guards-cpp/include/guards.hpp` | C++17+ (plus C header `guards.h`); standard library only; 228 shared cases. |
-| [Elixir](https://www.guards.md/packages/#elixir) | `{:guards_md, github: "framerslab/guards.md", tag: "v1.5.0", sparse: "packages/guards-ex"}` | Elixir 1.15+ on OTP 26+; no dependencies; from the repository until Hex; 228 shared cases. |
+| [Elixir](https://www.guards.md/packages/#elixir) | `{:guards_md, github: "framerslab/guards.md", tag: "v1.5.1", sparse: "packages/guards-ex"}` | Elixir 1.15+ on OTP 26+; no dependencies; from the repository until Hex; 228 shared cases. |
 
 If you maintain a coding agent, an MCP server, or an independent implementation of the format, open an issue on [`framerslab/guards.md`](https://github.com/framerslab/guards.md/issues) or write to [`team@frame.dev`](mailto:team@frame.dev) ([self-hosting guide](https://www.guards.md/self-host/)).
 
@@ -2629,7 +2629,7 @@ The difference shows when nothing matches. With GUARDS.md, a call that opens no 
 
 ### Side by side
 
-| Question | GUARDS.md 1.5.0 | GUARDRAILS.md 1.1.0 |
+| Question | GUARDS.md 1.5.1 | GUARDRAILS.md 1.1.0 |
 | Made by | Framers Lab | Nico Lumma, NMA.vc |
 | Licence | Apache-2.0 | Apache-2.0 |
 | What you write | Closed files, and what happens to secrets in texts | Rules for actions: reading, writing, the shell, MCP calls, starting other agents |

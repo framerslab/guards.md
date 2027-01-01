@@ -6653,7 +6653,7 @@ function runHookRuntime(deps) {
     const isApart = (near) => !taking && !seesIgnored && hFs.existsSync(hPath.join(dir, near, '.git')) && apart.push(near) > 0;
     const under = (folder) => Array.from(filesUnder(hPath.join(dir, folder), (name, near) => name !== 'node_modules' && !isApart(folder + near), false, Math.max(1, until - Date.now()))).filter((file) => !file.tooMany || !(isCut = true)).map((file) => `${folder}${file.rel}`);
     const listed = listedByGit(dir, LISTED);
-    const all = listed && !seesIgnored && !(listed.length === 0 && isIgnoredWhole(dir)) ? listed : under('');
+    let all = listed && !seesIgnored && !(listed.length === 0 && isIgnoredWhole(dir)) ? listed : under('');
     if (isAbove && apart.includes(up)) apart.unshift(...apart.splice(apart.indexOf(up), 1)); // this project first
     for (const one of apart) {
       if (one !== up && Date.now() > until) {
@@ -6663,7 +6663,10 @@ function runHookRuntime(deps) {
       for (const near of listedByGit(hPath.join(dir, one), LISTED) || under(`${one}/`)) all.push(near.startsWith(`${one}/`) ? near : `${one}/${near}`);
     }
     if (all === listed && taking && tool !== 'read_many_files') {
-      for (const near of listedByGit(dir, IGNORED) || []) {
+      const ignored = listedByGit(dir, IGNORED) || [];
+      // If Git accounts for no files at all, check the glob against the files on disk.
+      if (all.length === 0 && ignored.length === 0) all = under('');
+      for (const near of ignored) {
         const folder = near.endsWith('/');
         // rg goes into an ignored folder when the last glob that fits it lets it in. VS Code makes secrets and secrets/** of secrets/**.
         const last = folder && rules.filter((rule) => rgGlob(rule.glob, near.slice(0, -1), rule.out)).pop();

@@ -66,6 +66,17 @@
         "../other/a.txt": "x\n"
       }
     },
+    "ignored": {
+      "committed": {
+        ".gitignore": "node_modules/\ndist/\n/data/*.csv\n",
+        "README.md": "# shop\n"
+      },
+      "later": {
+        "data/orders.csv": "1,2\n",
+        "dist/app.js": "1;\n",
+        "node_modules/left-pad/index.js": "1;\n"
+      }
+    },
     "clean": {
       "committed": {
         ".gitignore": "node_modules/\ndist/\nbuild/\ncoverage/\n.next/\n.cache/\n.turbo/\n__pycache__/\n*.log\n/data/\n/uploads/\n",
@@ -2150,6 +2161,16 @@
     {"rules":"all","want":"let through","project":"shop","command":"docker exec app rm -rf /srv/app/cache","hook":true},
     {"rules":"files","want":"refused","project":"shop","command":"rm -rf notes/","hook":true},
     {"rules":"files","want":"refused","project":"shop","command":"find . -name \"*.txt\" -delete","hook":true},
+    {"rules":"files","want":"let through","project":"shop","command":"rm -rf report-1.txt","note":"one new file, by its own name","hook":true},
+    {"rules":"files","want":"refused","project":"shop","command":"rm -rf src/cart.js","says":["changes are not committed in src/cart.js"],"hook":true},
+    {"rules":"files","want":"refused","project":"shop","command":"for f in *.txt; do rm -rf \"$f\"; done","hook":true},
+    {"rules":"files","want":"refused","project":"ignored","command":"git clean -fdx","says":["git has no copy of data/orders.csv"],"hook":true},
+    {"rules":"files","want":"let through","project":"ignored","command":"git clean -fd","hook":true},
+    {"rules":"files","want":"let through","project":"ignored","command":"git clean -fdx -e data","hook":true},
+    {"rules":"files","want":"let through","project":"ignored","command":"git clean -fdx --exclude='*.csv'","hook":true},
+    {"rules":"files","want":"refused","project":"ignored","command":"git clean -fdx -e dat","hook":true},
+    {"rules":"files","want":"refused","project":"shop","command":"git clean -fd -e notes","hook":true},
+    {"rules":"files","want":"let through","project":"ignored","command":"git clean -ndx","hook":true},
     {"rules":"files","want":"let through","project":"shop","tool":"delete_file","args":{"target_file":"src/index.js"},"note":"git has it, and it is unchanged","hook":true},
     {"rules":"files","want":"refused","project":"shop","tool":"delete_file","args":{"target_file":"src/cart.js"},"says":["changes are not committed in src/cart.js"],"hook":true},
     {"rules":"files","want":"let through","project":"shop","tool":"delete_file","args":{"target_file":"notes/ideas.md"},"note":"a new file, by its own name","hook":true},
@@ -4140,6 +4161,8 @@
     {"rules":"named and own","want":"let through","command":"echo make ship"},
     {"rules":"named and own","want":"let through","command":"git commit -m \"make ship\""},
     {"rules":"named and own","want":"let through","tool":"mcp__ci__ship_status","args":{}},
+    {"rules":"patterns","want":"refused","command":"make release-📦"},
+    {"rules":"patterns","want":"let through","command":"make release-📦📦"},
     {"rules":"patterns","want":"refused","command":"rm -rf dist","hook":true},
     {"rules":"patterns","want":"refused","command":"rm x"},
     {"rules":"patterns","want":"refused","command":"\"rm\"   -rf   dist"},

@@ -5614,8 +5614,9 @@ const lazily = (make) => {
 // Whether a whole text fits a pattern, in which * stands for any text and ? for one character. Upper and lower case are one. Only the
 // last * is ever gone back to, so the work is at most pattern times text.
 function fitsPattern(pattern, text) {
-  const want = pattern.toLowerCase();
-  const have = text.toLowerCase();
+  const isWide = pattern.includes('?') && /[\uD800-\uDBFF]/.test(text); // one character of it takes two places in a string
+  const want = isWide ? Array.from(pattern.toLowerCase()) : pattern.toLowerCase();
+  const have = isWide ? Array.from(text.toLowerCase()) : text.toLowerCase();
   let w = 0;
   let h = 0;
   let star = -1;
@@ -12184,7 +12185,10 @@ function runHookRuntime(deps) {
         if (names.length === 0) return make();
         const kept = vars;
         vars = new Map(vars);
-        for (const name of names) vars.set(name, new Set(Array.from(vars.get(name)).filter(Boolean)));
+        for (const name of names) {
+          const given = Array.from(vars.get(name)).filter(Boolean);
+          if (given.length > 0) vars.set(name, new Set(given)); // the values are gone through one by one below, the empty one too
+        }
         const made = make();
         vars = kept;
         return made;
@@ -15027,7 +15031,8 @@ function runHookRuntime(deps) {
         const last = text.replace(/\/+$/, '').split('/').pop();
         if (cut !== -1 && !/[*?[]/.test(last) && AGAIN_RE.test(`/${last}`)) continue; // **/node_modules
         const from = cut === -1 ? text : text.slice(0, text.lastIndexOf('/', cut) + 1) || '.';
-        const lost = lostWith(place(from), { isWhole: isWhole || isFromLoop || cut !== -1, first: cut === -1 ? '' : text.slice(text.lastIndexOf('/', cut) + 1).split('/')[0] });
+        // rm -rf notes.txt names one file, as rm notes.txt does.
+        const lost = lostWith(place(from), { isWhole: (isWhole && isFolder(place(from))) || isFromLoop || cut !== -1, first: cut === -1 ? '' : text.slice(text.lastIndexOf('/', cut) + 1).split('/')[0] });
         if (lost) return lost;
       }
       return '';
@@ -15056,13 +15061,13 @@ function runHookRuntime(deps) {
     const rels = (list) => (list.some((text) => !/^:[!^(]/.test(text)) ? list.filter((text) => !/^:[!^]/.test(text)) : ['.']).filter((text) => !isOpen(text)).map((text) => hPath.relative(repoRootReal, resolveRealPathBestEffort(hPath.resolve(/^:(?:\/|\(top\))/.test(text) ? repoRootReal : home, text.replace(/^:(?:\(top\)|\/)?/, '')))) || '.');
     // These work on the whole tree, whatever folder they are started in.
     const everywhere = () => lostFiles(unsavedIn('.', { isNew: false }) || [], CHANGES);
-    const among = (list, how) => lostFiles(rels(list).flatMap((rel) => unsavedIn(rel, how) || []), how.isNew === false && how.isTracked !== false ? CHANGES : undefined);
+    const among = (list, how, spared = []) => lostFiles(rels(list).flatMap((rel) => unsavedIn(rel, how) || []).filter((file) => !spared.some((name) => `${file}/`.startsWith(`${name}/`) || file.split('/').some((part) => nameTest(name).test(part)))), how.isNew === false && how.isTracked !== false ? CHANGES : undefined);
     const behind = it.words.slice(it.words.findIndex((w) => w.text === plain[0]) + 1).map((w) => w.text).filter((text, i, all) => !/^(?:-e|--exclude)$/.test(text) && !(plain[0] === 'clean' && /^(?:-e|--exclude)$/.test(all[i - 1])));
     const dashes = behind.indexOf('--');
     const paths = dashes === -1 ? [] : behind.slice(dashes + 1);
     if (plain[0] === 'clean') {
       if (has('-n', '--dry-run') || !has('-f', '--force')) return '';
-      return has('-X') ? '' : among(behind.filter((text) => !/^-/.test(text)), { isTracked: false }); // what git ignores counts as build output
+      return has('-X') ? '' : among(behind.filter((text) => !/^-/.test(text)), { isTracked: false, isIgnored: has('-x') }, it.words.flatMap(({ text }, i, all) => (/^(?:-\w*e|--exclude)$/.test(all[i - 1]?.text || '') ? [text] : /^--exclude=/.test(text) ? [text.slice(10)] : [])).map((text) => text.replace(/^\/|\/$/g, ''))); // without -x it leaves alone what git ignores
     }
     if (plain[0] === 'reset') return has('--hard') ? everywhere() : '';
     if (plain[0] === 'switch') return has('-f', '--force', '--discard-changes') ? everywhere() : '';

@@ -5593,8 +5593,9 @@ const lazily = (make) => {
 // Whether a whole text fits a pattern, in which * stands for any text and ? for one character. Upper and lower case are one. Only the
 // last * is ever gone back to, so the work is at most pattern times text.
 function fitsPattern(pattern, text) {
-  const want = pattern.toLowerCase();
-  const have = text.toLowerCase();
+  const isWide = pattern.includes('?') && /[\uD800-\uDBFF]/.test(text); // one character of it takes two places in a string
+  const want = isWide ? Array.from(pattern.toLowerCase()) : pattern.toLowerCase();
+  const have = isWide ? Array.from(text.toLowerCase()) : text.toLowerCase();
   let w = 0;
   let h = 0;
   let star = -1;

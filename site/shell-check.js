@@ -12177,7 +12177,10 @@ function runHookRuntime(deps) {
         if (names.length === 0) return make();
         const kept = vars;
         vars = new Map(vars);
-        for (const name of names) vars.set(name, new Set(Array.from(vars.get(name)).filter(Boolean)));
+        for (const name of names) {
+          const given = Array.from(vars.get(name)).filter(Boolean);
+          if (given.length > 0) vars.set(name, new Set(given)); // the values are gone through one by one below, the empty one too
+        }
         const made = make();
         vars = kept;
         return made;

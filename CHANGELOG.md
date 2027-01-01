@@ -4,6 +4,12 @@
 
 **A search behind a `cd` that fails is judged where it runs.** `cd frontend && npm test`, and `grep -rn KEY .` on the next line: when there is no `frontend`, the search runs in the folder where the line began, and a `.env` there was shown. The same held for `cat .e*`, `find . -exec cat` and `rm -rf ./.e*`. The check goes back with the shell now. Behind `git clone ... && cd app` it stays in `app`, since the line itself makes that folder. A `cd` whose own list ends with `&`, a `cd` with a redirect and `command cd` may have moved another shell, so both folders count, and `$PWD` stands for each of them. An `&` elsewhere in the line changes nothing: `cd apps/web; npm run dev & sleep 3; cp .env.example .env` goes through now.
 
+**An older `guards-md` leaves the check of a newer one alone.** A pinned package, a global install or a CI job with a version in it put its older check over the newer one and said "Synced". `sync`, `init --hooks`, `install-hooks` and `lock` now write nothing then, name both versions and what to run, and end with 1. With `--json` they give `hookVersion`, `programVersion` and `reason`. `doctor` sends you to the newest version too. To put the older check in place all the same, add `--downgrade` to `sync` or `init`.
+
+**Aider: a `read:` of your own no longer takes the check out.** When `.aider.conf.yml` had a `read:` or a `lint-cmd:` of your own, `sync` took out both of ours and then said that all was well. Now only the key you set is left to you, and the other one stays. Where you have to add something by hand, `sync`, `sync --check` and `doctor` say so each time. If you have such a file, `sync` puts the missing key in.
+
+**`sync --check` fails where it cannot open an agent's folder.** When git ignored `.claude` and nobody was allowed to open it, the answer was PASS. It names the folder now and ends with 1, as `doctor` did.
+
 **Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. In the night before 1.5.1 more than two million of them found what our written lists had not. It runs for 45 seconds on Linux, macOS and Windows.
 
 ## 1.5.1, 1 January 2027

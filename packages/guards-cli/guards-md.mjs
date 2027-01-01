@@ -7016,7 +7016,8 @@ function readOwnText(file) {
     bytes = fs.readFileSync(file);
   } catch (err) {
     if (err.code === 'ENOENT') return null;
-    throw new LeaveAlone(file, err.code === 'EISDIR' ? 'it is a folder' : err.code === 'ENOTDIR' ? 'the folder it belongs in is a file' : `it cannot be read (${err.code || err.message})`);
+    if (err.code === 'EISDIR' || err.code === 'ENOTDIR') throw new LeaveAlone(file, err.code === 'EISDIR' ? 'it is a folder' : 'the folder it belongs in is a file');
+    throw Object.assign(new LeaveAlone(file, `it cannot be read (${err.code || err.message})`), { isUnread: true });
   }
   const text = bytes.toString('utf8');
   if (bytes.includes(0) || !Buffer.from(text, 'utf8').equals(bytes)) throw Object.assign(new LeaveAlone(file, 'it is not a text file in UTF-8'), { isOtherText: true });
@@ -9412,10 +9413,11 @@ function cmdUninstall(args) {
   const removed = [];
   const left = []; // what could not be cleaned, with the reason
   const inUse = []; // what still starts the check, so that its file has to stay
+  const unread = []; // what may start it, as far as anybody can tell
   const gone = [];
   const lock = takeLockOut(dir, dryRun);
   removed.push(...lock.touched);
-  for (const l of lock.left) left.push(`The lock stays in place for ${AGENT_NAMES[l.agent]}: ${l.reason}.`);
+  for (const l of lock.left) left.push(`${l.isUnread ? 'Nobody can say whether there is a lock' : 'The lock stays in place'} for ${AGENT_NAMES[l.agent]}: ${l.reason}.`);
   if (lock.left.length > 0) process.exitCode = 1;
 
   const put = (file, text) => {
@@ -9433,13 +9435,21 @@ function cmdUninstall(args) {
       if (fs.existsSync(file)) work(file);
     } catch (err) {
       if (!(err instanceof LeaveAlone) && !err.code) throw err;
-      let starts = true;
+      let text;
       try {
-        starts = fs.readFileSync(file, 'utf8').includes('deny-paths-hook.mjs');
-      } catch {
-        // not readable: nobody can say what it starts
+        text = fs.readFileSync(file, 'utf8');
+      } catch (why) {
+        if (['EISDIR', 'ENOENT', 'ENOTDIR'].includes(why.code)) return; // a folder of that name holds nothing of ours
+        // Nobody can say what stands in it. It is no reason to keep .guards unless an agent may start the check from it.
+        const canStart = rel === oldPlugin || Object.entries(AGENT_FILES).some(([agent, [first]]) => first === rel && !['roo', 'continue', 'goose'].includes(agent));
+        left.push(`${here(file)} could not be read (${why.code}). Look in it for ${canStart ? 'deny-paths-hook.mjs' : MCP_FILES.includes(rel) ? 'mcp-guards' : 'guards-md'} yourself, and take those lines out.`);
+        if (canStart) unread.push(file);
+        process.exitCode = 1;
+        return;
       }
-      if (!starts && rel !== AGENT_FILES.claude[0]) return;
+      const starts = text.includes('deny-paths-hook.mjs');
+      // Claude Code's settings hold rules of ours beside the line that starts the check.
+      if (!starts && !(rel === AGENT_FILES.claude[0] && text.includes('.guards/'))) return;
       left.push(`${here(file)} could not be cleaned: ${err.reason || err.message}.`);
       if (starts) inUse.push(file);
     }
@@ -9588,7 +9598,7 @@ function cmdUninstall(args) {
   // The check itself goes last, and only when nothing starts it any more: a hook without its file refuses every call.
   const guards = path.join(dir, '.guards');
   const hadCheck = isOwnFile(dir, 'deny-paths-hook.mjs');
-  if (inUse.length === 0) {
+  if (inUse.length + unread.length === 0) {
     if (!hadCheck && fs.existsSync(path.join(dir, HOOK_FILE))) left.push(`${here(path.join(dir, HOOK_FILE))} is not a file this tool wrote, so it is left there.`);
     for (const name of Object.keys(OWN_FILES)) attempt(path.join('.guards', name), (file) => {
       if (isOwnFile(dir, name) || (name === 'managed.json' && hadCheck)) put(file, null); // a merge can damage the note
@@ -9647,13 +9657,15 @@ function cmdUninstall(args) {
   }
   const packages = ['guards-sdk', 'guards-md', 'mcp-guards'].filter((name) => Object.hasOwn(deps, name));
   if (removed.length > 0 && packages.length > 0) console.log(`${inWords(packages)} in package.json ${packages.length > 1 ? 'stay' : 'stays'}, since your own code may use ${packages.length > 1 ? 'them' : 'it'}. To take ${packages.length > 1 ? 'them' : 'it'} out: npm uninstall ${packages.join(' ')}`);
-  if (inUse.length === 0 && removed.length > 0 && fs.existsSync(path.join(dir, 'GUARDS.md'))) console.log('GUARDS.md itself is kept. Delete it by hand if you want the policy gone as well.');
+  if (inUse.length + unread.length === 0 && removed.length > 0 && fs.existsSync(path.join(dir, 'GUARDS.md'))) console.log('GUARDS.md itself is kept. Delete it by hand if you want the policy gone as well.');
   tellGuessed(note.guessed, gone);
   tellStrayGitLines(dir, git);
   for (const line of left) console.error(line);
   if (inUse.length > 0) {
     console.error(`${here(guards)} is kept, because ${inWords([...new Set(inUse)].map(here))} still start${new Set(inUse).size > 1 ? '' : 's'} the check: without the file every call would be refused. Take the check out there, then run this again.`);
     process.exitCode = 1;
+  } else if (unread.length > 0 && fs.existsSync(guards)) {
+    console.error(`${here(guards)} is kept, because ${inWords(unread.map(here))} may still start the check, and without its file every call would be refused. Once that is settled, run this again.`);
   }
 }
 
@@ -13223,12 +13235,21 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
     if (created && isEmpty && !fs.lstatSync(file).isSymbolicLink()) fs.unlinkSync(file);
     else writeWhole(file, text);
   };
+  // Where the note knows of no lock, a folder or another kind of file in that place holds none, and of a file that cannot be read nobody can say.
+  const textFor = (agent, file) => {
+    try {
+      return readOwnText(file);
+    } catch (err) {
+      if (err.isUnread || note?.agents.includes(agent)) throw err;
+      return null;
+    }
+  };
   const steps = {
     claude: (file) => {
       if (unread) throw unread;
       // Without a word of it in the note, the file is looked at for the lock's own signs and need not even be valid.
       if (!note?.claude) {
-        const text = readOwnText(file) || '';
+        const text = textFor('claude', file) || '';
         if (!text.includes('failIfUnavailable') || !text.includes(LOCK_CACHES[0])) return;
       }
       const opened = openSettings(file);
@@ -13244,7 +13265,7 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
       put(file, isEmpty && typeof note.claude.empty === 'string' ? note.claude.empty : withEmptyShapes(settingsText(opened, value), note.claude.shape), note.claude.created, isEmpty, opened.text);
     },
     codex: (file) => {
-      const text = readOwnText(file);
+      const text = textFor('codex', file);
       if (text === null) return;
       const own = withoutLockBlocks(text, file);
       put(file, own, note?.codex ? note.codex.created : true, own.trim() === '', text);
@@ -13260,7 +13281,7 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
       out.push(agent);
     } catch (err) {
       if (!(err instanceof LeaveAlone) && !err.code) throw err;
-      left.push({ agent, reason: err.reason ? err.message : `${file} could not be changed (${err.code || err.message})`, ...(err.lost ? { lost: true } : {}) });
+      left.push({ agent, reason: err.reason ? err.message : `${file} could not be changed (${err.code || err.message})`, ...(err.lost ? { lost: true } : {}), ...(err.isUnread && !note?.agents.includes(agent) ? { isUnread: true } : {}) });
     }
   }
   // The note keeps every agent whose lock is still in: one that was not named, and one whose file could not be changed.

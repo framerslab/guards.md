@@ -1151,6 +1151,31 @@ group(() => {
     p.rules().includes('Edit(./later.example/**)') && p.cli('sync', '--check').exit === 0, sync.out);
 });
 
+group(() => {
+  // uninstall gives only reasons that it knows to be true.
+  for (const [rel, kind] of [[claude, 'folder'], ['AGENTS.md', 'folder'], ['.claude', 'file']]) {
+    const p = place(`uninstall beside a ${kind} called ${rel}`);
+    if (kind === 'folder') p.mkdir(rel);
+    else p.put(rel, 'x\n');
+    const r = p.cli('uninstall');
+    is('there is nothing of ours, and no check or lock is spoken of', r.exit === 0 && /^Nothing of ours in /.test(r.out) && !/still starts|lock/i.test(r.out), r.out);
+  }
+  const p = place('uninstall with a comment in settings that are not ours');
+  p.put(claude, '{\n  // team\n  "model": "opus"\n}\n');
+  is('settings without a line of ours are not called dirty', /^Nothing of ours in /.test(p.cli('uninstall').out));
+  if (process.platform === 'win32' || process.getuid() === 0) return;
+  for (const [rel, keeps] of [[claude, true], ['AGENTS.md', false], ['.claude/settings.local.json', false]]) {
+    const q = place(`uninstall with ${rel} that cannot be read`);
+    q.put(rel, rel.endsWith('.json') ? '{}\n' : '# Team\n');
+    fs.chmodSync(q.file(rel), 0);
+    q.cli('init', '--agent', 'codex');
+    const r = q.cli('uninstall');
+    fs.chmodSync(q.file(rel), 0o644);
+    is('it says that the file could not be read, and no more than that', r.exit === 1 && r.out.includes(rel) && /(?:could|can)not be read \(EACCES\)|could not be read \(EACCES\)/.test(r.out) && !/still starts the check|stays in place/.test(r.out), r.out);
+    is('the check stays only where the file may start it', q.has(hook) === keeps && (!keeps || /may still start the check/.test(r.out)), r.out);
+  }
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} checks right`);
 process.exitCode = wrong ? 1 : 0;

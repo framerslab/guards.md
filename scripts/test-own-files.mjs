@@ -896,11 +896,12 @@ group(() => {
 group(() => {
   const p = place('Cursor, set up by 1.3.2');
   const line = 'node .guards/deny-paths-hook.mjs --agent cursor --event pre';
+  const isNew = (command) => command.startsWith('node -e "') && command.endsWith(`" ${line.slice('node '.length)}`);
   const old = Object.fromEntries(['beforeReadFile', 'beforeFileEdit', 'beforeShellExecution', 'beforeMCPExecution'].map((event) => [event, [{ command: line }]]));
   p.put(cursor, pretty({ version: 1, hooks: { ...old, beforeFileEdit: [{ command: line }, { command: './mine.sh' }] } }));
   p.cli('init', '--agent', 'cursor');
   const now = p.json(cursor).hooks;
-  is('each event Cursor has asks the check, and a check that cannot run refuses', ['preToolUse', 'beforeReadFile', 'beforeShellExecution', 'beforeMCPExecution'].every((event) => now[event]?.length === 1 && now[event][0].command === line && now[event][0].failClosed === true), p.text(cursor));
+  is('each event Cursor has asks the check, and a check that cannot run refuses', ['preToolUse', 'beforeReadFile', 'beforeShellExecution', 'beforeMCPExecution'].every((event) => now[event]?.length === 1 && isNew(now[event][0].command) && now[event][0].failClosed === true), p.text(cursor));
   is('only the user\'s own entry is left under the event Cursor does not have', JSON.stringify(now.beforeFileEdit) === '[{"command":"./mine.sh"}]', p.text(cursor));
   p.cli('uninstall');
   is('uninstall leaves the user\'s own entry', JSON.stringify(p.json(cursor)) === '{"version":1,"hooks":{"beforeFileEdit":[{"command":"./mine.sh"}]}}', p.text(cursor));

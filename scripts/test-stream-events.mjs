@@ -425,6 +425,46 @@ test('A private key is taken out in every form it is written in, also without it
   ]) sameInPieces(text, expected);
 });
 
+test('A private key is taken out behind tags, colours, code and what a log puts in front of each line', () => {
+  const lines = (count) => `${FIRST}\n${keyText(count)}\n${LAST}`.split('\n');
+  const time = '2026-12-31T10:00:00.000Z';
+  const forms = {
+    spans: (key) => `<pre>${key.map((line) => `<span>${line}</span>`).join('\n')}</pre>`,
+    paragraphs: (key) => key.map((line) => `<p>${line}</p>`).join('\n'),
+    cells: (key) => key.map((line, i) => `<tr><td class="blob-num" data-line-number="${i + 1}"></td><td class="blob-code"><span class="string">${line}</span></td></tr>`).join('\n'),
+    colours: (key) => key.map((line) => `\x1b[32m${line}\x1b[0m`).join('\n'),
+    numbers: (key) => key.map((line, i) => `\x1b[38;5;238m   ${i + 1}\x1b[0m   \x1b[38;5;231m${line}\x1b[0m`).join('\n'),
+    log: (key) => key.map((line) => JSON.stringify({ level: 'info', ts: time, msg: line })).join('\n'),
+    'long log': (key) => key.map((line) => `${time} app-deployment-7d9f8c6b5-x2x4z container=api level=info logger=com.example.config msg=${line}`).join('\n'),
+    'a call for each line': (key) => key.map((line) => `sb.AppendLine("${line}");`).join('\n'),
+    'a sum': (key) => key.map((line) => `s += "${line}";`).join('\n'),
+    sql: (key) => key.map((line) => `'${line}' || chr(10) ||`).join('\n'),
+    entities: (key) => key.join('&#10;'),
+    semicolons: (key) => key.join(';'),
+    'short lines': (key) => [key[0], ...key.slice(1, -1).join('').match(/.{1,10}/g), key.at(-1)].join('\n'),
+    'JSON in JSON': (key) => JSON.stringify(JSON.stringify({ key: [key[0], 'Proc-Type: 4,ENCRYPTED', 'DEK-Info: AES-128-CBC,00', '', ...key.slice(1)].join('\n') })),
+    'found by grep': (key) => [key[0], 'Proc-Type: 4,ENCRYPTED', 'DEK-Info: AES-128-CBC,00', '', ...key.slice(1)].map((line, i) => `${i + 1}:${line}`).join('\n'),
+  };
+  for (const [name, form] of Object.entries(forms)) {
+    const text = `a ${form(lines(name === 'spans' ? 30 : 4))} b`;
+    const clean = `${text.slice(0, text.indexOf(FIRST))}[PEM_PRIVATE_KEY_REDACTED]${text.slice(text.indexOf(LAST) + LAST.length)}`;
+    assert.equal(redactOnePass(text), clean, name);
+    sameInPieces(text, clean);
+  }
+});
+test('Other long text near a mention of the first line is no private key', () => {
+  const rest = `Then run step two: npm start. ${'Here is the rest of the long answer. '.repeat(60)}`;
+  const line = 'MIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJ';
+  for (const text of [
+    `The file holds "${FIRST}", the other one:\n-----BEGIN CERTIFICATE-----\n${line}\n${line}\n-----END CERTIFICATE-----\n${rest}`,
+    `"${FIRST}"\nssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC7vbqajDw4oaf3dE4kSqRSZ8fFqM2BZ3dXkL9mPqRsTuVwXyZ ann\n${rest}`,
+    `"${FIRST}"\n<script integrity="sha512-v2+R0p4HqL9mX7tW3kY8nF1cZ6bJ5dE0gA4sV9uP2wQ8rK3jM7xT1yC5vN6hB4lD9fG2sA8kW1pQ3rT5uV7xYz=="></script>${rest}`,
+    `Error: expected ${FIRST}\n${'    at parse (/Users/ann/Projects/MyApp2/src/features/signIn/tokens.ts:12:3)\n'.repeat(4)}${rest}`,
+    `if (!key.startsWith('${FIRST}') || !key.endsWith('${LAST}')) throw new Error('no key');\n${rest}`,
+  ]) sameInPieces(text, text);
+  sameInPieces(`Sign with the key (${FIRST}) and you get ${signInToken(100)}. ${rest}`, `Sign with the key (${FIRST}) and you get [JWT_BEARER_REDACTED] ${rest}`);
+});
+
 test('Responses: every event that repeats the text is looked through, also when the answer was cut off or failed', async () => {
   const text = cut.join('');
   const response = { status: 'x', instructions: `say ${whole}`, output: [{ type: 'message', content: [{ type: 'output_text', text }] }] };

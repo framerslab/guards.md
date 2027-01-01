@@ -338,8 +338,56 @@ const PEM_FOLLOWS = `(?:${PEM_GAP}(?:[A-Za-z0-9+/]{40}|(?=[A-Za-z/]{0,23}[0-9+])
   + `|[ \\t]*${PEM_BREAK}(?:${PEM_GAP}(?:(?:[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+|Comment|Subject|Version):|(?:[A-Za-z0-9+/]{16,}|(?=[A-Za-z]*[0-9+/])[A-Za-z0-9+/]{8,})={0,2}(?=[\\s\\\\"'\`,%<-]|$))`
   + `|[^]{0,80}?(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40}|[^]{0,512}?-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----))`;
 
+const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
+const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
+const PEM_FOLLOWS_RE = new RegExp(PEM_FOLLOWS, 'y');
+const PEM_BREAK_RE = new RegExp(PEM_BREAK);
+// Between the first line and the key text there can be more: tags, colours, code, or what a log puts in front of each line. So this many characters
+// are searched for key text. Where a sentence goes on behind the first line, fewer do, and a stream is not held up for long.
+const PEM_REACH = 1536;
+const PEM_REACH_IN_SENTENCE = 400;
+const PEM_SENTENCE_RE = /["'`)\]]{0,3}[.,]?[ \t]{1,4}[A-Za-z]{1,20}(?![A-Za-z0-9+/])/y;
+// Key text has small letters, capitals and digits. The body of a public key starts with AAAA, and a path has more than three /.
+const keyText = (length) => `(?<![A-Za-z0-9+/])(?!AAAA(?:[BC]3Nz|E2Vj))(?!(?:[A-Za-z0-9+]*/){4})(?=[a-z0-9+/]*[A-Z])(?=[A-Z0-9+/]*[a-z])(?=[A-Za-z/]*[0-9+])[A-Za-z0-9+/]{${length}}`;
+const KEY_BEFORE_LAST_LINE_RE = new RegExp(`${keyText(24)}|[A-Za-z0-9+/]{40}`);
+const KEY_LINE_RE = new RegExp(keyText(60));
+const KEY_PART_RE = new RegExp(`${keyText(32)}[A-Za-z0-9+/]*`, 'g');
+const OTHER_LONG_TEXT_RE = /(?<![\w-])eyJ[\w.-]*|\bsha(?:256|384|512)-[A-Za-z0-9+/=]*/g;
+
+/** Whether a key goes on behind its first line. null: too little text has come to tell. */
+function keyFollows(text, after) {
+  PEM_FOLLOWS_RE.lastIndex = after;
+  if (PEM_FOLLOWS_RE.test(text)) return true;
+  PEM_SENTENCE_RE.lastIndex = after;
+  const isSentence = PEM_SENTENCE_RE.test(text);
+  const reach = isSentence ? PEM_REACH_IN_SENTENCE : PEM_REACH;
+  let near = text.slice(after, after + reach);
+  const other = near.search(/-----BEGIN /); // a certificate, or the next key
+  if (other >= 0) near = near.slice(0, other);
+  const last = near.search(PEM_END_RE);
+  const body = (last >= 0 ? near.slice(0, last) : near).replace(OTHER_LONG_TEXT_RE, ' ');
+  if (last >= 0 && KEY_BEFORE_LAST_LINE_RE.test(body)) return true;
+  if (KEY_LINE_RE.test(body)) return true;
+  if (!isSentence) {
+    if ((body.match(KEY_PART_RE) || []).length >= 3) return true;
+    // A key that was broken into short lines.
+    const lines = body.split(PEM_BREAK_RE).slice(1, -1).map((line) => line.replace(/^[\s"'`+>|#*,\\/-]+|[\s"'`+,\\]+$/g, '')).filter(Boolean).slice(0, 4);
+    if (lines.length === 4 && lines.every((line) => /^[A-Za-z0-9+/]{8,}$/.test(line)) && /\d/.test(lines.join('')) && /[a-z][A-Z]/.test(lines.join(''))) return true;
+  }
+  return last < 0 && other < 0 && text.length - after < reach ? null : false;
+}
+
+// The whole key, from its first line to its last or to the end of the text.
+function pemSpan(match, text) {
+  const after = match.index + match[0].length;
+  if (!keyFollows(text, after)) return null;
+  const last = PEM_END_RE.exec(text.slice(after));
+  const end = last ? after + last.index + last[0].length : text.length;
+  return { start: match.index, end, value: text.slice(match.index, end), next: end };
+}
+
 const RULES = [
-  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: new RegExp(`-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----(?=${PEM_FOLLOWS})[^]*?(?:-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----|$)`, 'g') },
+  { category: 'PEM_PRIVATE_KEY', isSecret: true, stage: 'pre', re: new RegExp(PEM_BEGIN_RE), extractPassword: pemSpan },
   { category: 'ANTHROPIC_KEY', isSecret: true, stage: 'pre', re: /\bsk-ant-(?:api\d{2}|admin\d{2}|oat\d{2}|sid\d{2})-[A-Za-z0-9_-]{24,160}\b/g },
   { category: 'OPENAI_KEY', isSecret: true, stage: 'pre', re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,200}\b|\bsk-[A-Za-z0-9]{40,64}\b/g, validate: (m) => !SYNTHETIC_PLACEHOLDER_RE.test(m) },
   { category: 'GITHUB_PAT', isSecret: true, stage: 'pre', re: /\b(?:gh[pousr]_[A-Za-z0-9]{30,80}|github_pat_[A-Za-z0-9_]{30,120})\b/g },
@@ -766,6 +814,7 @@ function scanTextInternal(text, opts = {}) {
           start = extracted.start;
           end = extracted.end;
           value = extracted.value;
+          if (extracted.next) re.lastIndex = extracted.next;
         } else if (rule.category === 'IBAN') {
           const ibanEnd = extractValidIbanEnd(text, start);
           if (ibanEnd === null) continue;
@@ -963,8 +1012,6 @@ const STREAM_LEFT_CONTEXT_CHARS = 96;
 const STREAM_MAX_TOKEN_CHARS = 2048;
 const STREAM_MAX_BLOCK_CHARS = 4096;
 const PEM_END_TAIL_CHARS = 64;
-const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]{0,24}PRIVATE KEY-----/g;
-const PEM_END_RE = /-----END [A-Z0-9 ]{0,24}PRIVATE KEY-----/;
 const DRAIN_CUSTOM_IDENT_RE = /^[A-Za-z0-9_.-]+/;
 const DRAIN_JWT_TOKEN_RE = /^[A-Za-z0-9_-]+/;
 const DRAIN_BEARER_RE = /^[A-Za-z0-9._~+/=-]+/;
@@ -1023,9 +1070,6 @@ const MULTI_PART_ANCHORS = [
   /(?<=[ \t])-p(?:"[^"\r\n]{0,128}|'[^'\r\n]{0,128})$/,
 ];
 
-const PEM_FOLLOWS_RE = new RegExp(PEM_FOLLOWS, 'y');
-const PEM_BREAK_RE = new RegExp(`[ \\t]*${PEM_BREAK}`, 'y');
-
 // Once a block starts, another header inside it is just part of the block. A first line counts as open, too, until enough text
 // has come to see whether a key follows. Gives its place, and whether it is a key for sure.
 function findOpenPem(text, from) {
@@ -1033,12 +1077,9 @@ function findOpenPem(text, from) {
   let begin;
   while ((begin = PEM_BEGIN_RE.exec(text))) {
     const after = PEM_BEGIN_RE.lastIndex;
-    PEM_FOLLOWS_RE.lastIndex = after;
-    PEM_BREAK_RE.lastIndex = after;
-    if (!PEM_FOLLOWS_RE.test(text)) {
-      if (text.length - after < (PEM_BREAK_RE.test(text) ? 640 : 200)) return [begin.index, false];
-      continue;
-    }
+    const isKey = keyFollows(text, after);
+    if (isKey === null) return [begin.index, false];
+    if (!isKey) continue;
     const end = PEM_END_RE.exec(text.slice(PEM_BEGIN_RE.lastIndex));
     if (!end) return [begin.index, true];
     PEM_BEGIN_RE.lastIndex += end.index + end[0].length;

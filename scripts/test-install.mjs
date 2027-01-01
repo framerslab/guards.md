@@ -181,7 +181,7 @@ await group(async () => {
   }
   fs.renameSync(path.join(p.dir, '.guards/deny-paths-hook.mjs'), path.join(p.dir, '.guards/away.mjs'));
   const gone = ask(line('.claude/settings.json'), { PATH: process.env.PATH });
-  is('without the hook file it fails as well, and names the file', gone.exit !== 0 && /Cannot find module '[^']*\.guards\/deny-paths-hook\.mjs'/.test(gone.said), `${gone.exit} ${gone.said}`);
+  is('without the hook file it refuses as well, and says in one line what is missing', gone.exit === 2 && /^GUARDS\.md: no \.guards in this branch\.[^\n]*\n$/.test(gone.said), `${gone.exit} ${gone.said}`);
 });
 
 await group(async () => {
@@ -197,7 +197,7 @@ await group(async () => {
   p.cli(p.dir, 'sync');
   const kept = (file) => p.has(file) && JSON.stringify(p.json(file)).includes('audit-log.sh');
   is('sync keeps a hook of the user that shares our group', kept('.claude/settings.json') && kept('.codex/hooks.json'));
-  is('and ours is there once', JSON.stringify(p.json('.claude/settings.json').hooks).split('deny-paths-hook.mjs').length === 2);
+  is('and ours is there once', p.json('.claude/settings.json').hooks.PreToolUse.flatMap((g) => g.hooks).filter((h) => h.command.includes('.guards/deny-paths-hook.mjs')).length === 1);
   p.cli(p.dir, 'uninstall');
   is('uninstall keeps it too, and the file with it', kept('.claude/settings.json') && kept('.codex/hooks.json') && !JSON.stringify(p.json('.claude/settings.json')).includes('deny-paths-hook'));
 });

@@ -6913,7 +6913,7 @@ const AGENT_FILES = {
 // error, git switch too. It starts the copy the check keeps in the git folder (keepCheckInGit). Only then git is asked, for where that folder is.
 const CLAUDE_START = "const d=process.env.CLAUDE_PROJECT_DIR||'.',i=p=>import(url.pathToFileURL(path.resolve(d,p)));guardsCopy=1;"
   + `i('${HOOK_FILE}').catch(()=>i((''+child_process.execSync('git rev-parse --git-common-dir',{cwd:d,stdio:'pipe'})).trim()+'/guards/deny-paths-hook.mjs'))`
-  + ".catch(()=>{console.error('GUARDS.md: this branch has no check. In a terminal, git switch to one that has it, or npx guards-md init --hooks');process.exitCode=2})";
+  + ".catch(()=>{console.error('GUARDS.md: no .guards in this branch. In a terminal, git switch to one that has it, or npx guards-md init --hooks');process.exitCode=2})";
 const CLAUDE_COMMAND = `node -e "${CLAUDE_START}"`;
 // Codex starts hooks from where it was started itself, so the file is found from the top of the repository.
 const codexCommand = (below) => `node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below ? `${below.replace(/[\\"$`]/g, '\\$&')}/` : ''}${HOOK_FILE}" --agent codex --event pre`;

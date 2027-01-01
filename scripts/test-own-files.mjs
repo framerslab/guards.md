@@ -97,7 +97,7 @@ function files(p, folder = '.') {
 }
 const policy = (patterns, mode = 'enforce', boundary = 'block_secrets') =>
   `---\nguards_spec: "1.0"\nmode: ${mode}\nboundaries:\n  tool_call: "${boundary}"\npii_redaction:\n  deny_paths:\n${patterns.map((s) => '    - "' + s + '"').join('\n')}\n---\n\n# Team rules\n`;
-const claudeLine = `node -e "const d=process.env.CLAUDE_PROJECT_DIR||'.',i=p=>import(url.pathToFileURL(path.resolve(d,p)));guardsCopy=1;i('.guards/deny-paths-hook.mjs').catch(()=>i((''+child_process.execSync('git rev-parse --git-common-dir',{cwd:d,stdio:'pipe'})).trim()+'/guards/deny-paths-hook.mjs')).catch(()=>{console.error('GUARDS.md: this branch has no check. In a terminal, git switch to one that has it, or npx guards-md init --hooks');process.exitCode=2})"`;
+const claudeLine = `node -e "const d=process.env.CLAUDE_PROJECT_DIR||'.',i=p=>import(url.pathToFileURL(path.resolve(d,p)));guardsCopy=1;i('.guards/deny-paths-hook.mjs').catch(()=>i((''+child_process.execSync('git rev-parse --git-common-dir',{cwd:d,stdio:'pipe'})).trim()+'/guards/deny-paths-hook.mjs')).catch(()=>{console.error('GUARDS.md: no .guards in this branch. In a terminal, git switch to one that has it, or npx guards-md init --hooks');process.exitCode=2})"`;
 const lineOf138 = `node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/.guards/deny-paths-hook.mjs'))"`;
 const codexLine = (below = '') => `node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below}.guards/deny-paths-hook.mjs" --agent codex --event pre`;
 const oldClaude = 'node "${CLAUDE_PROJECT_DIR:-.}/.guards/deny-paths-hook.mjs" --agent claude --event pre';

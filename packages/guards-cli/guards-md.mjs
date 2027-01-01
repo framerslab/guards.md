@@ -36,10 +36,14 @@ import {
   parseGuardsFile,
   parseSubfolderPolicy,
   policyToScanOptions,
+  redactFieldName,
+  redactHits,
   redactOnePass,
   renderDenyPaths,
   subfolderDenyPaths,
   scanDeterministic,
+  scanNamedText,
+  setField,
   stripAnsiSgr,
   unescapeGitDiffPath,
   unionStrings,
@@ -10626,22 +10630,25 @@ function extractMcpPathCandidates(args) {
   return Array.from(new Set(out));
 }
 
-function scrubMcpValue(val, scanOpts, stats, shouldRedact) {
+function scrubMcpValue(val, scanOpts, stats, shouldRedact, name = '') {
   if (val === null || val === undefined) return val;
-  if (typeof val === 'string') {
-    const hits = scanDeterministic(val, scanOpts);
-    if (hits.length === 0) return val;
+  const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
     stats.hitCount += hits.length;
-    return shouldRedact ? redactOnePass(val, scanOpts) : val;
+  };
+  if (typeof val === 'string') {
+    const hits = scanNamedText(name, val, scanOpts);
+    if (hits.length === 0) return val;
+    found(hits);
+    return shouldRedact ? redactHits(val, hits, scanOpts) : val;
   }
   if (Array.isArray(val)) {
-    return val.map((item) => scrubMcpValue(item, scanOpts, stats, shouldRedact));
+    return val.map((item) => scrubMcpValue(item, scanOpts, stats, shouldRedact, name));
   }
   if (typeof val === 'object') {
     const next = {};
     for (const [k, v] of Object.entries(val)) {
-      next[k] = scrubMcpValue(v, scanOpts, stats, shouldRedact);
+      setField(next, redactFieldName(k, scanOpts, found, shouldRedact), scrubMcpValue(v, scanOpts, stats, shouldRedact, k));
     }
     return next;
   }

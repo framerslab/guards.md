@@ -298,3 +298,63 @@ test('A long value after Bearer is taken out to its end, and what only looks lik
   }
   assert.equal(redactOnePass(half), half);
 });
+
+// Made-up secrets that only the name of their field gives away.
+const named = {
+  password: ['correct-horse-9xyz', 'PASSWORD'],
+  db_password: ['it"s-a-long-0ne', 'PASSWORD'],
+  userPassword: [`two 'quotes' and "more" 7`, 'PASSWORD'],
+  SecretAccessKey: [`wJalr${'XUtnFEMI/K7MDENG/bPxRfiCYzzzzzzKEY'}`, 'AWS_KEY'],
+  API_KEY: ['abcd1234abcd1234', 'ENV_SECRET_ASSIGNMENT'],
+  client_secret: ['"abcd1234abcd1234"', 'ENV_SECRET_ASSIGNMENT'],
+};
+test('A password or key in an object is taken out, as it is in the same data as text', async () => {
+  const given = Object.fromEntries(Object.entries(named).map(([name, [value]]) => [name, value]));
+  const clean = (value) => { for (const [secret] of Object.values(named)) assert.ok(!JSON.stringify(value).includes(JSON.stringify(secret.replace(/^"|"$/g, '')).slice(1, -1)), JSON.stringify(value)); };
+  const guard = createGuardPipeline();
+  for (const output of [given, { rows: [{ deep: given }] }, { password: [named.password[0]] }]) {
+    const result = guard.guardToolOutput({ output });
+    assert.equal(result.decision, 'redact');
+    clean(result.output);
+  }
+  const all = guard.guardToolOutput({ output: given });
+  for (const [name, [, category]] of Object.entries(named)) assert.match(all.output[name], new RegExp(`\\[${category}_REDACTED\\]`), name);
+  for (const [name, value] of Object.entries(given)) assert.equal(guard.guardToolCall({ toolName: 'log_in', args: { [name]: value } }).decision, 'block', name);
+  clean((await guard.guardMemoryWrite({ record: given })).record);
+  const seen = [];
+  const answer = await guard.guardFetch(async (_url, init) => {
+    seen.push(init.body);
+    return new Response(JSON.stringify({ output: [{ arguments: given }] }), { headers: { 'content-type': 'application/json' } });
+  })('https://example.com/v1', { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', content: [{ input: given }] }] }) });
+  clean(JSON.parse(seen[0]));
+  clean(await answer.json());
+});
+
+test('A key used as the name of a field is taken out, and no value is lost', () => {
+  const key = (end) => `ghp_${'a1B2c3D4'.repeat(4)}${end}xyz`;
+  const { output } = createGuardPipeline().guardToolOutput({ output: { [key('a')]: 1, [key('b')]: 2, other: 3 } });
+  assert.deepEqual(output, { '[GITHUB_PAT_REDACTED]': 1, '[GITHUB_PAT_REDACTED]_2': 2, other: 3 });
+});
+
+test('Ordinary fields stay as they are, and the settings count for named values as well', () => {
+  const guard = createGuardPipeline();
+  for (const ordinary of [
+    { password: '' }, { password: '********' }, { password: 'string' }, { password: null }, { password: '<your password>' }, { password: '${DB_PASSWORD}' },
+    { password: 'must be at least 8 characters' }, { password: 'Enter your password' }, { password: '[PASSWORD_REDACTED]' }, { password: { type: 'string', minLength: 8 } },
+    { type: 'password' }, { name: 'password', value: 'on' }, { token_count: 12 }, { max_tokens: 1000, prompt_tokens: 3 }, { required: ['password', 'api_key'] },
+    { apiKey: 'OPENAI_API_KEY' }, { apiKey: '${OPENAI_API_KEY}' }, { API_KEY: '{{ vault.api_key }}' }, { privateKey: '/home/ann/.ssh/id_ed25519' }, { privateKey: '~/.ssh/deploy' },
+    { PRIVATE_KEY: 'C:\\keys\\deploy.key' }, { key: 'Enter' }, { primaryKey: 'customer_identifier' }, { monkey: 'a long tail and a banana' }, { keyword: 'guard rails for agents' },
+    { path: 'src/index.ts', limit: 40 }, { command: 'npm test -- --watch=false' }, { old_string: 'const a = 1;', new_string: 'const a = 2;' }, { url: 'https://example.com/docs?page=2' },
+    { pattern: 'password|token', path: 'src' }, { title: 'Reset the password', body: 'The link is valid for an hour.' }, { selector: '#password', text: 'Sign in' },
+  ]) {
+    assert.deepEqual(guard.guardToolOutput({ output: ordinary }).output, ordinary);
+    assert.equal(guard.guardToolOutput({ output: ordinary }).decision, 'allow', JSON.stringify(ordinary));
+    assert.equal(guard.guardToolCall({ toolName: 'some_tool', args: ordinary }).decision, 'allow', JSON.stringify(ordinary));
+  }
+  const given = { password: named.password[0] };
+  const policy = (lines) => createGuardPipeline({ policy: `---\nguards_spec: "1.0"\n${lines}---\n` });
+  assert.equal(policy('pii_redaction:\n  allowlist:\n    - correct-horse-9xyz\n').guardToolOutput({ output: given }).decision, 'allow');
+  assert.equal(policy('pii_redaction:\n  enabled: false\n').guardToolOutput({ output: given }).decision, 'allow');
+  const dry = policy('mode: dry-run\n').guardToolOutput({ output: given });
+  assert.deepEqual([dry.decision, dry.output], ['flag', given]);
+});

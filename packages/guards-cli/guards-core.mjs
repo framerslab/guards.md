@@ -1578,6 +1578,11 @@ export function scanDeterministic(text, opts = {}) {
     }
   }
 
+  return withoutOverlaps(hits);
+}
+
+// Of two that overlap the secret stays, then the longer one.
+function withoutOverlaps(hits) {
   hits.sort((a, b) => Number(b.isSecret) - Number(a.isSecret) || b.end - b.start - (a.end - a.start) || a.start - b.start);
   const kept = [];
   for (let i = 0; i < hits.length; i += 1) {
@@ -1586,6 +1591,52 @@ export function scanDeterministic(text, opts = {}) {
   }
   kept.sort((a, b) => a.start - b.start);
   return kept;
+}
+
+// In an object the name that makes a value a secret stands apart from it: { password: '...' }. So a text under such a name is also read as
+// name="value", and what is found inside the value counts. A list passes on the name it stands under.
+const SECRET_FIELD_RE = /pass(?:word|wd|phrase)|pwd|key|token|secret|twilio/i;
+const PASSWORD_FIELD_RE = /pass(?:word|wd|phrase)|pwd/i;
+
+// What stands under such a name and is no secret: a placeholder, a sentence about it, the name of a variable or a path to the file.
+function saysNoSecret(name, value) {
+  if (value.length < 8 || (value.length <= 256 && !isValidPasswordValue(value, true, false, true))) return true;
+  if (/\S\s+\S+\s+\S/.test(value) && /\b(?:is|are|be|must|should|your|enter|please|invalid|required|too|at least)\b/i.test(value)) return true;
+  if (PASSWORD_FIELD_RE.test(name)) return false;
+  return /^[A-Z]+(?:_[A-Z]+)+(?:_\d{1,2})?$|^(?:~|\.{1,2})?[\\/][a-z]+[\\/]|^~[\\/]|^[A-Za-z]:[\\/]/.test(value);
+}
+
+/** Like scanDeterministic, for a text that stands in an object under a name. */
+export function scanNamedText(name, text, opts = {}) {
+  const hits = scanDeterministic(text, opts);
+  if (!text || typeof name !== 'string' || opts.enabled === false) return hits;
+  if (!SECRET_FIELD_RE.test(name) && !(Array.isArray(opts.customDetectors) && opts.customDetectors.length > 0)) return hits;
+  const value = text.trim().replace(/^(["'`])([^]*)\1$/, '$2');
+  if (saysNoSecret(name, value)) return hits;
+  const lead = text.indexOf(value);
+  const quote = value.includes('"') && !value.includes("'") ? "'" : '"';
+  const before = `${name.slice(-64)}=${quote}`;
+  const named = scanDeterministic(`${before}${quote === '"' ? value.replaceAll('"', "'") : value}${quote}`, { ...opts, onlySecrets: true })
+    .filter((h) => h.start >= before.length && h.end <= before.length + value.length)
+    .map((h) => ({ ...h, start: h.start - before.length + lead, end: h.end - before.length + lead }))
+    .filter((h) => !(Array.isArray(opts.allowlist) && opts.allowlist.includes(text.slice(h.start, h.end))));
+  return named.length === 0 ? hits : withoutOverlaps([...hits, ...named]);
+}
+
+/** The name of a field with the secrets in it taken out. `found` gets every hit. */
+export function redactFieldName(name, opts, found, shouldRedact = true) {
+  if (name.length < 12 && !opts.denylist?.length && !opts.customDetectors?.length) return name;
+  const hits = scanDeterministic(name, { ...opts, onlySecrets: true });
+  if (hits.length === 0) return name;
+  found(hits);
+  return shouldRedact ? redactHits(name, hits, opts) : name;
+}
+
+// Two names can become the same one, and one of the two values would be lost.
+export function setField(object, name, value) {
+  let free = name;
+  for (let n = 2; Object.hasOwn(object, free); n += 1) free = `${name}_${n}`;
+  Object.defineProperty(object, free, { value, writable: true, enumerable: true, configurable: true });
 }
 
 const ANSI_SGR_RE = /\x1b\[[0-9;]*m/g;
@@ -1627,7 +1678,11 @@ export function formatTag(hit, value = '', opts = {}, counts = null) {
 /** Synchronously redact Tier-0 secrets and structured PII in a complete string. */
 export function redactOnePass(text, opts = {}) {
   const normalized = opts.stripAnsi ? stripAnsiSgr(text) : text;
-  const hits = scanDeterministic(normalized, opts);
+  return redactHits(normalized, scanDeterministic(normalized, opts), opts);
+}
+
+/** The text with these hits replaced, as redactOnePass does it with its own. */
+export function redactHits(normalized, hits, opts = {}) {
   if (hits.length === 0) return normalized;
   const counts = Object.create(null);
   let out = '';
@@ -2018,13 +2073,8 @@ export function createGuardTransformStream(options = {}) {
 // SSE Multi-Provider Demultiplexer & Drop-In Guarded Fetch Wrapper
 // ---------------------------------------------------------------------------
 
-function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats) {
-  if (typeof val === 'string') {
-    if (val.length > 4096 && !val.includes('PRIVATE KEY-----') && (/^data:[^;]{1,128};base64,/i.test(val) || /^[A-Za-z0-9+/=\r\n]+$/.test(val))) {
-      return val;
-    }
-    const hits = scanDeterministic(val, scanOpts);
-    if (hits.length === 0) return val;
+function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats, name = '') {
+  const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
     stats.redactionCount += hits.length;
     if (shouldBlock) {
@@ -2034,10 +2084,18 @@ function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats) {
         categories: Array.from(new Set(hits.map((h) => h.category))),
       });
     }
-    return observeOnly ? val : redactOnePass(val, scanOpts);
+  };
+  if (typeof val === 'string') {
+    if (val.length > 4096 && !val.includes('PRIVATE KEY-----') && (/^data:[^;]{1,128};base64,/i.test(val) || /^[A-Za-z0-9+/=\r\n]+$/.test(val))) {
+      return val;
+    }
+    const hits = scanNamedText(name, val, scanOpts);
+    if (hits.length === 0) return val;
+    found(hits);
+    return observeOnly ? val : redactHits(val, hits, scanOpts);
   }
   if (Array.isArray(val)) {
-    return val.map((item) => scrubAssembledValue(item, scanOpts, shouldBlock, observeOnly, stats));
+    return val.map((item) => scrubAssembledValue(item, scanOpts, shouldBlock, observeOnly, stats, name));
   }
   if (val && typeof val === 'object') {
     if (val.type === 'thinking' && typeof val.signature === 'string' && !shouldBlock) return val;
@@ -2047,7 +2105,7 @@ function scrubAssembledValue(val, scanOpts, shouldBlock, observeOnly, stats) {
       if (k === 'id' || k === 'signature' || k === 'thoughtSignature' || k === 'model' || k === 'type' || k === 'role') {
         next[k] = v;
       } else {
-        next[k] = scrubAssembledValue(v, scanOpts, shouldBlock, observeOnly, stats);
+        setField(next, redactFieldName(k, scanOpts, found, !observeOnly), scrubAssembledValue(v, scanOpts, shouldBlock, observeOnly, stats, k));
       }
     }
     return next;
@@ -2539,11 +2597,7 @@ function isLargeBase64Payload(str) {
 
 function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, state) {
   if (node === null || node === undefined) return node;
-  if (typeof node === 'string') {
-    if (parentKey && SKIP_OUTBOUND_KEYS.has(parentKey)) return node;
-    if (isLargeBase64Payload(node)) return node;
-    const hits = scanDeterministic(node, scanOpts);
-    if (hits.length === 0) return node;
+  const found = (hits) => {
     for (const h of hits) state.categories.add(h.category);
     state.hitCount += hits.length;
     if (shouldBlock) {
@@ -2553,9 +2607,15 @@ function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, 
         categories: Array.from(new Set(hits.map((h) => h.category))),
       });
     }
-    if (observeOnly) return node;
-    state.mutated = true;
-    return redactOnePass(node, scanOpts);
+    if (!observeOnly) state.mutated = true;
+  };
+  if (typeof node === 'string') {
+    if (parentKey && SKIP_OUTBOUND_KEYS.has(parentKey)) return node;
+    if (isLargeBase64Payload(node)) return node;
+    const hits = scanNamedText(parentKey, node, scanOpts);
+    if (hits.length === 0) return node;
+    found(hits);
+    return observeOnly ? node : redactHits(node, hits, scanOpts);
   }
   if (Array.isArray(node)) {
     let arrChanged = false;
@@ -2578,8 +2638,9 @@ function scrubOutboundNode(node, parentKey, scanOpts, shouldBlock, observeOnly, 
         nextObj[k] = v;
       } else {
         const scrubbed = scrubOutboundNode(v, k, scanOpts, shouldBlock, observeOnly, state);
-        if (scrubbed !== v) objChanged = true;
-        nextObj[k] = scrubbed;
+        const name = redactFieldName(k, scanOpts, found, !observeOnly);
+        if (scrubbed !== v || name !== k) objChanged = true;
+        setField(nextObj, name, scrubbed);
       }
     }
     return objChanged ? nextObj : node;
@@ -2819,27 +2880,30 @@ function extractCorePatchTargets(rawPatch) {
   return Array.from(new Set(targets));
 }
 
-function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues) {
+function scrubStructuredValue(value, scanOpts, allowedKeys, currentPath, stats, redactValues, name = '') {
   if (value === null || value === undefined) return value;
+  const found = (hits) => {
+    for (const h of hits) stats.categories.add(h.category);
+    stats.hitCount += hits.length;
+  };
   if (typeof value === 'string') {
     const isVaultExempt = Boolean(
       allowedKeys && currentPath && (allowedKeys.has(currentPath) || allowedKeys.has(currentPath.split('.').pop())),
     );
     const effectiveOpts = isVaultExempt ? { ...scanOpts, onlySecrets: true } : scanOpts;
-    const hits = scanDeterministic(value, effectiveOpts);
+    const hits = scanNamedText(name, value, effectiveOpts);
     if (hits.length === 0) return value;
-    for (const h of hits) stats.categories.add(h.category);
-    stats.hitCount += hits.length;
-    return redactValues ? redactOnePass(value, effectiveOpts) : value;
+    found(hits);
+    return redactValues ? redactHits(value, hits, effectiveOpts) : value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubStructuredValue(item, scanOpts, allowedKeys, currentPath, stats, redactValues));
+    return value.map((item) => scrubStructuredValue(item, scanOpts, allowedKeys, currentPath, stats, redactValues, name));
   }
   if (typeof value === 'object') {
     const next = {};
     for (const [k, v] of Object.entries(value)) {
       const subPath = currentPath ? `${currentPath}.${k}` : k;
-      next[k] = scrubStructuredValue(v, scanOpts, allowedKeys, subPath, stats, redactValues);
+      setField(next, redactFieldName(k, scanOpts, found, redactValues), scrubStructuredValue(v, scanOpts, allowedKeys, subPath, stats, redactValues, k));
     }
     return next;
   }

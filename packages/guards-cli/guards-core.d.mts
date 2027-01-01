@@ -288,6 +288,8 @@ export declare function formatTag(
 export declare function matchDenyPath(filePath: string | Uint8Array, patterns: readonly string[]): boolean;
 export declare function scanDeterministic(text: string, opts?: GuardsScanOptions): GuardsScanHit[];
 export declare function redactOnePass(text: string, opts?: GuardsScanOptions): string;
+export declare function scanNamedText(name: string, text: string, opts?: GuardsScanOptions): GuardsScanHit[];
+export declare function redactHits(text: string, hits: GuardsScanHit[], opts?: GuardsScanOptions): string;
 export declare function createStreamProcessor(options?: GuardsScanOptions): {
   push(chunk: string): string;
   flush(): string;

@@ -24,6 +24,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   fs.appendFileSync('got.txt', line + '\\n');
   const m = JSON.parse(line);
   if (m.method === 'talk') process.stdout.write(JSON.stringify([{ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'the key is ${KEY}' }] } }, { jsonrpc: '2.0', method: 'notifications/progress', params: {} }]) + '\\n');
+  else if (m.method === 'say') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: m.params }) + '\\n'); // what the test wants to hear
   else if (Array.isArray(m)) process.stdout.write(JSON.stringify(m.filter((x) => x.id !== undefined).map(answer)) + '\\n');
   else if (m.id !== undefined) process.stdout.write(JSON.stringify(answer(m)) + '\\n');
 });
@@ -78,6 +79,13 @@ const find = (r, id) => r.answers.find((one) => one.id === id);
 {
   const r = await talk('dry-run', [[read(1, '.env')]]);
   is('with mode: dry-run a batch goes through and the log says so', r.got.includes('.env') && r.log.includes('[dry-run]'), JSON.stringify(r));
+}
+{
+  const fields = { password: 'correct-horse-9xyz', API_KEY: 'abcd1234abcd1234', [KEY]: 1, count: 12 };
+  const r = await talk('enforce', [{ jsonrpc: '2.0', id: 1, method: 'say', params: { content: [], structuredContent: fields } }, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'log_in', arguments: fields } }]);
+  const clean = { password: '[PASSWORD_REDACTED]', API_KEY: '[ENV_SECRET_ASSIGNMENT_REDACTED]', '[GITHUB_PAT_REDACTED]': 1, count: 12 };
+  is('a password in a field of an answer is taken out', JSON.stringify(find(r, 1)?.result?.structuredContent) === JSON.stringify(clean), JSON.stringify(r.answers));
+  is('a call with a password in a field is refused', find(r, 2)?.result?.isError === true && !r.got.includes('log_in'), JSON.stringify(r));
 }
 
 console.log(wrong ? `${wrong} wrong` : 'mcp-wrap: single calls, batches and calls without an id are all right');

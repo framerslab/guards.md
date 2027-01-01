@@ -9,14 +9,6 @@
 
 **A simple, open format for AI agent guardrails.** One file in your repository says what an AI agent may read, send and save. A program checks the agent's file, shell and MCP calls against it before they run, so the guardrails are deterministic and still apply in YOLO mode.
 
-| Where | Set it up | What it does |
-| --- | --- | --- |
-| [Coding agents](#install-and-remove) | `npx guards-md init --hooks` | Claude Code, Codex, OpenCode and others: refuses closed files before the agent opens them, also with permission prompts turned off |
-| [MCP servers](#mcp-servers) | `npx mcp-guards wrap-config .mcp.json` | Refuses calls that break a rule, and takes secrets out of what comes back |
-| [Your own app](#in-your-own-app) | `npm install guards-sdk` | Takes keys, passwords and personal data out of prompts and answers, also while an answer is being written |
-
-For a coding agent, start here:
-
 ```bash
 npx guards-md init --hooks
 ```
@@ -28,6 +20,8 @@ $ cat .env
 GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 ```
 
+**In Codex one step is left to you:** start `codex` in the folder, trust the project, and approve the check in `/hooks`. Until then Codex skips it.
+
 The check reads what the agent asks for: a file by its name, a folder with the file in it (`grep -r KEY .`), a one-line program, the agent's own file tool. A script that the agent writes to a file and then runs gets past it. In Claude Code and Codex a second command closes that gap, with the sandbox both of them already have:
 
 ```bash
@@ -37,6 +31,13 @@ npx guards-md lock
 Of [85 ways to print a closed file](#close-the-files-to-scripts-too), 83 to 85 work in these two agents with nothing installed, 11 with the first command, and none with both. For the lock, start Codex with `codex -a never` in place of `--yolo`: it asks nothing either, and `--yolo` would switch its sandbox off.
 
 **Or a container?** If your agent can do its work in a container that has no secrets in it, use that. What isn't in there can't be read. This is for the repository you work in every day, with the `.env` it needs to run. If nobody is watching the agent, use a container in any case, and this in it, because your project and its `.env` usually sit in the container too.
+
+The same file is used in two other places:
+
+- **[MCP servers](#mcp-servers):** `npx mcp-guards wrap-config .mcp.json` puts a small program in front of each MCP server on your machine. It refuses a call that gives a closed file as a path, and takes secrets out of what comes back.
+- **[Your own app](#in-your-own-app):** `npm install guards-sdk` takes keys, passwords and personal data out of prompts and answers, also while an answer is being written.
+
+More about it:
 
 - **What it writes, and how to take it out again:** [Install and remove](#install-and-remove)
 - **Which agents we start for real, and what each one needs:** [Running with prompts off](#running-with-prompts-off)
@@ -48,7 +49,7 @@ Of [85 ways to print a closed file](#close-the-files-to-scripts-too), 83 to 85 w
 
 ## Install and remove
 
-`npx guards-md init --hooks` asks nothing and writes nine files:
+`npx guards-md init --hooks` asks nothing. For Claude Code, Codex and OpenCode it writes the nine files below. Each other agent it finds on your computer adds one or two, such as `.cursor/hooks.json` and `.cursorignore`.
 
 | File | What it is |
 | --- | --- |
@@ -216,7 +217,7 @@ npx mcp-guards wrap-config .mcp.json --off       # each server starts as before
 
 ## In your own app
 
-If your app shows a model's answer while it is being written, a key can arrive in two halves, and a filter that looks at one piece at a time misses it. The library holds back the last 256 characters until it is sure that no secret starts in them.
+If your app shows a model's answer while it is being written, a secret or piece of personal data can span two or more streamed chunks, and a filter that checks one piece at a time misses it. The library holds back the last 256 characters until it is sure that no secret starts in them.
 
 ```bash
 npm install guards-sdk

@@ -368,7 +368,7 @@ boundaries:
           <div><dt>A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.</dt><dd>The command names no closed file, so the check has nothing to refuse. The lock stops all three.</dd></div>
           <div><dt><code class="nb">git add .</code> when <code>.gitignore</code> does not list the file.</dt><dd>List it there, or set up with <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--git</span></code>, which also refuses the commit.</dd></div>
           <div><dt>Secrets that are already in environment variables, shell history or logs.</dt><dd>Keep them out of the shell that starts the agent.</dd></div>
-          <div><dt>Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.</dt><dd>If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps its <code>.env</code> closed there too.</dd></div>
+          <div><dt>Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.</dt><dd>If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps <code>.env</code>, private keys and other <code>deny_paths</code> files closed there too.</dd></div>
         </dl>
       </div>
     </section>

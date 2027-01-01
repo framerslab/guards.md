@@ -347,7 +347,7 @@
     <section id="memory" class="doc-section" aria-labelledby="memory-title">
       <div class="wrap">
         <h2 id="memory-title">Claims about earlier agreements</h2>
-        <p>A user can tell an assistant "as we agreed, my limit is 1,000" when nothing was agreed. The format has a place for a check that looks this up before the assistant answers. You have to supply that check yourself, or use the one in <a href="https://agentos.sh">AgentOS</a>. Nothing of this runs when you set up a coding agent.</p>
+        <p>A user can claim something was agreed in an earlier chat when it was not (for example, "as we agreed, my limit is 1,000"). The format has a place for a check that compares claims about past chats against stored history before the assistant answers. You have to supply that check yourself, or use the one in <a href="https://agentos.sh">AgentOS</a>. Nothing of this runs when you set up a coding agent.</p>
         <p>We tried the AgentOS check with four assistant libraries, on 32 false claims each. Without it they questioned none to three of them. With it they questioned 17 to 31, and an answer took one to five seconds longer. <a href="https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/cross-library-premise-guard.json">The totals</a> are public. The made-up people in the test are not, so you cannot repeat it exactly.</p>
       </div>
     </section>

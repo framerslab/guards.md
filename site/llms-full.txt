@@ -128,7 +128,7 @@ The commands were written for version 1.3.2, which let 13 of them through. We ha
 - A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.: The command names no closed file, so the check has nothing to refuse. The lock stops all three.
 - `git add .` when `.gitignore` does not list the file.: List it there, or set up with `npx guards-md init --hooks --git`, which also refuses the commit.
 - Secrets that are already in environment variables, shell history or logs.: Keep them out of the shell that starts the agent.
-- Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.: If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps its `.env` closed there too.
+- Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.: If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps `.env`, private keys and other `deny_paths` files closed there too.
 
 ### Where it works
 
@@ -1367,7 +1367,7 @@ A filter that looks at one piece at a time finds none of the 17. The price is a 
 
 ### Claims about earlier agreements
 
-A user can tell an assistant "as we agreed, my limit is 1,000" when nothing was agreed. The format has a place for a check that looks this up before the assistant answers. You have to supply that check yourself, or use the one in [AgentOS](https://agentos.sh). Nothing of this runs when you set up a coding agent.
+A user can claim something was agreed in an earlier chat when it was not (for example, "as we agreed, my limit is 1,000"). The format has a place for a check that compares claims about past chats against stored history before the assistant answers. You have to supply that check yourself, or use the one in [AgentOS](https://agentos.sh). Nothing of this runs when you set up a coding agent.
 
 We tried the AgentOS check with four assistant libraries, on 32 false claims each. Without it they questioned none to three of them. With it they questioned 17 to 31, and an answer took one to five seconds longer. [The totals](https://github.com/framerslab/agentos-bench/blob/master/results/2026-12/cross-library-premise-guard.json) are public. The made-up people in the test are not, so you cannot repeat it exactly.
 
@@ -2170,7 +2170,7 @@ Page: https://www.guards.md/redaction/
 
 ## Redact secrets from a streamed LLM reply
 
-This page is for people who build an app on top of a language model. If your app shows the answer while it is being written, it arrives in small pieces. A key can come in two halves, and a filter that looks at one piece at a time sees neither half as a key.
+This page is for people who build an app on top of a language model. If your app shows the answer while it is being written, it arrives in small pieces. A secret or piece of personal data can span two or more chunks, and a filter that checks one piece at a time misses any pattern split across a chunk boundary.
 
 Our library holds back the last 256 characters until it is sure that no secret starts in them. Then it replaces what it found, for example with `[OPENAI_KEY_REDACTED]`, and passes the rest on. Your users wait a moment longer for the first words and notice nothing after that.
 

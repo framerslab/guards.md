@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Streaming guardrails: redact secrets from an LLM reply</title>
-  <meta name="description" content="A key can arrive in two halves when a model writes its answer piece by piece. See how the GUARDS.md library catches it, try it in your browser, and add it to your app." />
+  <meta name="description" content="Secrets and personal data can split across chunk boundaries in a streamed LLM reply. See how GUARDS.md's 256-character lookahead catches them in your browser." />
   <link rel="canonical" href="https://www.guards.md/redaction/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/redaction/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/redaction/" />
@@ -12,9 +12,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="Streaming guardrails: redact secrets from an LLM reply" />
-  <meta property="og:description" content="A key can arrive in two halves when a model writes its answer piece by piece. See how the GUARDS.md library catches it, try it in your browser, and add it to your app." />
+  <meta property="og:description" content="Secrets and personal data can split across chunk boundaries in a streamed LLM reply. See how GUARDS.md's 256-character lookahead catches them in your browser." />
   <meta name="twitter:title" content="Streaming guardrails: redact secrets from an LLM reply" />
-  <meta name="twitter:description" content="A key can arrive in two halves when a model writes its answer piece by piece. See how the GUARDS.md library catches it, try it in your browser, and add it to your app." />
+  <meta name="twitter:description" content="Secrets and personal data can split across chunk boundaries in a streamed LLM reply. See how GUARDS.md's 256-character lookahead catches them in your browser." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/redaction/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -39,7 +39,7 @@
         "@type": "WebPage",
         "name": "Redact secrets from a streamed LLM reply",
         "url": "https://www.guards.md/redaction/",
-        "description": "A key can arrive in two halves when a model writes its answer piece by piece. See how the GUARDS.md library catches it, try it in your browser, and add it to your app.",
+        "description": "Secrets and personal data can split across chunk boundaries in a streamed LLM reply. See how GUARDS.md's 256-character lookahead catches them in your browser.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -136,7 +136,7 @@
       <div class="wrap">
         <h1>Redact secrets from a streamed LLM reply</h1>
         <p class="prose">
-          This page is for people who build an app on top of a language model. If your app shows the answer while it is being written, it arrives in small pieces. A key can come in two halves, and a filter that looks at one piece at a time sees neither half as a key.
+          This page is for people who build an app on top of a language model. If your app shows the answer while it is being written, it arrives in small pieces. A secret or piece of personal data can span two or more chunks, and a filter that checks one piece at a time misses any pattern split across a chunk boundary.
         </p>
         <p class="prose">
           Our library holds back the last 256 characters until it is sure that no secret starts in them. Then it replaces what it found, for example with <code>[OPENAI_KEY_REDACTED]</code>, and passes the rest on. Your users wait a moment longer for the first words and notice nothing after that.

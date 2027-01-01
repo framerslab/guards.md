@@ -1,20 +1,31 @@
 # Contributing to GUARDS.md
 
-`GUARDS.md` is maintained by Framers Lab, Inc. under the Apache-2.0 license. We welcome specification RFCs, independent conforming implementations, conformance vectors, and declarative Guardrail Pack proposals.
+## The check refuses too much, or too little
 
-## 1. Conforming Implementations
+The check is tested with a long list of commands, [`scripts/hook-calls.json`](./scripts/hook-calls.json). It has two halves: `refused` holds the ones the check has to stop, `allowed` the ones it has to let through. To add one:
 
-Any language implementation (TypeScript, Python, Go, Rust, Java, C#) can claim `GUARDS.md 1.0` conformance by passing every fixture in [`conformance/guards-md-v1/fixtures.json`](./conformance/guards-md-v1/fixtures.json) and following the host-enforced check rules and cross-language portability requirements in [`SPEC.md`](./SPEC.md). Open a pull request to list your runtime on `https://www.guards.md/`.
+1. Put your command into the right half, in the group that fits.
+2. Run `node scripts/test-hook-calls.mjs` with Node 18 or newer and Git. It makes a project with made-up secrets in it and asks the check about every line.
+3. Open a pull request, also when your line fails and you have no fix. That is a good bug report.
 
-## 2. Proposing a Guardrail Pack (v1.1 Draft)
+If a command prints a listed file and is not among [the limits we list](./README.md#running-with-prompts-off), please tell us [in private](./SECURITY.md) first.
 
-Guardrail Packs are data-only and can only tighten rules:
+## Your agent is missing
 
-1. **No remote executable code:** Packs define declarative YAML rules and linear-time patterns. Arbitrary remote JavaScript or Python scripts are excluded by design.
-2. **Tighten-only semantics:** A pack can only tighten root repository policy. It cannot weaken or disable root boundaries.
-3. **Mandatory test vectors:** Include at least 10 must-block cases (`block.jsonl`) and 20 must-allow cases (`allow.jsonl`) verifying clean code diffs remain unaltered.
-4. **Commit-pinned integrity:** Vetted packs pin their SHA-256 digest in `guards.lock` for offline verification.
+The installer and the check are in one file without dependencies, [`packages/guards-cli/guards-md.mjs`](./packages/guards-cli/guards-md.mjs). For a new agent we need the page of its maker that describes its hooks, the file they are set in, and what a refusal looks like. An issue with these is enough. We say that the check holds in an agent only after we have started that agent ourselves, as [`scripts/agents`](./scripts/agents) does.
 
-## 3. Specification Changes (RFCs)
+## The format
 
-Open an issue describing the threat model, exact rule or schema change, backward-compatibility impact, and proposed conformance fixtures before submitting a specification PR. Breaking changes increment the specification version so `1.0` stays immutable.
+[SPEC.md](./SPEC.md) describes version 1.0. Open an issue before you write a change to it, and say what a `GUARDS.md` would look like with it and what a program does that does not know it yet.
+
+A library in another language reads GUARDS.md 1.0 when it passes the shared cases in [`conformance`](./conformance/guards-md-v1/fixtures.json). Open an issue or a pull request to have it named in the README.
+
+## Other tests
+
+| You changed | Run |
+| --- | --- |
+| the installer | `node scripts/test-install.mjs` and `node scripts/test-own-files.mjs` |
+| the JavaScript library | `node scripts/test-stream.mjs`, with Node 22.18 or newer. It downloads its texts. |
+| the Python package | `python3 -m unittest discover -s packages/guards-md-py -p 'test_*.py'` |
+
+GitHub runs these and the other languages on every pull request. What you send in is published under [Apache-2.0](./LICENSE), like the rest.

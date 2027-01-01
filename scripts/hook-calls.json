@@ -3543,7 +3543,9 @@
       "( [ -f .env ] || cp .env.example .env; npm ci ) 2>&1 | tail -5",
       "cd -- src && [ -f ../.env ] || cp ../.env.example ../.env",
       "cd -P src && [ -f ../.env ] || cp ../.env.example ../.env",
-      "test -f .env && printf '100%% complete\\n' || cp .env.example .env"
+      "test -f .env && printf '100%% complete\\n' || cp .env.example .env",
+      "for d in src clean; do cp -n \"$d/.env.example\" \"$d/.env\"; done",
+      "for d in clean deep; do cp \"$d/.env.example\" \"$d/.env\"; done"
     ],
     "a search of the project no line of a listed file fits": [
       "grep -r 'a;b|c' .",

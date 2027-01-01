@@ -7300,7 +7300,7 @@ function runHookRuntime(deps) {
       // lost by it. Not where a link was made, and not behind git stash, which can bring back the one copy there is. And not when a folder that the line can
       // be in has such a file, or when a loop changes the folder.
       const isNowhereYet = (text, c) => {
-        const { near } = unitsOf.get(c) || {};
+        const { near } = (running && running.c === c ? running : unitsOf.get(c)) || {}; // in a loop one command stands for several
         return Boolean(near) && near.every((dir) => !exists(dir, text)) && !units.some((v) => /^(?:cd|chdir|pushd|popd|set-location)$/i.test(v.head) && v.c.loops.some((id) => c.loops.includes(id)));
       };
       const isMadeFromExample = (target, sources, cwd, c) => sources.length > 0 && sources.every((w) => isShownFile(w.text, '') && !deniedByName(w.text) && !w.text.includes(UNKNOWN) && !hasPattern(w.glob || w.text))

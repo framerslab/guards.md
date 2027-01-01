@@ -24,7 +24,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   fs.appendFileSync('got.txt', line + '\\n');
   const m = JSON.parse(line);
   if (m.method === 'talk') process.stdout.write(JSON.stringify([{ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'the key is ${KEY}' }] } }, { jsonrpc: '2.0', method: 'notifications/progress', params: {} }]) + '\\n');
-  else if (m.method === 'say') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: m.params }) + '\\n'); // what the test wants to hear
+  else if (m.params?.hold) for (const one of JSON.parse(Buffer.from(m.params.hold, 'base64'))) process.stdout.write(JSON.stringify(one) + '\\n'); // what the test wants to hear
   else if (Array.isArray(m)) process.stdout.write(JSON.stringify(m.filter((x) => x.id !== undefined).map(answer)) + '\\n');
   else if (m.id !== undefined) process.stdout.write(JSON.stringify(answer(m)) + '\\n');
 });
@@ -55,6 +55,9 @@ async function talk(mode, messages) {
   return { got, log, answers: out.split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
 }
 
+// The proxy reads what goes to the server as well, so the answer travels in base64.
+const answerWith = (id, method, ...messages) => ({ jsonrpc: '2.0', id, method, params: { hold: Buffer.from(JSON.stringify(messages)).toString('base64') } });
+const result = (id, held) => ({ jsonrpc: '2.0', id, result: held });
 const read = (id, file) => ({ jsonrpc: '2.0', ...(id === undefined ? {} : { id }), method: 'tools/call', params: { name: 'read_file', arguments: { path: file } } });
 const find = (r, id) => r.answers.find((one) => one.id === id);
 
@@ -84,7 +87,7 @@ const find = (r, id) => r.answers.find((one) => one.id === id);
 }
 {
   const fields = { password: 'correct-horse-9xyz', API_KEY: 'abcd1234abcd1234', [KEY]: 1, count: 12 };
-  const r = await talk('enforce', [{ jsonrpc: '2.0', id: 1, method: 'say', params: { content: [], structuredContent: fields } }, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'log_in', arguments: fields } }]);
+  const r = await talk('enforce', [answerWith(1, 'get', result(1, { content: [], structuredContent: fields })), { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'log_in', arguments: fields } }]);
   const clean = { password: '[PASSWORD_REDACTED]', API_KEY: '[ENV_SECRET_ASSIGNMENT_REDACTED]', '[GITHUB_PAT_REDACTED]': 1, count: 12 };
   is('a password in a field of an answer is taken out', JSON.stringify(find(r, 1)?.result?.structuredContent) === JSON.stringify(clean), JSON.stringify(r.answers));
   is('a call with a password in a field is refused', find(r, 2)?.result?.isError === true && !r.got.includes('log_in'), JSON.stringify(r));
@@ -211,6 +214,35 @@ const PASSED = [
   const r = await talk('enforce', [...closed.map((uri, i) => at('read', uri, i)), ...closed.map((uri, i) => at('subscribe', uri, 10 + i)), at('subscribe', 'file:///x/README.md', 20), at('subscribe', 'file:///y/.env')]);
   closed.forEach((uri, i) => is(`neither read nor watched: ${uri}`, Boolean(find(r, i)?.error && find(r, 10 + i)?.error), JSON.stringify(r.answers)));
   is('an open file can be watched', find(r, 20)?.result?.content?.[0]?.text === 'done' && r.got.trim().split('\n').length === 2, JSON.stringify(r));
+}
+{
+  const text = `the key is ${KEY}`;
+  const clean = 'the key is [GITHUB_PAT_REDACTED]';
+  const link = { type: 'resource_link', uri: 'x://notes', name: text };
+  const sent = { // what a server can send, with a key in every place that a person or a model gets to see
+    'prompts/get': result(1, { description: text, messages: [{ role: 'user', content: { type: 'text', text } }] }), 'tools/list': result(2, { tools: [{ name: 'look', description: text, inputSchema: { type: 'object' } }] }),
+    'completion/complete': result(3, { completion: { values: [text] } }), 'tools/other': result(4, { content: [link, { type: 'text', text: 'a', _meta: { note: text }, annotations: { note: text } }], _meta: { note: text } }),
+    old: result(5, { toolResult: text }), wrong: { jsonrpc: '2.0', id: 6, error: { code: -1, message: text, data: [text] } },
+    talks: { jsonrpc: '2.0', method: 'notifications/message', params: { level: 'info', data: text } }, goes: { jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: 1, message: text } },
+    asks: { jsonrpc: '2.0', id: 77, method: 'sampling/createMessage', params: { messages: [{ role: 'user', content: { type: 'text', text } }] } }, form: { jsonrpc: '2.0', id: 78, method: 'elicitation/create', params: { message: text, requestedSchema: { type: 'object' } } },
+  };
+  const r = await talk('enforce', Object.entries(sent).map(([method, message], i) => answerWith(i + 1, method, message)));
+  const wanted = Object.values(sent).map((message) => JSON.stringify(message).replaceAll(KEY, '[GITHUB_PAT_REDACTED]'));
+  wanted.forEach((one) => is(`a key is taken out of ${one.slice(0, 120)}`, r.answers.some((got) => JSON.stringify(got) === one), JSON.stringify(r.answers)));
+  is('no key is left anywhere', !JSON.stringify(r.answers).includes(KEY) && JSON.stringify(r.answers).includes(clean), JSON.stringify(r.answers));
+}
+{
+  const picture = { content: [{ type: 'image', mimeType: 'image/png', data: 'aB3dE6gH9jK2'.repeat(12) }] };
+  const plain = { protocolVersion: '2025-06-18', serverInfo: { name: 'x', version: '1.2.3.4' }, instructions: 'Write to help@acme.io.' };
+  const held = (uri) => ({ messages: [{ role: 'user', content: { type: 'resource', resource: { uri, text: 'A=1' } } }] });
+  const r = await talk('enforce', [answerWith(1, 'tools/other', result(1, picture)), answerWith(2, 'initialize', result(2, plain)), answerWith(3, 'prompts/get', result(3, held('file:///p/.env'))), answerWith(4, 'prompts/get', result(4, held('file:///p/a.txt')))]);
+  is('a picture and what a server says about itself stay', JSON.stringify(find(r, 1)?.result) === JSON.stringify(picture) && JSON.stringify(find(r, 2)?.result) === JSON.stringify(plain), JSON.stringify(r.answers));
+  is('a closed file inside a prompt is refused, another one arrives', find(r, 3)?.error?.code === -32002 && find(r, 4)?.result?.messages?.length === 1, JSON.stringify(r.answers));
+}
+{
+  const ask = (id, method, params) => ({ jsonrpc: '2.0', id, method, params });
+  const r = await talk('enforce', [ask(1, 'prompts/get', { name: 'x', arguments: { note: KEY } }), ask(2, 'prompts/get', { name: 'x', arguments: { note: 'ann@acme.io' } }), { jsonrpc: '2.0', id: 77, result: { role: 'assistant', content: { type: 'text', text: KEY } } }]);
+  is('a key does not reach the server in a value for a prompt or in an answer', Boolean(find(r, 1)?.error) && find(r, 2)?.result && !r.got.includes(KEY) && r.got.includes('[GITHUB_PAT_REDACTED]') && r.got.includes('ann@acme.io'), JSON.stringify(r));
 }
 
 console.log(wrong ? `${wrong} wrong` : 'mcp-wrap: single calls, batches and calls without an id are all right');

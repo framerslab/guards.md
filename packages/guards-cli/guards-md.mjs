@@ -10614,25 +10614,42 @@ function mcpFilesInCall(dir, toolName, args) {
   });
 }
 
-function scrubMcpValue(val, scanOpts, stats, shouldRedact, name = '') {
+// What the two programs agree on between themselves. Changing it breaks the talk, and it holds nobody's data.
+const MCP_PLAIN_KEYS = new Set(['id', 'jsonrpc', 'method', 'type', 'role', 'level', 'version', 'protocolVersion', 'progressToken', 'requestId', 'toolUseId', 'cursor', 'nextCursor', 'inputSchema', 'outputSchema', 'requestedSchema']);
+
+/** One part of a message with the secrets and personal data taken out. `message` is set for a whole result, params or error, where some fields have a fixed meaning. */
+function scrubMcpValue(val, scanOpts, stats, shouldRedact, name = '', message = null) {
   if (val === null || val === undefined) return val;
   const found = (hits) => {
     for (const h of hits) stats.categories.add(h.category);
     stats.hitCount += hits.length;
   };
   if (typeof val === 'string') {
-    const hits = scanNamedText(name, val, scanOpts);
+    const opts = message && (name === 'uri' || name === 'uriTemplate') ? { ...scanOpts, onlySecrets: true } : scanOpts; // an address without its e-mail leads nowhere
+    const hits = scanNamedText(name, val, opts);
     if (hits.length === 0) return val;
     found(hits);
-    return shouldRedact ? redactHits(val, hits, scanOpts) : val;
+    return shouldRedact ? redactHits(val, hits, opts) : val;
   }
   if (Array.isArray(val)) {
-    return val.map((item) => scrubMcpValue(item, scanOpts, stats, shouldRedact, name));
+    return val.map((item) => scrubMcpValue(item, scanOpts, stats, shouldRedact, name, message));
   }
   if (typeof val === 'object') {
+    let given = val;
+    if (message && typeof val.uri === 'string' && (typeof val.text === 'string' || typeof val.blob === 'string' || name === 'resource' || name === 'contents')) {
+      const held = scrubEmbeddedResource(val, message.dir, message.denyPaths, scanOpts, stats, shouldRedact, message.dryRun);
+      if (held.deniedUri) {
+        message.deniedUri = held.deniedUri;
+        return { uri: val.uri, text: '[GUARDS_DENY_PATH_REDACTED]' };
+      }
+      given = held.resource;
+    }
+    const isPlain = (key) => message && (MCP_PLAIN_KEYS.has(key) || key === 'blob' || (key === 'text' && given !== val)
+      || (key === 'data' && /^(?:image|audio)$/.test(val.type)) || (key === 'name' && (val.type === 'tool_use' || val.inputSchema !== undefined)) || (message.isCall && key === 'uri'));
     const next = {};
-    for (const [k, v] of Object.entries(val)) {
-      setField(next, redactFieldName(k, scanOpts, found, shouldRedact), scrubMcpValue(v, scanOpts, stats, shouldRedact, k));
+    for (const [k, v] of Object.entries(given)) {
+      if (isPlain(k)) setField(next, k, v);
+      else setField(next, redactFieldName(k, scanOpts, found, shouldRedact), scrubMcpValue(v, scanOpts, stats, shouldRedact, k, k === 'structuredContent' || k === 'arguments' || k === 'input' ? null : message));
     }
     return next;
   }
@@ -10825,6 +10842,22 @@ function cmdMcpWrap(args) {
       }
     }
 
+    // Everything else that goes to the server: the values for a prompt, and what the client answers when the server asks for a text or a form.
+    const tcAction = policy.boundaries.toolCall;
+    const field = ['params', 'result', 'error'].find((one) => msg[one] && typeof msg[one] === 'object');
+    if (field && msg.method !== 'tools/call' && msg.method !== 'initialize' && tcAction !== 'off' && scanOpts.enabled) {
+      const stats = { hitCount: 0, categories: new Set() };
+      const refuses = tcAction === 'block_secrets' || tcAction === 'block';
+      const clean = scrubMcpValue(msg[field], refuses && tcAction === 'block_secrets' ? { ...scanOpts, onlySecrets: true } : scanOpts, stats, (refuses || tcAction === 'redact') && !dryRun, '', { dir, denyPaths: [], dryRun, isCall: true });
+      if (stats.hitCount > 0) {
+        if (refuses && isRequest && !dryRun) {
+          sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: `GUARDS.md boundaries.tool_call (${tcAction}) blocked ${msg.method} (${Array.from(stats.categories).join(', ')})` } });
+          return;
+        }
+        msg = { ...msg, [field]: clean };
+      }
+    }
+
     if (isRequest) {
       pendingRequests.set(rpcIdKey(msg.id), { method: msg.method });
     }
@@ -10839,93 +10872,38 @@ function cmdMcpWrap(args) {
       return;
     }
 
-    const reqMeta = hasJsonRpcId(msg) ? pendingRequests.get(rpcIdKey(msg.id)) : null;
-    if (hasJsonRpcId(msg)) pendingRequests.delete(rpcIdKey(msg.id));
+    const isAnswer = typeof msg.method !== 'string';
+    const reqMeta = isAnswer && hasJsonRpcId(msg) ? pendingRequests.get(rpcIdKey(msg.id)) : null;
+    if (isAnswer && hasJsonRpcId(msg)) pendingRequests.delete(rpcIdKey(msg.id));
 
+    // All that a server sends is looked through: its answers and errors, what it writes into the log, and what it asks the client.
     const outAction = policy.boundaries.toolOutput;
-    if (msg.result && typeof msg.result === 'object' && outAction !== 'off' && scanOpts.enabled) {
-      const shouldRedact = outAction === 'redact' && !dryRun;
+    for (const field of outAction !== 'off' && scanOpts.enabled ? ['params', 'result', 'error'] : []) {
+      if (!msg[field] || typeof msg[field] !== 'object') continue;
       const shouldBlock = outAction === 'block' && !dryRun;
       const stats = { hitCount: 0, categories: new Set() };
-      let deniedEmbeddedUri = null;
-
-      if (Array.isArray(msg.result.content)) {
-        msg.result.content = msg.result.content.map((item) => {
-          if (!item || typeof item !== 'object') return item;
-          if (item.type === 'text' && typeof item.text === 'string') {
-            return { ...item, text: scrubMcpValue(item.text, scanOpts, stats, shouldRedact) };
-          }
-          if (item.type === 'resource' && item.resource) {
-            const emb = scrubEmbeddedResource(item.resource, dir, policy.piiRedaction.denyPaths, scanOpts, stats, shouldRedact, dryRun);
-            if (emb.deniedUri) {
-              deniedEmbeddedUri = emb.deniedUri;
-              return { type: 'text', text: `[GUARDS_DENY_PATH_REDACTED: ${emb.deniedUri}]` };
-            }
-            return { ...item, resource: emb.resource };
-          }
-          return item;
-        });
-      }
-
-      if (msg.result.structuredContent && typeof msg.result.structuredContent === 'object') {
-        msg.result.structuredContent = scrubMcpValue(msg.result.structuredContent, scanOpts, stats, shouldRedact);
-      }
-
-      if (Array.isArray(msg.result.contents)) {
-        const nextContents = [];
-        for (const c of msg.result.contents) {
-          const emb = scrubEmbeddedResource(c, dir, policy.piiRedaction.denyPaths, scanOpts, stats, shouldRedact, dryRun);
-          if (emb.deniedUri) {
-            deniedEmbeddedUri = emb.deniedUri;
-          } else {
-            nextContents.push(emb.resource);
-          }
-        }
-        msg.result.contents = nextContents;
-      }
-
-      if (deniedEmbeddedUri && !dryRun) {
-        const reason = `GUARDS.md deny_paths blocked embedded MCP resource "${deniedEmbeddedUri}"`;
-        if (reqMeta?.method === 'resources/read' || jsonrpcErrors) {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-        } else {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
-        }
+      const message = { dir, denyPaths: policy.piiRedaction.denyPaths, dryRun, deniedUri: null };
+      // What a server says about itself and its tools is written by its author, and may show an address or a number as an example.
+      const opts = /^(?:initialize|tools\/list|prompts\/list|resources\/templates\/list)$/.test(reqMeta?.method || '') ? { ...scanOpts, onlySecrets: true } : scanOpts;
+      const clean = scrubMcpValue(msg[field], opts, stats, outAction === 'redact' && !dryRun, '', message);
+      const cats = Array.from(stats.categories).join(', ');
+      const denied = message.deniedUri && `GUARDS.md deny_paths blocked embedded MCP resource "${message.deniedUri}"`;
+      if (field === 'result' && (denied || (shouldBlock && stats.hitCount > 0))) {
+        const reason = denied || `GUARDS.md boundaries.tool_output blocked MCP response (${cats})`;
+        const isCall = !reqMeta || reqMeta.method === 'tools/call'; // only the answer to a call can say by itself that it failed
+        if (!isCall || jsonrpcErrors) sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
+        else sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
         return;
       }
-
-      if (shouldBlock && stats.hitCount > 0) {
-        const cats = Array.from(stats.categories).join(', ');
-        const reason = `GUARDS.md boundaries.tool_output blocked MCP response (${cats})`;
-        if (reqMeta?.method === 'resources/read' || jsonrpcErrors) {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
-        } else {
-          sendToClient({ jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: reason }] } });
-        }
+      if (field === 'params' && shouldBlock && stats.hitCount > 0) {
+        const reason = `GUARDS.md boundaries.tool_output blocked ${msg.method} from the MCP server (${cats})`;
+        process.stderr.write(`guards-md mcp-wrap: ${reason}\n`);
+        if (hasJsonRpcId(msg)) sendToChild({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: reason } });
         return;
       }
-    }
-
-    if (msg.error && typeof msg.error === 'object' && outAction !== 'off' && scanOpts.enabled) {
-      const shouldRedact = outAction === 'redact' && !dryRun;
-      const shouldBlock = outAction === 'block' && !dryRun;
-      const errStats = { hitCount: 0, categories: new Set() };
-      const nextErr = { ...msg.error };
-      if (typeof nextErr.message === 'string') {
-        nextErr.message = scrubMcpValue(nextErr.message, scanOpts, errStats, shouldRedact);
-      }
-      if (nextErr.data !== undefined) {
-        nextErr.data = scrubMcpValue(nextErr.data, scanOpts, errStats, shouldRedact);
-      }
-      if (shouldBlock && errStats.hitCount > 0) {
-        const cats = Array.from(errStats.categories).join(', ');
-        msg.error = {
-          code: typeof nextErr.code === 'number' ? nextErr.code : -32002,
-          message: `GUARDS.md boundaries.tool_output blocked MCP error payload (${cats})`,
-        };
-      } else {
-        msg.error = nextErr;
-      }
+      if (field === 'error' && shouldBlock && stats.hitCount > 0) {
+        msg.error = { code: typeof msg.error.code === 'number' ? msg.error.code : -32002, message: `GUARDS.md boundaries.tool_output blocked MCP error payload (${cats})` };
+      } else if (stats.hitCount > 0 || denied) msg[field] = clean;
     }
 
     sendToClient(msg);

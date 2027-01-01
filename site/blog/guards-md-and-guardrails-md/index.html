@@ -157,7 +157,7 @@
       <div class="wrap">
         <p class="breadcrumb"><a href="/blog/">Engineering notes</a> · <time datetime="2027-01-01">1 January 2027</time></p>
         <h1>GUARDS.md and GUARDRAILS.md</h1>
-        <p class="prose">GUARDS.md is a list of files that stay closed to coding agents. <a href="https://guardrails.md/">GUARDRAILS.md</a> is a set of rules that allow, ask or deny an action. Both are open formats from different makers, and with both a program checks the agent's call before it runs.</p>
+        <p class="prose">GUARDS.md is a list of files that stay closed to coding agents, and it can name actions that need your yes. <a href="https://guardrails.md/">GUARDRAILS.md</a> is a set of rules that allow, ask or deny an action. Both are open formats from different makers, and with both a program checks the agent's call before it runs.</p>
         <p class="prose">We make GUARDS.md. What we say about GUARDRAILS.md comes from its own pages and its repository, version 1.1.0, as we read them on 31 December 2026.</p>
       </div>
     </section>
@@ -237,17 +237,17 @@ rules:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">What you write</th>
-                <td role="cell" data-label="GUARDS.md 1.3.7">Closed files, and what happens to secrets in texts</td>
+                <td role="cell" data-label="GUARDS.md 1.3.7">Closed files, actions that need a yes or are refused, and what happens to secrets in texts</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">Rules for actions: reading, writing, the shell, MCP calls, starting other agents</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Can it ask a person?</th>
-                <td role="cell" data-label="GUARDS.md 1.3.7">It refuses or lets through</td>
+                <td role="cell" data-label="GUARDS.md 1.3.7">Yes, about the actions you name, in Claude Code, Antigravity, GitHub Copilot and Gemini CLI. Otherwise it refuses</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">Yes, where the agent supports it. Otherwise it refuses</td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Shell commands</th>
-                <td role="cell" data-label="GUARDS.md 1.3.7">Each command is read for closed files. The others run</td>
+                <td role="cell" data-label="GUARDS.md 1.3.7">Each command is read for closed files and for the actions you name. The others run</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">One rule for the shell as a whole. The starter file denies it</td>
               </tr>
               <tr role="row">
@@ -290,9 +290,9 @@ rules:
       <div class="wrap">
         <h2 id="choose-title">Which one fits</h2>
         <ul class="plain-list">
-          <li><strong>You want rules for many kinds of action</strong>, and a question to a person for some of them: take GUARDRAILS.md.</li>
+          <li><strong>You want a rule for every kind of action</strong>, and ask or deny when no rule fits: take GUARDRAILS.md.</li>
           <li><strong>You work mainly in Codex</strong> and want the operating system to hold the file shut: take GUARDRAILS.md, or write the profile yourself.</li>
-          <li><strong>Your agent should keep its shell</strong>, and a short list of files should stay closed: take GUARDS.md.</li>
+          <li><strong>Your agent should keep its shell</strong>, with a short list of closed files and of actions that need your yes: take GUARDS.md.</li>
           <li><strong>You use Gemini CLI, Copilot or Antigravity, or work on Windows:</strong> take GUARDS.md.</li>
           <li><strong>You also have an app</strong> that shows a model's replies, or MCP servers that return secrets: GUARDS.md covers <a href="/redaction/">both</a>.</li>
         </ul>

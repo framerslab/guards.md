@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>GUARDS.md: a simple, open format for AI agent guardrails</title>
-  <meta name="description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
+  <meta name="description" content="One file says which files an AI agent may not open and what it asks you first. For Claude Code, Codex and other agents, MCP servers and your own app." />
   <link rel="canonical" href="https://www.guards.md/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/" />
@@ -26,9 +26,9 @@
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20261231y" />
   <meta property="og:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
-  <meta property="og:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
+  <meta property="og:description" content="One file says which files an AI agent may not open and what it asks you first. For Claude Code, Codex and other agents, MCP servers and your own app." />
   <meta name="twitter:title" content="GUARDS.md: a simple, open format for AI agent guardrails" />
-  <meta name="twitter:description" content="One file says which files an AI agent may not open. It works in Claude Code, Codex and other coding agents, with MCP servers and in your own app." />
+  <meta name="twitter:description" content="One file says which files an AI agent may not open and what it asks you first. For Claude Code, Codex and other agents, MCP servers and your own app." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/" />
   <script src="/theme-init.js?v=20261231y"></script>
@@ -92,7 +92,7 @@
           "price": "0",
           "priceCurrency": "USD"
         },
-        "description": "Writes a GUARDS.md file into a repository and sets up Claude Code, Codex, OpenCode and other coding agents to refuse the files it lists."
+        "description": "Writes a GUARDS.md file into a repository and sets up Claude Code, Codex, OpenCode and other coding agents to refuse the files it lists. The file can also name actions that need a person's yes, such as publishing and deploying."
       },
       {
         "@type": "SoftwareSourceCode",
@@ -191,7 +191,7 @@
         <div class="hero-words">
           <h1 id="title">A simple, open format for AI agent guardrails</h1>
           <p class="hero-lead">
-            GUARDS.md is a file in your repository that says which files an AI agent may not open. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
+            GUARDS.md is a file that says what an AI agent may not open and what it has to ask you first. A program checks every call before it runs, so the rules are deterministic and hold in YOLO mode too.
           </p>
           <div class="cmd-box">
             <code id="init-cmd-text">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code>
@@ -364,7 +364,7 @@ boundaries:
           <div><dt>A program that goes through a folder by itself, a command that packs up the whole folder, or a hard link that gives a file a second name.</dt><dd>The command names no closed file, so the check has nothing to refuse.</dd></div>
           <div><dt><code class="nb">git add .</code> when <code>.gitignore</code> does not list the file.</dt><dd>List it there, or set up with <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--git</span></code>, which also refuses the commit.</dd></div>
           <div><dt>Secrets that are already in environment variables, shell history or logs.</dt><dd>Keep them out of the shell that starts the agent.</dd></div>
-          <div><dt>Everything else an agent can get wrong, such as deleting files or pushing to the wrong branch.</dt><dd>If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps its <code>.env</code> closed there too.</dd></div>
+          <div><dt>What your file does not name, such as deleting files or a push to the wrong branch.</dt><dd>If nobody is watching, run the agent in a container or a virtual machine as well. Your project still sits inside it, and GUARDS.md keeps its <code>.env</code> closed there too.</dd></div>
         </dl>
       </div>
     </section>
@@ -451,7 +451,10 @@ boundaries:
           </table>
         </div>
         <p class="prose">
-          It also held in GitHub Copilot, in Antigravity and in the ChatGPT app's Codex. Cursor and Cline get the same check with <code class="nb">--all-agents</code>, but we have not started those two ourselves yet. Start your agent at the top of the repository: from a folder below, Claude Code and Gemini CLI do not see the check. <a href="/agents/">How to keep .env closed in each agent</a>
+          It also held in GitHub Copilot, in Antigravity and in the ChatGPT app's Codex. Cursor (now called Grok Build), Cline, Qwen Code, Kiro and Factory Droid get the same check, but we have not started those ourselves yet. Zed, JetBrains AI Assistant, Augment, Roo Code, Continue, Goose and Aider get only their own ignore list or setting.
+        </p>
+        <p class="prose">
+          Start your agent at the top of the repository: from a folder below, Claude Code and Gemini CLI do not see the check. <a href="/agents/">How to keep .env closed in each agent</a>
         </p>
       </div>
     </section>
@@ -464,6 +467,7 @@ boundaries:
         <div class="pairs">
           <div><h3>How does it go with AGENTS.md?</h3><p>AGENTS.md tells an agent how to work in your project, and the agent does its best. GUARDS.md sets the limits, and a program checks them on every call. <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">How they fit together, with llms.txt</a></p></div>
           <div><h3>Claude Code already has deny rules. Why use this?</h3><p>Keep them; the installer writes them for you. They are the settings of one agent. GUARDS.md is one set of rules for every agent you use. It also catches a file that is opened by a one-line program or found by a search through the whole project, and the same file works for MCP servers and your own app.</p></div>
+          <div><h3>Can it ask me before an agent publishes or deploys?</h3><p>Yes. Name the action in GUARDS.md, such as <code class="nb">deploy: ask</code>. Claude Code, Antigravity, GitHub Copilot and Gemini CLI then show you a question before the call runs. The other agents with a check refuse it. <a href="/agents/#ask-first">All seven kinds of action, and the limits</a></p></div>
           <div><h3>Is this a sandbox?</h3><p>No. The check reads each call before it runs. If your agent can work in a container that has no secrets in it, use that.</p></div>
           <div><h3>What does it write, and how do I take it out?</h3><p>GUARDS.md, a few lines in AGENTS.md, the check in <code>.guards/</code>, and the settings that start it in Claude Code, Codex and OpenCode. <code class="nb">npx guards-md uninstall</code> takes out all of it but GUARDS.md.</p></div>
           <div><h3>Will it slow my agent down?</h3><p>On GitHub's Linux, macOS and Windows machines it adds 40 to 150 milliseconds to a call. On a busy laptop we have seen about a second.</p></div>

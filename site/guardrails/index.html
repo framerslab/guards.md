@@ -367,8 +367,8 @@ pii_redaction:
     <section id="guards-md" class="doc-section" aria-labelledby="guards-md-title">
       <div class="wrap">
         <h2 id="guards-md-title">What GUARDS.md covers</h2>
-        <p>GUARDS.md is the third kind in the table, and part of the fifth. In a coding agent it refuses closed files. In front of MCP servers it refuses calls for closed files and takes secrets out of what comes back. In your own app, a library takes keys, passwords and personal data out of a reply while it is being written.</p>
-        <p>It doesn't stop a script that the agent writes and then runs. It doesn't stop deleting, pushing or uploading, and it can't take back a secret that is already in the environment or in a log. A sandbox or a container is for that. <a href="/yolo-mode/">YOLO mode</a> has more about runs without prompts.</p>
+        <p>GUARDS.md is the third kind in the table, and part of the fifth. In a coding agent it refuses closed files, and it can <a href="/agents/#ask-first">ask you before the agent publishes, deploys or deletes data</a>. In front of MCP servers it refuses calls for closed files and takes secrets out of what comes back. In your own app, a library takes keys, passwords and personal data out of a reply while it is being written.</p>
+        <p>It doesn't stop a script that the agent writes and then runs. It doesn't stop deleting files, pushing or uploading unless your file names them, and it can't take back a secret that is already in the environment or in a log. A sandbox or a container is for that. <a href="/yolo-mode/">YOLO mode</a> has more about runs without prompts.</p>
       </div>
     </section>
 

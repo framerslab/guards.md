@@ -370,7 +370,7 @@
           <li>A hard link or a copy of <code>.env</code> under another name that was there before.</li>
           <li>Secrets that are already in environment variables, in logs or in the chat. In the sandbox, Claude Code 2.1.341 and newer <a href="https://code.claude.com/docs/en/sandbox-reference#credentials-hidden-by-default">also hides</a> <code>~/.ssh</code>, <code>~/.aws</code> and some other folders from commands. The Read tool can still open those, so add a rule such as <code class="nb">Read(~/.aws/**)</code>.</li>
           <li>MCP servers and hooks, which run outside the sandbox, and commands you type yourself after <code class="nb">!</code>.</li>
-          <li>Deleting, pushing and uploading. All of this is about reading files.</li>
+          <li>Deleting, pushing and uploading. All of this is about reading files. GUARDS.md can also <a href="/agents/#ask-first">ask you before Claude publishes, deploys or deletes data</a>.</li>
         </ul>
         <p>When nobody watches the session, give Claude Code <a href="https://code.claude.com/docs/en/sandbox-environments">a container or a virtual machine</a> as well. Anthropic <a href="https://code.claude.com/docs/en/permission-modes#skip-all-checks-with-bypasspermissions-mode">says the same</a> about its mode without prompts. For your other agents, see <a href="/agents/codex/">the same test with Codex</a> and <a href="/agents/">what each agent needs</a>.</p>
       </div>

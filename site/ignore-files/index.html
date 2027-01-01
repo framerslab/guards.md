@@ -412,7 +412,7 @@ pii_redaction:
           </div>
           <pre role="group" id="ig-cmd" class="code-body" tabindex="0" aria-label="Set up the check">npx guards-md init <span class="nb">--hooks</span></pre>
         </div>
-        <p>That sets up a check in Claude Code, Codex and OpenCode, and in Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline when they are on your computer. It runs before each call and looks at shell commands too. <code class="nb">cat .env</code> and <code class="nb">grep -r KEY .</code> are refused, and <code>cat .env.example</code> runs. In Codex you approve the check once in <code class="nb">/hooks</code>. <a href="/agents/">What each agent needs</a> also says which ones we have started ourselves. Cursor and Cline are not among them yet.</p>
+        <p>That sets up a check in Claude Code, Codex and OpenCode, and in Antigravity, Gemini CLI, Cursor, GitHub Copilot, Cline, Qwen Code, Kiro and Factory Droid when they are on your computer. It runs before each call and looks at shell commands too. <code class="nb">cat .env</code> and <code class="nb">grep -r KEY .</code> are refused, and <code>cat .env.example</code> runs. In Codex you approve the check once in <code class="nb">/hooks</code>. <a href="/agents/">What each agent needs</a> also says which ones we have started ourselves. Cursor, Cline, Qwen Code, Kiro and Factory Droid are not among them yet.</p>
         <p>Of the same 85 commands, 11 still printed the file, in Claude Code 2.1.358 and in Codex 0.180.0 on a Mac. They are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. In Codex the profile above is a separate setting, so you can have both.</p>
       </div>
     </section>

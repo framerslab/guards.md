@@ -1,13 +1,17 @@
 # GUARDS.md
 
-> A simple, open format for AI agent guardrails. One file at the top of a repository says what an AI agent may read, send and save: which files stay closed, and what happens to keys and personal data. A program checks the rules in coding agents (`npx guards-md init --hooks`), in front of MCP servers (`npx mcp-guards wrap-config .mcp.json`) and in an app (`npm install guards-sdk`).
+> A simple, open format for AI agent guardrails. One file at the top of a repository says what an AI agent may read, send and save: which files stay closed, what it has to ask a person first, and what happens to keys and personal data. A program checks the rules in coding agents (`npx guards-md init --hooks`), in front of MCP servers (`npx mcp-guards wrap-config .mcp.json`) and in an app (`npm install guards-sdk`).
 
 In a coding agent the check refuses a closed file before the agent opens it, also with permission prompts turned off. It does not look inside a script that the agent writes and then runs, so an agent that nobody watches should also work in a container or a virtual machine. In Codex the check runs only after a person has approved it in `/hooks`.
+
+The file can also name actions under `actions`: publishing, deploying, deleting data, spending money, posting in public, and sending messages or mail. With `ask`, Claude Code, Antigravity, GitHub Copilot and Gemini CLI show a person a question before the call runs, and the other agents with a check refuse the call. A script that deploys is not recognised.
 
 ## Use it
 
 - [Overview](https://www.guards.md/): what it is, how to set it up, and what it does not stop
-- [Agents](https://www.guards.md/agents/): how to keep .env closed in Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI and Antigravity, which we have started ourselves, and in Cursor (now Grok Build) and Cline, which we have not
+- [Agents](https://www.guards.md/agents/): how to keep .env closed in Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot CLI and Antigravity, which we have started ourselves, and in Cursor (now Grok Build), Cline, Qwen Code, Kiro and Factory Droid, which get the same check but which we have not started. Zed, JetBrains AI Assistant, Augment, Roo Code, Continue, Goose and Aider get only an ignore list or a setting
+- [Be asked first](https://www.guards.md/agents/#ask-first): the lines for GUARDS.md, what each of the seven names covers, which agents ask, and what is not recognised
+- [Rules for one session](https://www.guards.md/agents/#session): rules on top of GUARDS.md for eight hours, written as a sentence
 - [Claude Code](https://www.guards.md/agents/claude-code/): deny rules and the sandbox to paste, which commands get past deny rules alone, and the check
 - [Codex](https://www.guards.md/agents/codex/): a permission profile to paste, what each line closes, what switches it off, and the check that also runs with --yolo
 - [GitHub Copilot CLI](https://www.guards.md/agents/copilot/): its sandbox, its deny rules, content exclusion and the check
@@ -31,7 +35,7 @@ In a coding agent the check refuses a closed file before the agent opens it, als
 
 - [Secrets in streamed replies](https://www.guards.md/redaction/): take keys and passwords out of a model's answer while it is being written
 - [Packages](https://www.guards.md/packages/): JavaScript, Python, Go, Rust, Java, .NET, Ruby and PHP
-- [Run it yourself](https://www.guards.md/self-host/): the site, the web API and the MCP server
+- [Run it yourself](https://www.guards.md/self-host/): the site, the web API and the MCP server, and how an app asks a person before a tool call
 
 ## Optional
 

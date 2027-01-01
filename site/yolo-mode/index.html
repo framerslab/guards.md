@@ -344,7 +344,7 @@ pii_redaction:
         <ul class="plain-list">
           <li>A script that the agent writes and then runs can open any file.</li>
           <li>A command that packs up the whole folder takes the closed files with it.</li>
-          <li>The agent can delete, push and upload.</li>
+          <li>The agent can delete, push and upload. With GUARDS.md you can <a href="/agents/#ask-first">be asked before it publishes, deploys or deletes data</a>. We have seen the question with the flags above in Claude Code and Gemini CLI.</li>
           <li>Secrets in environment variables, shell history and logs can be read.</li>
         </ul>
         <p>A container or a virtual machine limits all of that to what you put inside. Mount only the repository, and give it keys that can do little. Anthropic compares <a href="https://code.claude.com/docs/en/sandbox-environments">the ways to isolate Claude Code</a>, and <a href="https://docs.docker.com/sandboxes/">Docker Sandboxes</a> run a coding agent in a small virtual machine. Your project is in there as well, with its <code class="nb">.env</code>, so keep the list.</p>

@@ -8512,7 +8512,9 @@ function cmdDoctor(args) {
   }
 
   const gitHalf = git.files.length > 0 && git.missing.length > 0;
-  const ok = tree.ok && (!hookInstalled || selfTest.passed) && !gitHalf;
+  const lock = lockState(dir);
+  const saidOfLock = jsonOut ? '' : tellLock(dir, lock);
+  const ok = tree.ok && (!hookInstalled || selfTest.passed) && !gitHalf && lock.left.every((l) => l.policy) && !/^NOT /.test(saidOfLock);
   const report = {
     ok,
     rootDir: dir,
@@ -8523,7 +8525,7 @@ function cmdDoctor(args) {
     ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
     selfTest,
     agents,
-    lock: (({ agents: on, behind, left, openings = [] }) => ({ on, behind: behind.map((f) => here(f).replace(/\\/g, '/')), left, openings }))(lockState(dir)),
+    lock: (({ agents: on, behind, left, openings = [] }) => ({ on, behind: behind.map((f) => here(f).replace(/\\/g, '/')), left, openings }))(lock),
   };
 
   if (jsonOut) {
@@ -8543,7 +8545,7 @@ function cmdDoctor(args) {
     const checked = wired.filter((a) => !AGENTS_WITHOUT_HOOK.includes(a));
     const told = wired.filter((a) => AGENTS_WITHOUT_HOOK.includes(a));
     console.log(`  Set up:   ${checked.length > 0 ? inWords(checked.map((a) => AGENT_NAMES[a] || 'git commits')) : 'no agent'}`);
-    if (checked.includes('claude') || checked.includes('codex')) console.log(`  Lock:     ${tellLock(dir)}`);
+    if (checked.includes('claude') || checked.includes('codex')) console.log(`  Lock:     ${saidOfLock}`);
     if (told.length > 0) console.log(`  Told:     ${inWords(told.map((a) => AGENT_NAMES[a]))}. No hook could refuse a call there; ${told.length > 1 ? 'they have' : 'it has'} an ignore file and a line of instructions.`);
     for (const a of agents) if (a.note) console.log(`  ${AGENT_NAMES[a.agent] || 'Git commits'}: ${a.note}`);
     tellStrayGitLines(dir, git);
@@ -10663,18 +10665,22 @@ const MANY_ALIKE = 4;
 function asFewAsWillDo(files, paths, here) {
   const kinds = paths.inside.filter((p) => /^\*\*\/[^/]*[*?][^/]*$/.test(p) && !paths.folders.includes(p)).map((p) => [p.slice(3), new RegExp(globToRegex(`/${p.slice(3)}`).source)]);
   const folderOf = (f) => f.slice(0, f.lastIndexOf('/') + 1);
-  const alike = new Map();
+  const alike = new Map(); // folder, then kind
   const single = [];
   for (const f of files) {
     const [kind] = kinds.find(([, re]) => re.test(nameOf(f))) || [];
-    if (kind) alike.set(`${folderOf(f)}\n${kind}`, [...(alike.get(`${folderOf(f)}\n${kind}`) || []), f]);
-    else single.push(f);
+    if (!kind) {
+      single.push(f);
+      continue;
+    }
+    const inFolder = alike.get(folderOf(f)) || alike.set(folderOf(f), new Map()).get(folderOf(f));
+    if (inFolder.has(kind)) inFolder.get(kind).push(f);
+    else inFolder.set(kind, [f]);
   }
   const rules = [];
-  for (const [key, group] of alike) {
-    const [folder, kind] = key.split('\n');
+  for (const [folder, groups] of alike) for (const [kind, group] of groups) {
     const [, re] = kinds.find(([k]) => k === kind);
-    if (group.length < MANY_ALIKE || here.open.some((f) => folderOf(f) === folder && re.test(nameOf(f)))) single.push(...group);
+    if (group.length < MANY_ALIKE || here.open.some((f) => folderOf(f) === folder && re.test(nameOf(f)))) for (const f of group) single.push(f);
     else rules.push(`${asItIs(folder)}${kind}`);
   }
   return { single: single.sort(), rules: rules.sort() };
@@ -10767,6 +10773,22 @@ function linuxSandboxTrouble() {
 const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 // Claude Code's settings without what an earlier lock put in. A value the person has changed since stays as it is.
+// How many of the entries that the lock wrote are in the file still: [there, all].
+function entriesLeft(value, note) {
+  const listAt = (key) => key.split('.').reduce((o, p) => (isPlainObject(o) ? o[p] : undefined), value?.sandbox);
+  let [there, all] = [0, 0];
+  for (const [key, items] of Object.entries(note.added || {})) {
+    const list = listAt(key);
+    all += items.length;
+    if (Array.isArray(list)) there += items.filter((x) => list.includes(x)).length;
+  }
+  return [there, all];
+}
+// A file with fewer than half of them is most likely another one that somebody put in its place, and an entry or two are the same by chance.
+const isHardlyOurs = (value, note) => {
+  const [there, all] = entriesLeft(value, note);
+  return all > 0 && there * 2 < all;
+};
 function withoutClaudeLock(value, note) {
   const next = structuredClone(value);
   // The values for git belong together. Where one of them was changed since, all of them are the person's now.
@@ -10793,10 +10815,8 @@ function withoutClaudeLock(value, note) {
   if (!note || !isPlainObject(next.sandbox)) return next;
   // None of the entries that the lock added is in the file: somebody has put another file in its place, or taken the lock out by
   // hand. What stands under "sandbox" then is the person's, also where it equals a value of the lock.
-  const listAt = (key) => key.split('.').reduce((o, p) => (isPlainObject(o) ? o[p] : undefined), next.sandbox);
   // Where the lock had nothing to add, since the person had each entry already, its switches are all there is to go by.
-  const added = Object.entries(note.added || {}).filter(([, items]) => items.length > 0);
-  if (added.length > 0 && !added.some(([key, items]) => Array.isArray(listAt(key)) && items.some((x) => listAt(key).includes(x)))) return next;
+  if (isHardlyOurs(next, note)) return next;
   const holderOf = (key) => {
     const parts = key.split('.');
     const name = parts.pop();
@@ -10845,18 +10865,17 @@ const IN_BOTH_FORMS = 20;
 const claudePaths = (paths, here) => {
   const names = process.platform === 'darwin' ? namesOnDisk(paths, here) : [];
   const isEnv = isOfEnvKind(paths);
-  const byLine = byPathOnly(paths).filter(([p, whole]) => !whole && !hasStar(p.slice(0, p.lastIndexOf('/') + 1))).map(([p]) => new RegExp(globToRegex(`/${p}`).source));
+  const lines = byPathOnly(paths).filter(([p]) => !here.split.some((f) => globToRegex(`/${p}`).test(f)));
+  const byLine = lines.filter(([p, whole]) => !whole && !hasStar(p.slice(0, p.lastIndexOf('/') + 1))).map(([p]) => new RegExp(globToRegex(`/${p}`).source));
   const files = [...here.files, ...here.built].filter((f) => !byLine.some((re) => re.test(f)) && !(process.platform === 'darwin' && (isEnv(nameOf(f)) || names.includes(nameOf(f)))));
-  return { ...asFewAsWillDo(files, paths, here), names };
+  return { ...asFewAsWillDo(files, paths, here), names, typed: lines.map(([p]) => asItIs(p)) };
 };
 const claudeDenies = (paths, here) => {
-  const isSplit = (f) => here.within.some((w) => w.startsWith(`${f}/`));
-  const { single, rules, names } = claudePaths(paths, here);
+  const isSplit = (f) => here.split.includes(f);
+  const { single, rules, names, typed } = claudePaths(paths, here);
   const kinds = envKinds(paths);
   const also = here.also.filter((a) => !a.isFolder || !isSplit(a.name)).map((a) => a.name);
   const fixed = [...single, ...here.within, ...here.folders.filter((f) => !isSplit(f)), ...also.filter((n) => !n.startsWith('~/'))];
-  const split = here.folders.filter(isSplit);
-  const typed = byPathOnly(paths).filter(([p, whole]) => !whole || !split.some((f) => globToRegex(`/${p}`).test(f))).map(([p]) => asItIs(p));
   const inFull = (p) => `${asItIs(here.top)}/${p}`;
   const fullWays = (f) => (/[[\]]/.test(f) ? bothWays(f).map((x) => (x === f ? `${here.top}/${x}` : inFull(x))) : bothWays(`${here.top}/${f}`));
   return [...new Set([
@@ -10939,7 +10958,7 @@ function withClaudeLock(opened, value, paths, except, dir, here) {
     // A name that is taken beyond their number is not written over. Then the agent's git is told nothing, and that is said.
     if (!keys.some((key) => Object.hasOwn(env, key)) && (count > 0 || !Object.hasOwn(env, 'GIT_CONFIG_COUNT') || env.GIT_CONFIG_COUNT === '0')) {
       if (!isOwnLockIgnore(dir)) throw new LeaveAlone(path.join(dir, LOCK_IGNORE), 'it is not the list that guards-md lock writes there. Move it away, and run this again');
-      note.env = { set, was: Object.hasOwn(env, 'GIT_CONFIG_COUNT') ? { GIT_CONFIG_COUNT: env.GIT_CONFIG_COUNT } : {}, made: next.env === undefined, ...(next.env !== undefined && next.env !== env ? { stood: next.env } : {}) };
+      note.env = { set, theirs: gitOfClaude(dir, env), was: Object.hasOwn(env, 'GIT_CONFIG_COUNT') ? { GIT_CONFIG_COUNT: env.GIT_CONFIG_COUNT } : {}, made: next.env === undefined, ...(next.env !== undefined && next.env !== env ? { stood: next.env } : {}) };
       next.env = { ...env, ...set };
     }
   }
@@ -11177,13 +11196,24 @@ function codexDenies(paths, here, own, isBig) {
   const folders = here.folders.filter((f) => !isCovered(f));
   if (own && onMac && folders.length > FIXED_PATHS) inProject.push(...inGroups(folders.map(asName)).flatMap((x) => [asGroup(x), `${x}/**`]));
   else inProject.push(...folders.flatMap(asFolder));
-  // One name deep on Linux. A folder with a bracket in its name can only be written as a pattern, and what is in it lies deeper.
-  const deep = (line) => {
+  // One name deep on Linux. A path with a bracket in it can only be written as a pattern, and what it means lies deeper: as deep as its own files, since
+  // Codex looks that deep into every other folder as well. lock says so.
+  const partsBehind = (line) => {
     const parts = line.split('/');
     const at = parts.findIndex((part) => /[*?[]/.test(part));
-    return at === -1 || at === parts.length - 1 ? 1 : parts.slice(at).includes('**') ? CODEX_DEPTH : parts.length - at;
+    return at === -1 ? 1 : parts.length - at;
   };
-  const depth = !own || onMac ? CODEX_DEPTH : Math.max(1, ...inProject.filter((line) => !line.startsWith('# ')).map(deep));
+  const deepest = (folder, left = { names: 5000 }) => {
+    let most = 0;
+    try {
+      for (const entry of fs.readdirSync(folder, { withFileTypes: true })) if ((left.names -= 1) > 0) most = Math.max(most, 1 + (entry.isDirectory() ? deepest(path.join(folder, entry.name), left) : 0));
+    } catch {
+      // not ours to read
+    }
+    return most;
+  };
+  const depth = !own || onMac ? CODEX_DEPTH : Math.min(CODEX_DEPTH, Math.max(1, ...inProject.filter((line) => !line.startsWith('# ') && !line.endsWith('/**')).map(partsBehind),
+    ...folders.filter((f) => /[*?[{}]/.test(f)).map((f) => partsBehind(asItIs(f)) + deepest(path.join(here.top, f)))));
   return { everywhere: [...new Set(everywhere)], inProject: [...new Set(inProject)], depth };
 }
 const FIXED_PATHS = 30;
@@ -11303,7 +11333,15 @@ function readLockNote(dir) {
   } catch (err) {
     why = err.message;
   }
-  const whole = isPlainObject(note) && Array.isArray(note.agents) && LOCK_AGENTS.every((a) => note.agents.includes(a) === Object.hasOwn(note, a)) && (!note.agents.includes('claude') || (isPlainObject(note.claude?.was) && Object.keys(CLAUDE_LOCK).every((key) => Object.hasOwn(note.claude.was, key)) && ['filesystem.denyRead', 'filesystem.allowWrite'].every((key) => Array.isArray(note.claude.added?.[key]))));
+  const isTexts = (value) => Array.isArray(value) && value.every((x) => typeof x === 'string');
+  const isMaybe = (value, is) => value === undefined || is(value);
+  const isClaude = (c) => isPlainObject(c) && isPlainObject(c.was) && Object.keys(CLAUDE_LOCK).every((key) => Object.hasOwn(c.was, key) && (c.was[key] === null || isPlainObject(c.was[key])))
+    && isPlainObject(c.added) && ['filesystem.denyRead', 'filesystem.allowWrite'].every((key) => Object.hasOwn(c.added, key)) && Object.values(c.added).every(isTexts)
+    && isMaybe(c.made, isTexts) && isMaybe(c.stood, isPlainObject) && isMaybe(c.shape, isPlainObject) && isMaybe(c.env, (e) => isPlainObject(e) && isPlainObject(e.set) && isMaybe(e.was, isPlainObject));
+  const whole = isPlainObject(note) && isTexts(note.agents) && isMaybe(note.except, isTexts) && LOCK_AGENTS.every((a) => note.agents.includes(a) === Object.hasOwn(note, a)) && (!note.agents.includes('claude') || isClaude(note.claude)) && (!note.agents.includes('codex') || isPlainObject(note.codex));
+  // What lay here at the last run only says what is new since. Where that part is damaged, it is as if nobody had looked.
+  const isHere = (h) => isPlainObject(h) && ['files', 'folders', 'open'].every((key) => isTexts(h[key])) && ['built', 'within'].every((key) => isMaybe(h[key], isTexts)) && isMaybe(h.also, (list) => Array.isArray(list) && list.every((x) => isPlainObject(x) && typeof x.name === 'string' && typeof x.of === 'string'));
+  if (whole && note.here !== undefined && !isHere(note.here)) delete note.here;
   if (!whole) throw new LeaveAlone(file, `it cannot be read as the note of the lock (${why}). That note says what stood in ${LOCK_FILES.claude} before, and without it nothing is taken out of that file. Put it right, or take the lock out by hand and delete it. ${LOCK_BY_HAND}`);
   return { except: [], ...note };
 }
@@ -11401,9 +11439,9 @@ const tooManyFor = (agent, here, paths) => {
   if (agent !== 'claude') return '';
   const n = (process.platform === 'linux' ? here.files.length + here.built.length : claudePaths(paths, here).single.length) + here.folders.length + here.also.length;
   if (n > CLAUDE_FILES) return `${n.toLocaleString('en-US')} files here are on the list, and its sandbox ${process.platform === 'linux' ? 'on Linux' : 'on a Mac'} takes no more than about ${CLAUDE_FILES.toLocaleString('en-US')}. List the folder they lie in, with a slash at its end, and it counts as one`;
-  if (here.within.length <= FILES_IN_GIT_FOLDERS) return '';
-  const [first] = here.within[0].split('/');
-  return `${first}/ is on the list with more than ${FILES_IN_GIT_FOLDERS} files in it, and git knows some of them. On Linux its sandbox shows a closed folder as empty, so git would take those files for deleted and put that into the agent's next commit. Take the folder out of git (git rm -r --cached ${first}), or off the list`;
+  // A name such as ".env.*" that is a folder here: the pattern shuts it whole, and its files cannot be told apart.
+  const named = here.split.find((f) => isOfEnvKind(paths)(nameOf(f)));
+  return here.tooMany || (named ? `${named} is a folder that git knows files in, and the list closes it by its name. On Linux its sandbox shows a closed folder as empty, so git would take those files for deleted. Give the folder another name, or take it out of git` : '');
 };
 
 // The objects and lists under "sandbox" that the lock fills, by their keys from there on.
@@ -11506,11 +11544,23 @@ function emptyNames(dir) {
   return ['.claude/*', ...[...missing].filter((name) => !name.startsWith('.claude/'))].sort();
 }
 const gitForAgent = (dir, count) => ({ GIT_CONFIG_COUNT: String(count + 1), [`GIT_CONFIG_KEY_${count}`]: 'core.excludesFile', [`GIT_CONFIG_VALUE_${count}`]: path.join(dir, LOCK_IGNORE) });
-function lockIgnoreText(dir) {
+// The GIT_CONFIG values that Claude Code's settings give its commands, from the person's own file, the project's and the local one, without the lock's.
+function gitOfClaude(dir, local) {
+  const env = {};
+  for (const file of [path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json'), path.join(dir, '.claude/settings.json')]) {
+    try {
+      Object.assign(env, openSettings(file).value.env);
+    } catch {
+      // not there, or not to be read as settings
+    }
+  }
+  return Object.fromEntries(Object.entries({ ...env, ...local }).filter(([key, value]) => /^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)$/.test(key) && typeof value === 'string'));
+}
+function lockIgnoreText(dir, theirGit = {}) {
   let own = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'git/ignore');
   try {
     // The setting that counts here, be it the person's or this repository's, without the one that the lock gives the agent's git.
-    own = path.resolve(dir, execFileSync('git', ['config', '--type=path', 'core.excludesFile'], { cwd: dir, env: { ...process.env, GIT_CONFIG_COUNT: '0' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || own);
+    own = path.resolve(dir, execFileSync('git', ['config', '--type=path', 'core.excludesFile'], { cwd: dir, env: { ...process.env, GIT_CONFIG_COUNT: '0', ...theirGit }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || own);
   } catch {
     // not set: git's own default place counts
   }
@@ -11575,7 +11625,7 @@ function writeLockNote(dir, note) {
   tellGitAboutLock(dir, note !== null, note?.agents);
   if (!isOwnLockIgnore(dir)) {
     // not ours: it stays
-  } else if (note?.claude?.env) writeWhole(path.join(dir, LOCK_IGNORE), lockIgnoreText(dir));
+  } else if (note?.claude?.env) writeWhole(path.join(dir, LOCK_IGNORE), lockIgnoreText(dir, note.claude.env.theirs));
   else fs.rmSync(path.join(dir, LOCK_IGNORE), { force: true });
   if (note === null) fs.rmSync(file, { force: true });
   else writeWhole(file, `${JSON.stringify(note, null, 2)}\n`);
@@ -11626,8 +11676,9 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
   }
   const touched = [];
   const left = [];
-  const put = (file, text, created, isEmpty) => {
-    if (readOwnText(file) === text) return;
+  const put = (file, text, created, isEmpty, was) => {
+    if (was === text) return;
+    if (readOwnText(file) !== was) throw new LeaveAlone(file, 'it changed while this ran, and what was written there meanwhile stays. Run this again');
     refuseElsewhere(dir, file);
     refuseUnwritable(file);
     touched.push(file);
@@ -11650,21 +11701,25 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
         if (claudeLockIn(opened.value)) throw lostLockNote(file, opened.value, '');
         return;
       }
+      const [there, all] = entriesLeft(opened.value, note.claude);
+      if (there > 0 && isHardlyOurs(opened.value, note.claude)) throw new LeaveAlone(file, `${there} of the ${all} entries that the lock wrote are in it, so somebody may have put another file in its place. Take out by hand under "sandbox" what is not yours`);
       const value = withoutClaudeLock(opened.value, note.claude);
       const isEmpty = Object.keys(value).length === 0;
-      put(file, isEmpty && typeof note.claude.empty === 'string' ? note.claude.empty : withEmptyShapes(settingsText(opened, value), note.claude.shape), note.claude.created, isEmpty);
+      put(file, isEmpty && typeof note.claude.empty === 'string' ? note.claude.empty : withEmptyShapes(settingsText(opened, value), note.claude.shape), note.claude.created, isEmpty, opened.text);
     },
     codex: (file) => {
       const text = readOwnText(file);
       if (text === null) return;
       const own = withoutLockBlocks(text, file);
-      put(file, own, note?.codex ? note.codex.created : true, own.trim() === '');
+      put(file, own, note?.codex ? note.codex.created : true, own.trim() === '', text);
     },
   };
   const out = [];
   for (const agent of agents) {
     const file = path.join(dir, LOCK_FILES[agent]);
     try {
+      // The note has to follow. Were it to stay behind, sync would put the lock in again.
+      if (note?.agents.includes(agent) && !dryRun) refuseUnwritable(path.dirname(path.join(dir, LOCK_NOTE)));
       steps[agent](file);
       out.push(agent);
     } catch (err) {
@@ -11676,8 +11731,14 @@ function takeLockOut(dir, dryRun = false, agents = LOCK_AGENTS) {
   // Where there was no lock at all, nothing is cleaned up either: a file that is not known to be ours stays.
   const rest = (note?.agents || []).filter((x) => !out.includes(x));
   if (unread) return { touched, left, was: true };
-  if (!dryRun && rest.length > 0 && note) writeLockNote(dir, Object.fromEntries(Object.entries({ ...note, agents: rest }).filter(([k]) => !out.includes(k))));
-  else if (!dryRun && left.length === 0 && (note || touched.length > 0)) writeLockNote(dir, null);
+  // Exceptions are Claude Code's, so they go with it, and a later lock does not bring them back unasked.
+  try {
+    if (!dryRun && rest.length > 0 && note) writeLockNote(dir, Object.fromEntries(Object.entries({ ...note, agents: rest, except: rest.includes('claude') ? note.except : [] }).filter(([k]) => !out.includes(k))));
+    else if (!dryRun && left.length === 0 && (note || touched.length > 0)) writeLockNote(dir, null);
+  } catch (err) {
+    if (!err.code) throw err;
+    left.push({ agent: out[0] || agents[0], reason: `its settings are as they were before, and ${LOCK_NOTE} could not be changed (${err.code}). Delete that file, or sync puts the lock in again` });
+  }
   return { touched, left, was: touched.length > 0 || left.length > 0 || agents.some((a) => note?.agents.includes(a)) };
 }
 
@@ -11813,7 +11874,7 @@ const LINK_NAMES = 8192;
 
 // What lies on this disk. `files` and `folders`: what the list closes now, the topmost folder of each branch, and not in the
 // folders of packages. `built`: listed files in the folders of builds, which come and go. `watch` and `places`: where on Linux Codex and Claude
-// Code look for new files of the .env kind. `top`: this project in full. `copies`: see COPIES. `within`: see filesInGitFolders. `modules`: the folders that npm and its like fill. `cut`: a folder that was not looked through to its end, `by`
+// Code look for new files of the .env kind. `top`: this project in full. `copies`: see COPIES. `split`, `within`, `tooMany`: see foldersInGit. `modules`: the folders that npm and its like fill. `cut`: a folder that was not looked through to its end, `by`
 // a link, as a build, or as a listed store. `open`: templates and certificates that stay open. `inside`: how many files
 // lie in the folders that are listed with all that is in them. `bare`: a folder whose name is on the list without the slash at its
 // end. The check takes that name for a file, and Claude Code's sandbox for the folder with what is in it, so the lock shuts it
@@ -11974,7 +12035,7 @@ function whatIsHere(dir, paths) {
   const copies = process.platform === 'win32' ? [] : COPIES.filter((p) => leadsTo(path.join(os.homedir(), p.slice(2)))?.isFolder);
   return {
     files: files.sort(), folders: folders.sort(), open: open.sort(), built: built.sort(), inside, also, names, links, bare, modules, cut, top, copies,
-    within: onLinux ? filesInGitFolders(dir, paths, [...folders, ...also.filter((a) => a.isFolder && !a.name.startsWith('~/')).map((a) => a.name)]) : [],
+    ...(onLinux ? foldersInGit(dir, [...folders, ...also.filter((a) => a.isFolder && !a.name.startsWith('~/')).map((a) => a.name)]) : { split: [], within: [], tooMany: '' }),
     watch: onLinux ? foldersToWatch(tree, [...files, ...open]) : [], places: onLinux ? placesToWatch(tree) : [],
   };
 }
@@ -11989,32 +12050,50 @@ function foldersToWatch(tree, files) {
 
 // Claude Code's sandbox on Linux shows a folder that is shut whole as an empty one. Git takes the files it knows in there for deleted, and
 // "git add -A" puts that into the agent's next commit (tried with 2.1.358). So in a listed folder with files in git each file is shut
-// by itself, and git stops at them. These are the files of such folders, those that git does not know as well.
+// by itself, and git stops at them. `split`: those folders. `within`: the files in them, those that git does not know as well. `tooMany`: why that
+// cannot be done here.
 const FILES_IN_GIT_FOLDERS = 200;
-function filesInGitFolders(dir, paths, folders) {
-  if (folders.length === 0) return [];
-  let known = [];
+function foldersInGit(dir, folders) {
+  const found = { split: [], within: [], tooMany: '' };
+  if (folders.length === 0) return found;
+  const listed = new Set(folders);
+  const split = new Set();
   try {
-    known = execFileSync('git', ['ls-files', '-z', '--', ...folders.slice(0, 500)], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean);
+    for (const file of execFileSync('git', ['ls-files', '-z'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).split('\0')) {
+      for (let at = file.lastIndexOf('/'); at > 0; at = file.lastIndexOf('/', at - 1)) if (listed.has(file.slice(0, at))) split.add(file.slice(0, at));
+    }
   } catch {
-    return []; // no repository
+    if (askGit(dir, '--git-dir') !== null) found.tooMany = 'git does not say which files it knows here, and its sandbox on Linux shows a closed folder as empty, so git could take the files in it for deleted. Put the repository right (git status) and run this again';
+    return found; // no repository
   }
-  const found = [];
-  const queue = folders.filter((f) => known.some((k) => k.startsWith(`${f}/`)));
-  while (queue.length > 0 && found.length <= FILES_IN_GIT_FOLDERS) {
-    const at = queue.shift();
-    let entries = [];
-    try {
-      entries = fs.readdirSync(path.join(dir, at), { withFileTypes: true });
-    } catch {
-      continue; // not ours to read
+  found.split = [...split].sort();
+  const counts = new Map();
+  for (const folder of found.split) {
+    const queue = [folder];
+    while (queue.length > 0 && (counts.get(folder) || 0) <= FILES_IN_GIT_FOLDERS) {
+      const at = queue.shift();
+      let entries = [];
+      try {
+        entries = fs.readdirSync(path.join(dir, at), { withFileTypes: true });
+      } catch {
+        continue; // not ours to read
+      }
+      for (const entry of entries) {
+        if (entry.isDirectory()) queue.push(`${at}/${entry.name}`);
+        else if (entry.isFile()) {
+          found.within.push(`${at}/${entry.name}`);
+          counts.set(folder, (counts.get(folder) || 0) + 1);
+        }
+      }
     }
-    for (const entry of entries) {
-      if (entry.isDirectory()) queue.push(`${at}/${entry.name}`);
-      else if (entry.isFile()) found.push(`${at}/${entry.name}`);
-    }
+    if (found.within.length > FILES_IN_GIT_FOLDERS) break;
   }
-  return found.sort();
+  found.within.sort();
+  const why = 'On Linux its sandbox shows a closed folder as empty, so git would take those files for deleted and put that into the agent\'s next commit';
+  const big = found.split.find((folder) => (counts.get(folder) || 0) > FILES_IN_GIT_FOLDERS);
+  if (big) found.tooMany = `${big}/ is on the list with more than ${FILES_IN_GIT_FOLDERS} files in it, and git knows some of them. ${why}. Take ${big} out of git (git rm -r --cached ${/^[\w./@-]+$/.test(big) ? big : `"${big}"`}), or off the list`;
+  else if (found.within.length > FILES_IN_GIT_FOLDERS) found.tooMany = `the listed folders that git knows files in hold more than ${FILES_IN_GIT_FOLDERS} files together (${found.split.slice(0, 3).join(', ')}${found.split.length > 3 ? ` and ${found.split.length - 3} more` : ''}). ${why}. Take these folders out of git, or off the list`;
+  return found;
 }
 
 // A path as a person writes it: from the home folder where it lies there.
@@ -12497,12 +12576,14 @@ function cmdLock(args, off = false) {
     }
   })() : [];
   const singles = process.platform === 'linux' && plan.done.length > 0 ? plan.here.files.length + plan.here.built.length + (claudeOn ? plan.here.within.length : 0) : 0;
+  const depth = process.platform === 'linux' && ownCodex ? Number(/^glob_scan_max_depth = (\d+)$/m.exec(plan.writes.find(([file]) => file === codexFile)?.[1] || '')?.[1] || 1) : 1;
   const cannotSplit = codexOn && !ownCodex ? pathsForCodex(plan.paths).filter((p) => !plan.paths.folders.includes(p) && !withoutOpen(p, plan.paths) && [...plan.paths.shown, ...plan.paths.certs].some((name) => closesName(p, name.replace(/\*/g, 'x')))) : [];
   say('Good to know:', [
     ...(plan.done.length > 0 && onDisk.length > 0 ? [`${diskAgents.length < plan.done.length ? `${AGENT_NAMES[diskAgents[0]]} on a Mac: ` : 'On a Mac '}${onDisk.length > 4 ? few(onDisk) : inWords(onDisk)} ${onDisk.length > 1 ? 'are' : 'is'} shut on the whole disk, in other projects and temporary folders too.`] : []),
     ...(claudeOn && plan.paths.allIn && plan.paths.shown.length > 0 ? ['Claude Code: a template that is made later in a folder below the top stays shut until npx guards-md lock is run again, because a whole folder is on the list. So does a public certificate that comes later anywhere but in site-packages or vendor.'] : []),
     ...(slowRules.length > 0 ? [`Claude Code: .claude/settings.json has ${slowRules.length} rules such as "${slowRules[0]}", and with its sandbox on they make each command and each file it opens slower. Those of guards-md itself go with npx guards-md sync: the check refuses such a call by itself.`] : []),
     ...(singles > 100 ? [`${count(singles)} files are shut one by one here, and on Linux that takes about a millisecond each before every command. A folder on the list counts as one.`] : []),
+    ...(depth > 1 ? [`Codex on Linux: a path with a bracket in it is on the list (${few([...plan.here.folders, ...plan.here.files].filter((f) => /[[{]/.test(f)))}), so before every command it looks ${depth} names deep into the folders that it watches. In a project with very many files that takes time.`] : []),
     ...(cannotSplit.length > 0 ? [`Codex: templates stay shut as well, because of ${inWords(cannotSplit.map((p) => `"${p.replace(/^\*\*\//, '')}"`))} on the list.`] : []),
     ...(codexOn ? [
       tried === 'shut' ? `Codex: tried just now, and none of the listed files opened.${plan.here.codexSeconds > 4 ? ` The command took ${Math.round(plan.here.codexSeconds)} seconds to start. If that is so each time, fewer single files on the list make it quicker: a folder, or a name alone.` : ''}` : tried && !opens ? `Codex: written, and not tried, because ${tried}.` : '',
@@ -12580,8 +12661,8 @@ function lockState(dir) {
   }
 }
 
-function tellLock(dir) {
-  const { agents, plan, behind, left, openings = [], fresh = [] } = lockState(dir);
+function tellLock(dir, state = lockState(dir)) {
+  const { agents, plan, behind, left, openings = [], fresh = [] } = state;
   if (agents.length === 0) {
     // The lock is written at the top of a repository only, so in a folder below it the next step is not "lock" here.
     const top = gitFolderBelowTop(dir) ? gitTopLevel(dir) : '';

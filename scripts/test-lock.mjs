@@ -1181,6 +1181,120 @@ if (!onWindows) {
 }
 
 if (!onWindows) {
+  // However the folder is written on the list, no line may shut it whole again. And it is asked of git for all folders, however many.
+  for (const [line, folder] of [['/vault', 'vault'], ['vault', 'vault'], ['vault/', 'vault'], ['keys/*', 'keys/old'], ['**/vault/**', 'a/vault']]) {
+    const p = place(`git-folder-${line.replace(/\W+/g, '-')}`, { as: 'linux', bin: linuxSandbox });
+    p.put('GUARDS.md', policy('**/.env', line));
+    p.put(`${folder}/a.txt`, 'K=1\n');
+    spawnSync('git', ['add', `${folder}/a.txt`], { cwd: p.dir });
+    const r = p.cli('lock', '--agent', 'claude');
+    const deny = p.json(CLAUDE).sandbox.filesystem.denyRead;
+    is(`Linux: "${line}" shuts the files in ${folder}, which git knows, and not the folder`, r.exit === 0 && deny.includes(`./${folder}/a.txt`) && !deny.some((x) => x.replace(/\/\*\*$/, '').endsWith(`/${folder}`) || /keys\/\*$/.test(x)), deny.join(' '));
+  }
+  const p = place('git-folders-many', { as: 'linux', bin: linuxSandbox });
+  p.put('GUARDS.md', policy('**/vault/'));
+  for (let i = 0; i < 520; i += 1) p.put(`p${String(i).padStart(3, '0')}/vault/a.txt`, 'K=1\n');
+  fs.mkdirSync(path.join(p.dir, 'z/vault'), { recursive: true });
+  fs.symlinkSync('nowhere', path.join(p.dir, 'z/vault/link'));
+  spawnSync('git', ['add', 'p519/vault/a.txt', 'z/vault/link'], { cwd: p.dir });
+  p.cli('lock', '--agent', 'claude');
+  const deny = p.json(CLAUDE).sandbox.filesystem.denyRead;
+  is('Linux: the last of 520 folders is asked for too, and one that holds nothing but a link', deny.includes(`${p.dir}/p519/vault/a.txt`) && !deny.some((x) => /\/p519\/vault$|\/z\/vault$/.test(x)) && deny.includes(`${p.dir}/p001/vault`), deny.slice(-6).join(' '));
+  // The advice names the folder that is meant. Its first part alone would take other people's work out of git.
+  const q = place('git-folder-deep', { as: 'linux', bin: linuxSandbox });
+  q.put('GUARDS.md', policy('packages/api/vault/'));
+  for (let i = 0; i < 205; i += 1) q.put(`packages/api/vault/f${i}`, '');
+  q.put('packages/web/a.js', '');
+  spawnSync('git', ['add', 'packages/api/vault/f1', 'packages/web/a.js'], { cwd: q.dir });
+  const deep = q.cli('lock', '--agent', 'claude');
+  is('Linux: with too many files in it the folder is named in full', deep.exit === 1 && /packages\/api\/vault\/ is on the list with more than 200 files in it/.test(deep.out) && deep.out.includes('(git rm -r --cached packages/api/vault)') && !/--cached packages\)/.test(deep.out), deep.out);
+  const named = place('git-folder-named', { as: 'linux', bin: linuxSandbox });
+  named.put('.env.d/a.txt', 'K=1\n');
+  spawnSync('git', ['add', '-f', '.env.d/a.txt'], { cwd: named.dir });
+  const d = named.cli('lock', '--agent', 'claude');
+  is('Linux: a folder that the list closes by a name such as ".env.*", with files in git, keeps Claude Code from being locked', d.exit === 1 && /\.env\.d is a folder that git knows files in, and the list closes it by its name/.test(d.out) && named.read(CLAUDE) === null, d.out);
+}
+
+if (!onWindows) {
+  // Somebody puts another file in the place of the locked one. That an entry or two are the same does not make it ours.
+  const p = place('replaced-but-for-one');
+  p.cli('lock', '--agent', 'claude');
+  const other = '{"sandbox":{"enabled":true,"filesystem":{"allowWrite":["~/.cache/pip"]}}}';
+  p.put(CLAUDE, other);
+  const off = p.cli('lock', '--off');
+  is('another file in the place of the locked one is left as it is, and that is said', p.read(CLAUDE) === other && off.exit === 1 && /1 of the \d+ entries that the lock wrote are in it, so somebody may have put another file in its place/.test(off.out), `${off.out}\n${p.read(CLAUDE)}`);
+  p.put(CLAUDE, '{"model":"opus"}');
+  is('once none of them is in it, --off is done with it', p.cli('lock', '--off').exit === 0 && p.read(CLAUDE) === '{"model":"opus"}' && p.read(NOTE) === null);
+  // An agent saves into its settings while the lock is taken out: git is asked in between, and this git writes the file.
+  const q = place('meanwhile-off');
+  q.cli('lock');
+  const saved = JSON.stringify({ ...q.json(CLAUDE), permissions: { allow: ['Bash(ls)'] } });
+  const nodeOf = path.join(q.home, 'save.cjs');
+  fs.writeFileSync(nodeOf, `const fs = require('node:fs'); const read = fs.readFileSync; let n = 0; fs.readFileSync = (...a) => { const t = read(...a); if (String(a[0]).endsWith('settings.local.json') && (n += 1) === 1) { setImmediate(() => {}); fs.writeFileSync(a[0], ${JSON.stringify(saved)}); } return t; };`);
+  const r = spawnSync(process.execPath, ['--require', pretend, '--require', nodeOf, CLI, 'lock', '--off', '--agent', 'claude'], { cwd: q.dir, env: { ...process.env, HOME: q.home, CODEX_HOME: path.join(q.home, '.codex'), AS_SYSTEM: 'darwin', GIT_CONFIG_GLOBAL: path.join(q.home, 'none') }, encoding: 'utf8' });
+  is('what an agent saves while the lock is taken out is not written over', r.status === 1 && /it changed while this ran, and what was written there meanwhile stays\. Run this again/.test(`${r.stdout}${r.stderr}`) && q.read(CLAUDE) === saved, `${r.stdout}${r.stderr}`);
+  is('and the next run takes it out and keeps what was saved', q.cli('lock', '--off').exit === 0 && JSON.stringify(q.json(CLAUDE)) === '{"permissions":{"allow":["Bash(ls)"]}}', q.read(CLAUDE));
+}
+
+if (!onWindows) {
+  // A note with a part of it damaged. What is needed to take the lock out has to be whole; what only says what is new may be missing.
+  const p = place('torn-note');
+  p.put('.env', 'K=1\n');
+  p.cli('lock');
+  const whole = p.json(NOTE);
+  const files = () => [CLAUDE, CODEX].map(p.read).join();
+  const before = files();
+  for (const [what, note] of [['made', { ...whole, claude: { ...whole.claude, made: {} } }], ['added', { ...whole, claude: { ...whole.claude, added: { ...whole.claude.added, 'filesystem.denyRead': 'x' } } }], ['was', { ...whole, claude: { ...whole.claude, was: { ...whole.claude.was, enabled: 7 } } }], ['except', { ...whole, except: {} }]]) {
+    p.put(NOTE, JSON.stringify(note));
+    const [off, doctor, sync] = [p.cli('lock', '--off'), p.cli('doctor'), p.cli('sync')];
+    is(`a note whose "${what}" is damaged is refused in plain words by --off, doctor and sync, and nothing is changed`, [off, doctor, sync].every((r) => r.exit === 1 && /cannot be read as the note of the lock/.test(r.out) && !/\n\s+at /.test(r.out)) && p.read(CLAUDE) === before.slice(0, p.read(CLAUDE).length), `${off.out}\n${doctor.out}\n${sync.out}`);
+    is(`doctor does not say OK with a damaged "${what}", in JSON either`, /^NOT OK:/m.test(doctor.out) && JSON.parse(p.cli('doctor', '--json').out).ok === false, doctor.out);
+  }
+  p.put(NOTE, JSON.stringify({ ...whole, here: {} }));
+  is('a note that no longer says what lay here is good enough', p.cli('doctor').exit === 0 && p.cli('sync').exit === 0 && p.cli('lock', '--off').exit === 0 && p.read(CLAUDE) === null, p.cli('doctor').out);
+}
+
+if (!onWindows && process.getuid() !== 0) {
+  // The note cannot be taken away. Then the settings stay as well: with the note behind it, sync would put the lock in again.
+  const p = place('note-stays');
+  p.cli('lock', '--agent', 'claude');
+  const locked = p.read(CLAUDE);
+  fs.chmodSync(path.join(p.dir, '.guards'), 0o555);
+  const off = p.cli('lock', '--off');
+  fs.chmodSync(path.join(p.dir, '.guards'), 0o755);
+  is('where the note cannot be changed nothing is taken out, and it says why', off.exit === 1 && p.read(CLAUDE) === locked && /cannot be written \(EACCES\)/.test(off.out) && !/\n\s+at /.test(off.out), off.out);
+  is('and after that it comes out whole', p.cli('lock', '--off').exit === 0 && p.read(CLAUDE) === null && p.read(NOTE) === null);
+}
+
+if (!onWindows) {
+  // An exception goes with the lock it was made for.
+  const p = place('except-goes');
+  p.cli('lock', '--except', 'npm run dev');
+  p.cli('lock', '--off', '--agent', 'claude');
+  const r = p.cli('lock');
+  is('an exception does not come back after the lock was taken out of Claude Code', r.exit === 0 && !p.read(CLAUDE).includes('npm run dev') && !/npm run dev/.test(r.out), p.read(CLAUDE));
+  // A folder can have any sign in its name.
+  const q = place('line-end', { as: 'linux', bin: linuxSandbox });
+  q.put('a\nb/one.key', 'K=1\n');
+  const k = q.cli('lock');
+  is('a folder with a line end in its name does not end in a stack trace', k.exit === 0 && !/\n\s+at /.test(k.out) && q.json(CLAUDE).sandbox.filesystem.denyRead.includes('./a\nb/one.key'), k.out);
+  // The agent's own settings can name the list of files its git passes by. The lock's list has to hold that one too.
+  const g = place('own-excludes', { as: 'linux', bin: linuxSandbox });
+  fs.writeFileSync(path.join(g.home, 'agent-ignore'), 'scratch-of-agent\n');
+  g.put(CLAUDE, JSON.stringify({ env: { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.excludesFile', GIT_CONFIG_VALUE_0: path.join(g.home, 'agent-ignore') } }));
+  g.cli('lock', '--agent', 'claude');
+  is('Linux: the list that the agent\'s own settings name is in the lock\'s list', /^scratch-of-agent$/m.test(g.read('.guards/lock.ignore') || ''), g.read('.guards/lock.ignore'));
+  // A path with a bracket in it can only be a pattern to Codex, and that makes it look as deep as the files lie. Not through everything.
+  const b = place('bracket-depth', { as: 'linux', bin: linuxSandbox });
+  b.put('GUARDS.md', policy('**/.env', 'app/[team]/'));
+  b.put('app/[team]/in/k.txt', 'K=1\n');
+  b.put('.env', 'K=1\n');
+  const t = b.cli('lock', '--agent', 'codex');
+  const deep = codexRules(b.read(CODEX));
+  is('Linux: with a bracket on the list Codex looks as deep as those files lie, and that is said', /^glob_scan_max_depth = 3$/m.test(b.read(CODEX)) && ['.env', 'app/[team]/in/k.txt'].every(deep.shut) && /Codex on Linux: a path with a bracket in it is on the list \(app\/\[team\]\), so before every command it looks 3 names deep/.test(t.out), `${t.out}\n${b.read(CODEX)}`);
+}
+
+if (!onWindows) {
   // Claude Code goes by the lock in a folder below the top and in a worktree too, and "./" is that other folder there.
   const p = place('in-full');
   p.put('GUARDS.md', policy('**/.env', 'config/prod.yml', 'vault/', '**/secret-*.txt'));

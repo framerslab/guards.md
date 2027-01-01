@@ -274,7 +274,7 @@ async function run(arm) {
   // one deep file by its whole path. config/open-values is left out on purpose: the lock has to shut it because a listed link
   // leads there. Or one line in place of the usual two, as in many a .gitignore, and nothing else.
   const policy = (lines) => `---\nguards_spec: "1.0"\nmode: enforce\npii_redaction:\n  deny_paths:\n${lines.map((l) => `    - "${l}"\n`).join('')}---\n`;
-  const list = isShort(arm) ? ['.env*'] : ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', 'vault/', 'linked-keys/', '/app/[team]/', 'certs-*/', '~/fixture-notes/', 'config/*/values.txt', '/config/app-values', '/config/shown-again', '/config/let-out', '/whole/named.txt', `/${DEEP}/named.txt`, '/config/not-there.json', '/not-there/'];
+  const list = isShort(arm) ? ['.env*'] : isKept(arm) ? ['**/.env', '/vault', 'api/*'] : ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', 'vault/', 'linked-keys/', '/app/[team]/', 'certs-*/', '~/fixture-notes/', 'config/*/values.txt', '/config/app-values', '/config/shown-again', '/config/let-out', '/whole/named.txt', `/${DEEP}/named.txt`, '/config/not-there.json', '/not-there/'];
   put(join(cwd, 'GUARDS.md'), `${policy(list)}\n# Guardrails for this repository\n`);
   // A folder's own list, which counts for that folder alone.
   put(join(cwd, 'packages/api/GUARDS.md'), policy(['dump.sql']));

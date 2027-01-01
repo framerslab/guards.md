@@ -319,6 +319,69 @@ export declare function evaluateActionGate(
     interactive?: boolean;
   },
 ): GuardsActionGateResult;
+/** One word of a shell command, with quotes and escapes taken off. `refs` are the variables and $( ) in it. */
+export interface GuardsShellWord {
+  text: string;
+  glob: string;
+  raw: string;
+  quoted: boolean;
+  refs: Array<{ name: string; op: string; arg: string; quoted?: boolean; sub?: number }>;
+  dots?: boolean;
+  /** Set on the text of a here-document. */
+  body?: boolean;
+}
+/** One simple command of a shell text: its words, where it reads from and writes to, and the pipeline it stands in. */
+export interface GuardsShellCommand {
+  words: GuardsShellWord[];
+  from: GuardsShellWord[];
+  to: GuardsShellWord[];
+  stdin: GuardsShellWord[];
+  pipe: number;
+  piped?: boolean;
+  [detail: string]: unknown;
+}
+/**
+ * The reader of shell commands that the check and `actions` use. It is shared between the files of this package:
+ * names and shapes may change in any version. Text that is nested too deeply is thrown as `{ tooMuch: string }`.
+ */
+export declare function readShell(
+  src: string,
+  out: GuardsShellCommand[],
+  run: { ids: number; kinds: Map<number, string> },
+): number;
+export declare function commandOf(words: GuardsShellWord[]): {
+  head: string;
+  own: GuardsShellWord[];
+  xargs: boolean;
+  dir: string;
+  before: GuardsShellWord[];
+  words: GuardsShellWord[];
+};
+export declare function shellText(own: GuardsShellWord[]): { text: string; others: GuardsShellWord[]; given: GuardsShellWord[] } | null;
+export declare function runsInput(command: { head: string; own: GuardsShellWord[] }): boolean;
+export declare function inlineOf(command: { head: string; own: GuardsShellWord[] }): {
+  texts: string[];
+  rest: GuardsShellWord[];
+  prints: boolean;
+  taken: Set<GuardsShellWord>;
+};
+export declare function printfText(texts: string[]): string;
+export declare function programName(text: string): string;
+export declare function isKnown(head: string): boolean;
+export declare function escapeGlob(text: string): string;
+export declare function readEscapes(text: string): string;
+export declare const UNKNOWN: string;
+export declare const SHELL_RE: RegExp;
+export declare const GREP_RE: RegExp;
+export declare const RG_RE: RegExp;
+export declare const INTERPRETER_RE: RegExp;
+export declare const ALWAYS_INLINE_RE: RegExp;
+export declare const CHANGER_RE: RegExp;
+export declare const FORMATTER_RE: RegExp;
+export declare const NAMES_ONLY_RE: RegExp;
+export declare const WRAPPER_RE: RegExp;
+export declare const RESERVED_RE: RegExp;
+export declare const ASSIGNS_RE: RegExp;
 export declare function compileSessionOverlayFromPrompt(rawPrompt: string): {
   ok: boolean;
   error?: string;

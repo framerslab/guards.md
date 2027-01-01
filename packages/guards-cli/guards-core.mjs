@@ -4457,6 +4457,477 @@ export function compilePolicyFromPrompt(rawPrompt, options = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Reading shell commands: one reader for the check, the library and mcp-wrap
+// ---------------------------------------------------------------------------
+
+// What stands behind the last slash, as path.posix.basename says it.
+function lastPart(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '/') end -= 1;
+  return text.slice(text.lastIndexOf('/', end - 1) + 1, end);
+}
+
+export const SHELL_RE = /^(?:(?:ba|z|da|k|a|fi|c|tc|mk|y)?sh|pwsh|powershell|cmd|su|script)$/i; // su and script take a command after -c as well
+export const GREP_RE = /^(?:[efz]?grep|rgrep|ugrep|ug)$/;
+export const RG_RE = /^(?:rg|ag|ack)$/;
+const WINDOWS_SEARCH_RE = /^(?:findstr|select-string|sls)$/i;
+export const INTERPRETER_RE = /^(?:i?python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|tsx|ts-node|perl|raku|ruby|irb|rails|php|lua|julia|Rscript|R|osascript|elixir|iex|swift|tclsh|groovy|emacs|sqlite3|duckdb|[mn]?awk)$/;
+export const ALWAYS_INLINE_RE = /^(?:[mn]?awk|sqlite3|duckdb)$/; // their first words are a program without any flag
+const READER_RE = /^(?:cat|bat|batcat|tac|nl|head|tail|less|more|zless|zmore|[gbx]?zcat|sed|cut|sort|uniq|strings|xxd|od|hexdump|base64|column|pr|expand|unexpand|fmt|fold|paste|comm|cmp|cp|tar|zip|gzip|source|\.|jq|yq|diff|rev|iconv|curl|scp|gpg|openssl|type|get-content|gc)$/i;
+export const CHANGER_RE = /^(?:rm|rmdir|rimraf|trash|trash-put|unlink|shred|srm|mv|cp|ln|install|rsync|ditto|chmod|chown|chgrp|chflags|chattr|setfacl|truncate|dd|tee|sponge|patch|ed|ex|vim?|nvim|nano|emacs|sd|rpl|dos2unix|unix2dos|touch|del|erase|rd|ri|move|mi|ren|rni|rename|copy|cpi|xcopy|robocopy|ni|sc|ac|clc|(?:set|add|clear)-content|out-file|(?:remove|move|rename|copy|new)-item)$/i;
+export const FORMATTER_RE = /^(?:yq|prettier|eslint|biome|dprint|black|ruff|mdformat|markdownlint|gofmt|rustfmt|sort)$/;
+
+// They say that a file is there, how large it is or what it hashes to, never what is in it.
+export const NAMES_ONLY_RE = /^(?:ls|exa|eza|lsd|dir|gci|get-childitem|tree|stat|file|du|test|\[|\[\[|basename|dirname|realpath|readlink|which|whereis|wc|md5|md5sum|sha[0-9]*sum|shasum|cksum|mkdir|fd|fdfind|locate|test-path)$/i;
+export const WRAPPER_RE = /^(?:sudo|doas|env|command|builtin|exec|time|timeout|nice|ionice|nohup|setsid|stdbuf|unbuffer|caffeinate|chronic|watch|parallel|busybox|xargs|npx|bunx|pnpx|uvx?|pipx|poetry|pipenv|npm|pnpm|yarn|bundle|mise|doppler|op|flock|setpriv|taskset|chrt|setarch|runuser|gosu|su-exec|firejail|faketime|foreach-object|%)$/i;
+export const RESERVED_RE = /^(?:[{}!]|if|then|else|elif|fi|while|until|do|done|esac|coproc|function|time)$/;
+export const ASSIGNS_RE = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=([\s\S]*)$/;
+export const UNKNOWN = '__UNKNOWN__'; // what a variable nobody set stands for
+const GNU_RE = /^g((?:cat|cp|mv|rm|ln|dd|tee|sed|awk|cut|od|nl|tac|head|tail|sort|uniq|touch|chmod|chown|chgrp|install|truncate|shred|unlink|find|[ef]?grep|ls|stat|wc|du|xargs|base64|paste|tar|env|timeout|nice|realpath|readlink|mkdir))$/;
+export const programName = (text) => lastPart(String(text || '').replace(/\\/g, '/')).replace(/\.exe$/i, '').replace(GNU_RE, '$1');
+const opensFiles = (head) => READER_RE.test(head) || GREP_RE.test(head) || RG_RE.test(head) || WINDOWS_SEARCH_RE.test(head) || INTERPRETER_RE.test(head);
+export const isKnown = (head) => opensFiles(head) || SHELL_RE.test(head) || CHANGER_RE.test(head) || FORMATTER_RE.test(head) || NAMES_ONLY_RE.test(head) || /^(?:find|git|eval|echo|printf|trap|for|read)$/.test(head);
+export const escapeGlob = (text) => text.replace(/[\\*?[\]{},]/g, '\\$&');
+
+// $x, ${x} and ${x:-y} at `i`: the name, what is done to it, and how long it is written.
+function readVariable(src, i) {
+  const plain = /^\$(?:([A-Za-z_]\w*)|([0-9@*#?!$-]))/.exec(src.slice(i, i + 200));
+  if (plain) return { ref: { name: plain[1] || plain[2], op: '', arg: '' }, length: plain[0].length };
+  if (src[i + 1] !== '{') return null;
+  let open = 0;
+  let j = i + 1;
+  for (; j < src.length; j += 1) {
+    if (src[j] === '\\') j += 1;
+    else if (src[j] === '{') open += 1;
+    else if (src[j] === '}' && (open -= 1) === 0) break;
+  }
+  const m = /^([!#~=^]?)([A-Za-z_]\w*|[0-9@*])(\[[^\]]*\])?(?:(:?[-=+?]|%%?|##?|\/\/?|\^\^?|,,?|:)([\s\S]*))?$/.exec(src.slice(i + 2, j));
+  return { ref: m ? { name: m[2], sigil: m[1], op: m[4] || '', arg: m[5] || '', all: /^\[[@*]\]$/.test(m[3] || '') } : { name: '', op: '', arg: src.slice(i + 2, j) }, length: Math.min(j, src.length) - i + 1 };
+}
+
+// The inside of $'…' with its escapes turned into the characters they stand for.
+export const readEscapes = (text) => text.replace(/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,6}|[0-7]{1,3}|[\s\S])/g, (_m, code) => {
+  if (/^[xuU]./.test(code)) return String.fromCodePoint(Math.min(parseInt(code.slice(1), 16) || 0, 0x10ffff));
+  if (/^[0-7]/.test(code)) return String.fromCharCode(parseInt(code, 8) & 255);
+  return { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' }[code] || code;
+});
+
+// What printf makes of its format and the words behind it.
+export function printfText(texts) {
+  const [format = '', ...given] = texts[0] === '--' ? texts.slice(1) : texts;
+  const shape = readEscapes(format);
+  let out = '';
+  do {
+    const before = given.length;
+    out += shape.replace(/%([-+ 0#]*)(\d+|\*)?(?:\.(\d+|\*)?)?([a-zA-Z])|%%/g, (m, flags, width, precision, kind) => {
+      if (m === '%%') return '%';
+      const word = given.shift() || '';
+      if (width === '*' || precision === '*' || !/[sbqcdiuxXofF]/.test(kind)) return UNKNOWN;
+      const number = Number(word) || 0;
+      let said = kind === 'b' ? readEscapes(word) : kind === 'c' ? word.slice(0, 1) : /[sq]/.test(kind) ? word : /[fF]/.test(kind) ? number.toFixed(Math.min(20, Number(precision === undefined ? 6 : precision))) : Math.trunc(number).toString(/x/i.test(kind) ? 16 : kind === 'o' ? 8 : 10);
+      if (/[sb]/.test(kind) && m.includes('.')) said = said.slice(0, Number(precision || 0));
+      const wide = Math.min(4096, Number(width || 0));
+      return flags.includes('-') ? said.padEnd(wide) : said.padStart(wide, flags.includes('0') && !/[sbcq]/.test(kind) ? '0' : ' ');
+    });
+    if (given.length === before || out.length > 1000000) break;
+  } while (given.length > 0);
+  return out;
+}
+
+// What $( ) gives when it only asks where it is: the project's folder, this one, or one of git's own.
+const whereAsked = (code) => {
+  if (/^\s*git\s+rev-parse\s+--show-toplevel\b/.test(code)) return 'root';
+  const git = /^\s*git\s+rev-parse\s+--git-(?:(?:common-)?dir\b|path\s+["']?([\w/.-]+))/.exec(code);
+  if (git) return `.git${git[1] ? `/${git[1]}` : ''}`;
+  if (/^\s*mktemp\b/.test(code)) return 'NEW'; // a folder or file that is not there yet, outside the project
+  return /^\s*(?:pwd\b|dirname\s+(?:--\s+)?["']?\$|realpath\s+\.\s*$|readlink\s+-f\s+\.\s*$)/.test(code) ? 'cwd' : '';
+};
+
+/**
+ * The simple commands of a shell text, pushed to `out`: their words with quotes and escapes taken off, the files they are
+ * redirected from and to, and what they are handed on standard input. Each knows its pipeline, the loops it stands in and,
+ * inside $( ), the command it is written into. With `inside`, reading stops at the ) that ends it. Answers where it stopped.
+ * What is too much to read is thrown as { tooMuch }.
+ */
+export function readShell(src, out, run, at = 0, inside = false, scope = '', depth = 0, owner = null, sub = 0) {
+  if (depth > 12) throw { tooMuch: 'shell command nested too deeply to read' };
+  const bodies = []; // here-documents whose text starts on the next line
+  const outer = [];
+  const loops = [];
+  let here = scope;
+  let scopes = 0;
+  let cases = 0;
+  let ifs = 0;
+  let maybe = false; // it stands behind && or ||
+  let pipe = (run.ids += 1);
+  let lastPipe = pipe;
+  let cmd;
+  let word;
+  let goes; // where the next word goes when it follows a redirect
+  let kind = {}; // of that redirect: >> and the number before it
+  let joined = ''; // what stands between a command and the one before it
+  const begin = () => {
+    cmd = { words: [], from: [], to: [], stdin: [], scope: here, owner, sub, pipe, loops: loops.slice(), n: (run.ids += 1) };
+    word = null;
+    goes = '';
+  };
+  // `glob` is the word as a pattern in which what was quoted stands for itself, `raw` keeps its backslashes.
+  const add = (text, quoted, raw = text) => {
+    if (!word) word = { text: '', glob: '', raw: '', quoted: false, refs: [], dots: false };
+    word.text += text;
+    word.glob += quoted ? escapeGlob(text) : text;
+    word.raw += raw;
+    word.quoted = word.quoted || quoted;
+  };
+  // A variable, or what a substitution gives, is filled in later: a mark holds its place.
+  const refer = (ref, quoted, raw) => {
+    add('', quoted);
+    const mark = `\uE001${word.refs.length}\uE002`;
+    word.refs.push({ ...ref, quoted });
+    word.text += mark;
+    word.glob += mark;
+    word.raw += raw;
+  };
+  const endWord = () => {
+    if (!word) return;
+    if (goes === 'from' || goes === 'to') cmd[goes].push(goes === 'to' ? { ...word, ...kind } : word);
+    else if (goes === 'text') cmd.stdin.push(word);
+    else if (goes === 'mark' || goes === 'tabbed mark') bodies.push({ cmd, mark: word.text, plain: word.quoted, tabs: goes === 'tabbed mark' });
+    else cmd.words.push(word);
+    word = null;
+    goes = '';
+  };
+  const endCommand = (mark = '') => {
+    endWord();
+    const some = cmd.words.length + cmd.from.length + cmd.to.length > 0;
+    let lead = 0;
+    while (lead < cmd.words.length && RESERVED_RE.test(cmd.words[lead].text)) lead += 1;
+    const front = cmd.words.slice(0, lead).map((w) => w.text);
+    const first = cmd.words[lead] ? cmd.words[lead].text : '';
+    if (first === 'case') cases += 1;
+    if (front.includes('esac')) cases -= 1;
+    ifs += front.filter((w) => w === 'if').length - front.filter((w) => w === 'fi').length;
+    for (const kindOf of [...front.filter((w) => /^(?:if|while|until|\{)$/.test(w)), ...(/^(?:for|select)$/.test(first) ? ['for'] : [])]) {
+      loops.push((run.ids += 1));
+      run.kinds.set(run.ids, kindOf);
+    }
+    cmd.loops = loops.slice();
+    cmd.sure = !maybe && ifs === 0 && cases === 0 && loops.length === 0;
+    for (const w of front) if (/^(?:fi|done|\})$/.test(w) && loops.length > 0) cmd.ends = loops.pop();
+    cmd.then = mark;
+    cmd.joined = joined;
+    cmd.inCase = cases > 0;
+    if (some) joined = mark;
+    if (some) maybe = mark === '&&' || mark === '||';
+    if (some) {
+      out.push(cmd);
+      lastPipe = cmd.pipe;
+    }
+    const waits = !some && mark === '\n' && cmd.piped; // the line ended on a |
+    const piped = mark === '|' || waits;
+    pipe = mark === '|' ? (some ? cmd.pipe : lastPipe) : waits ? cmd.pipe : (run.ids += 1);
+    const shut = some ? '' : cmd.group;
+    begin();
+    cmd.piped = piped;
+    if (piped && shut) cmd.fed = shut; // ( … ) | this
+  };
+  const newScope = () => `${here}.${scopes += 1}`;
+  // $( ), <( ), >( ), $(( )) or ` ` at `i`: the commands in it are read too. Answers where it ends and what it asked.
+  const substitution = (text, i) => {
+    if (text[i] === '`') {
+      let end = i + 1;
+      while (end < text.length && text[end] !== '`') end += text[end] === '\\' ? 2 : 1;
+      const code = text.slice(i + 1, end).replace(/\\([`\\$])/g, '$1');
+      const old = (run.ids += 1);
+      readShell(code, out, run, 0, false, newScope(), depth + 1, cmd, old);
+      return { end, ref: { name: '', where: whereAsked(code), op: '', arg: '', sub: old } };
+    }
+    const numbers = text.startsWith('$((', i) ? arithmetic(text, i + 1) : -1;
+    if (numbers !== -1) return { end: numbers, ref: { name: '', where: '', op: '', arg: '', sub: 0 } };
+    const id = (run.ids += 1);
+    const end = readShell(text, out, run, i + 2, true, newScope(), depth + 1, cmd, id);
+    return { end, ref: { name: '', where: text[i] === '$' ? whereAsked(text.slice(i + 2, end)) : '', op: '', arg: '', sub: id } };
+  };
+  // (( … )): numbers, where << is no here-document. Only what is substituted into it is read. Answers its last ), or -1
+  // when the two ( do not end together: then they are commands.
+  const arithmetic = (text, i) => {
+    run.sums = (run.sums || 0) + 1;
+    if (run.sums > 200) return -1; // thousands of ( in a row
+    let open = 0;
+    let end = -1;
+    for (let j = i; j < text.length && end === -1; j += 1) {
+      if (text[j] === '(') open += 1;
+      else if (text[j] === ')') {
+        open -= 1;
+        if (open === 1 && text[j + 1] === ')') end = j + 1;
+        else if (open <= 1) return -1;
+      }
+    }
+    for (let j = i; j < end; j += 1) if (text[j] === '`' || (text[j] === '$' && text[j + 1] === '(')) j = substitution(text, j).end;
+    return end;
+  };
+  // Inside double quotes, and in a here-document whose end mark is bare, only \ $ and ` ` act. Without `keep` nothing is kept.
+  const soft = (text, from, stop, keep) => {
+    let i = from;
+    for (; i < text.length && text[i] !== stop; i += 1) {
+      if (text[i] === '\\') {
+        i += 1;
+        const next = text[i] || '';
+        if (keep && next !== '\n') add(/["\\$`]/.test(next) ? next : `\\${next}`, true);
+      } else if (text[i] === '`' || (text[i] === '$' && text[i + 1] === '(')) {
+        const made = substitution(text, i);
+        if (keep) refer(made.ref, true, '');
+        i = made.end;
+      } else if (text[i] === '$') {
+        const got = variable(text, i, keep, true);
+        i = got === -1 ? i : got;
+        if (got === -1 && keep) add('$', true);
+      } else if (keep) {
+        add(text[i], true);
+      }
+    }
+    return i;
+  };
+  const variable = (text, i, keep, quoted) => {
+    const got = readVariable(text, i);
+    if (!got) return -1;
+    if (/\$\(|`/.test(got.ref.arg)) soft(got.ref.arg, 0, '', false);
+    if (keep) refer(got.ref, quoted, text.slice(i, i + got.length));
+    return i + got.length - 1;
+  };
+
+  begin();
+  let i = at;
+  for (; i < src.length; i += 1) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (ch === '\\') {
+      i += 1;
+      if (next !== '\n') add(next || '', true, `\\${next || ''}`);
+    } else if ((ch === "'" || ch === '"') && src.indexOf(ch, i + 1) === -1) {
+      add(ch, true); // no end to it: not a quote (cmd.exe reads it's as it stands)
+    } else if (ch === "'") {
+      const end = src.indexOf("'", i + 1);
+      add(src.slice(i + 1, end), true);
+      i = end;
+    } else if (ch === '"') {
+      add('', true);
+      i = soft(src, i + 1, '"', true);
+    } else if (ch === '$' && next === "'") {
+      let end = i + 2;
+      while (end < src.length && src[end] !== "'") end += src[end] === '\\' ? 2 : 1;
+      add(readEscapes(src.slice(i + 2, end)), true);
+      i = end;
+    } else if (ch === '$' && next === '"') {
+      continue; // $"…" is a quote too
+    } else if (ch === '`' || (ch === '$' && next === '(')) {
+      const made = substitution(src, i);
+      refer(made.ref, false, '');
+      i = made.end;
+    } else if (ch === '$' && /^\$(?:IFS(?!\w)|\{IFS(?!\w)[^}]*\})/.test(src.slice(i, i + 40))) {
+      endWord();
+      i += /^\$(?:IFS|\{IFS(?!\w)[^}]*\})/.exec(src.slice(i, i + 40))[0].length - 1;
+    } else if (ch === '$') {
+      const end = variable(src, i, true, false);
+      if (end === -1) add('$', false);
+      else i = end;
+    } else if (ch === ' ' || ch === '\t' || ch === '\r') {
+      endWord();
+    } else if (ch === '#' && !word) {
+      const eol = src.indexOf('\n', i);
+      i = (eol === -1 ? src.length : eol) - 1;
+    } else if (ch === '\n') {
+      endCommand('\n');
+      for (const body of bodies.splice(0)) {
+        const start = i + 1;
+        let line = start;
+        let eol = i;
+        while (line < src.length) {
+          eol = src.indexOf('\n', line);
+          if (eol === -1) eol = src.length;
+          const text = src.slice(line, eol);
+          if ((body.tabs ? text.replace(/^\t+/, '') : text) === body.mark) break;
+          line = eol + 1;
+        }
+        const text = src.slice(start, Math.min(line, src.length));
+        const kept = body.tabs ? text.replace(/^\t+/gm, '') : text;
+        body.cmd.stdin.push({ text: kept, glob: escapeGlob(kept), raw: kept, quoted: true, refs: [], body: true, plain: body.plain });
+        if (!body.plain) soft(text, 0, '', false);
+        i = Math.max(i, Math.min(eol, src.length));
+      }
+    } else if (ch === '&' && next === '>') {
+      endWord(); // &> file
+    } else if (ch === '<' || ch === '>') {
+      const numbered = word && !word.quoted && /^\d+$/.test(word.text) ? Number(word.text) : undefined;
+      if (numbered !== undefined) word = null; // the 2 of 2>
+      else endWord();
+      kind = { more: ch === '>' && next === '>', fd: numbered === 1 ? undefined : numbered };
+      if (next === '(') {
+        const made = substitution(src, i);
+        refer(made.ref, true, '');
+        i = made.end;
+      } else if (src.startsWith('<<<', i)) {
+        i += 2;
+        goes = 'text';
+      } else if (src.startsWith('<<-', i)) {
+        i += 2;
+        goes = 'tabbed mark';
+      } else if (src.startsWith('<<', i)) {
+        i += 1;
+        goes = 'mark';
+      } else {
+        goes = ch === '<' && next !== '>' ? 'from' : 'to';
+        while (src[i + 1] === '>' || src[i + 1] === '|') i += 1; // >> >| <>
+        const same = /^&(?:\d+|-)/.exec(src.slice(i + 1, i + 12)); // 2>&1
+        if (same) {
+          i += same[0].length;
+          goes = '';
+        } else if (src[i + 1] === '&') {
+          i += 1;
+        }
+      }
+    } else if (ch === '(' && next === '(' && !word && cmd.words.every((w) => w.text === 'for' || RESERVED_RE.test(w.text)) && arithmetic(src, i) !== -1) {
+      i = arithmetic(src, i);
+    } else if (ch === '(' && word && !word.quoted && /[*?\]./@+!]$/.test(word.glob) && /^\([^\s()]{1,80}\)/.test(src.slice(i, i + 90))) {
+      // zsh: *(D) says which files a pattern takes, .(env|key) is a choice. bash: @(a|b), !(a) and the like.
+      const said = /^\(([^\s()]+)\)/.exec(src.slice(i, i + 90))[1];
+      const kind = word.glob.slice(-1);
+      if (/[@+!]/.test(kind)) for (const key of ['text', 'glob']) word[key] = word[key].slice(0, -1);
+      if (kind === '!') add('*', false);
+      else if (/[./@+]/.test(kind) || said.includes('|')) add(`{${said.split('|').join(',')},${said.split('|')[0]}}`, false);
+      word.dots = word.dots || said.includes('D') || kind === '!' || /(?:^|\|)\./.test(said);
+      i += said.length + 1;
+    } else if (ch === '(' && !word && cmd.words.length === 2 && /^(?:for|foreach|select)$/.test(cmd.words[0].text)) {
+      add('in', false); // zsh: for f (a b) cat $f
+      endWord();
+      cmd.listed = true;
+    } else if (ch === ')' && cmd.listed) {
+      endCommand();
+    } else if (ch === '(') {
+      const list = word && ASSIGNS_RE.exec(word.text); // files=(a b)
+      endCommand();
+      outer.push(here);
+      here = newScope();
+      begin();
+      if (list) cmd.list = list[1];
+    } else if (ch === ')') {
+      endCommand();
+      if (inside && outer.length === 0 && cases === 0) return i; // with a case open, it ends a pattern
+      const closed = outer.length > 0 ? here : '';
+      if (outer.length > 0) here = outer.pop();
+      begin();
+      cmd.group = closed; // ( … ) > file
+    } else if ((ch === '|' || ch === '&') && next === ch) {
+      i += 1;
+      endCommand(ch + ch);
+    } else if (ch === ';' || ch === '&' || ch === '|') {
+      endCommand(ch);
+      if (ch === '|' && next === '&') i += 1; // |& hands on both outputs
+    } else {
+      add(ch, false);
+    }
+  }
+  endCommand();
+  return i;
+}
+
+// The command itself: `then`, VAR=value and the like off its front, and past sudo, timeout 5, nice -n 10 or xargs -0.
+export const commandOf = (words) => {
+  let at = 0;
+  let xargs = false;
+  let dir = '';
+  for (;;) {
+    while (at < words.length && (RESERVED_RE.test(words[at].text) || ASSIGNS_RE.test(words[at].text))) {
+      const named = words[at].text === 'function' && words[at + 1];
+      at += named ? 2 : 1;
+      if (words[at] && words[at].text === '-p' && words[at - 1].text === 'time') at += 1;
+    }
+    const wrapper = programName(words[at] && words[at].text);
+    const boxed = /^(?:docker|docker-compose|podman|podman-compose|nerdctl|kubectl|oc)$/.test(wrapper);
+    const box = boxed ? words.findIndex((w, i) => i > at && /^(?:exec|run)$/.test(w.text)) : at;
+    if (box === -1 || !(box > at || WRAPPER_RE.test(wrapper) || wrapper === 'script')) break;
+    const list = /^(?:xargs|parallel|foreach-object|%)$/i.test(wrapper);
+    let next;
+    if (boxed || /^(?:sudo|doas)$/.test(wrapper)) {
+      // Past its own flags and their values, and for a container past its name: sudo -u test cat, docker compose run --rm test cat.
+      const valued = boxed
+        ? /^(?:-[ceuwvplmfn]|--(?:env|env-file|user|workdir|volume|publish|name|entrypoint|network|label|memory|cpus|container|namespace|mount|platform|pull|hostname|add-host|cap-add|cap-drop|device|dns|expose|ip|link|restart|runtime|shm-size|tmpfs|ulimit|volumes-from|image))$/
+        : /^(?:-[ughpCDRTUrt]|--(?:user|group|host|prompt|chdir|chroot|role|type|other-user|close-from))$/;
+      const dashes = words.findIndex((w, i) => i > box && w.text === '--');
+      next = dashes === -1 ? box + 1 : dashes + 1;
+      while (dashes === -1 && words[next] && words[next].text.startsWith('-')) next += valued.test(words[next].text) ? 2 : 1;
+      if (dashes === -1 && boxed) next += 1; // the service, the container or the image
+      if (next >= words.length) next = -1;
+    } else {
+      next = words.findIndex((w, i) => i > box && isKnown(programName(w.text)) && !(w.text === 'install' && /^(?:npm|pnpm|yarn|uvx?|pipx|poetry|pipenv|bundle|mise)$/.test(wrapper)));
+    }
+    if (next === -1 && list) {
+      next = at + 1;
+      while (words[next] && words[next].text.startsWith('-')) next += /^(?:-[nIPdLsaE]|--(?:max-args|max-procs|max-lines|delimiter|arg-file))$/.test(words[next].text) ? 2 : 1;
+    }
+    if (next === -1) break;
+    if (wrapper === 'env') words.slice(at, next).forEach((w, i, all) => { if (/^(?:-C|--chdir)$/.test(w.text) && all[i + 1]) dir = all[i + 1].text; else if (/^--chdir=./.test(w.text)) dir = w.text.slice(8); });
+    xargs = xargs || list;
+    at = next;
+  }
+  const own = words.slice(at);
+  return { head: programName(own[0] && own[0].text), own, xargs, dir, before: words.slice(0, at).filter((w) => !ASSIGNS_RE.test(w.text) && !RESERVED_RE.test(w.text)), words };
+};
+
+// The text a shell is told to run: what follows -c, or the rest of the line for cmd and PowerShell.
+export const shellText = (own) => {
+  const head = programName(own[0] && own[0].text);
+  if (!SHELL_RE.test(head)) return null;
+  const whole = /^(?:cmd|pwsh|powershell)$/i.test(head);
+  const at = own.findIndex((w, i) => i > 0 && (whole ? /^(?:-c|-command|\/[ck])$/i : /^-(?!-)[A-Za-z]*c[A-Za-z]*$/).test(w.text));
+  let from = at + 1;
+  while (!whole && at !== -1 && own[from] && /^[-+](?!-)[A-Za-z]+$/.test(own[from].text)) from += /[oO]$/.test(own[from].text) ? 2 : 1; // bash -c -e 'cat .env'
+  if (at === -1 || !own[from]) return null;
+  return { text: whole ? own.slice(from).map((w) => w.raw).join(' ') : own[from].text, others: own.filter((_w, i) => i > 0 && (whole ? i < at : head === 'script' ? i !== from : i < from)), given: whole ? [] : own.slice(from + 1) };
+};
+
+// A shell or an interpreter that is given no script runs what it is handed.
+export const runsInput = ({ head, own }) => (INTERPRETER_RE.test(head || '') ? !own.some((w, i) => i > 0 && /^-m/.test(w.text)) && own.slice(1).every((w) => w.text.startsWith('-'))
+  : own.slice(1).every((w, i, all) => /^[-+]/.test(w.text) || (i > 0 && SHELL_RE.test(head || '') && /^(?:[-+](?!-)[A-Za-z]*[oO]|--(?:rcfile|init-file))$/.test(all[i - 1].text)))) || (SHELL_RE.test(head || '') && own.some((w, i) => i > 0 && /^-(?!-)[A-Za-z]*s[A-Za-z]*$/.test(w.text))) || own.some((w) => /^(?:-|\/dev\/(?:stdin|fd\/0))$/.test(w.text));
+
+// The programs an interpreter is given on the line, and the words that follow its own: its script and what the script is given.
+export const inlineOf = ({ head, own }) => {
+  if (ALWAYS_INLINE_RE.test(head)) return { texts: own.slice(1).map((w) => w.text), rest: [], prints: false, taken: new Set() };
+  const texts = [];
+  const taken = new Set(); // the words that are programs, no files
+  let prints = false;
+  let i = 1;
+  for (; i < own.length; i += 1) {
+    const { text } = own[i];
+    const glued = i > 0 && /^-(?!-)[A-Za-z0-9]*?[ce]([\s\S]*[^A-Za-z0-9.:=,_-][\s\S]*)$/.exec(text); // python3 -c"…"
+    if (glued) {
+      texts.push(glued[1]);
+      taken.add(own[i]);
+    } else if (/^(?:-(?!-)[A-Za-z0-9]*[cepr]|--eval|--execute|--print|eval|runner)$/i.test(text) && own[i + 1]) {
+      prints = prints || /^(?:-(?!-)[A-Za-z0-9]*p|--print)$/.test(text);
+      texts.push(own[i + 1].text);
+      taken.add(own[i + 1]);
+      i += 1;
+    } else if (/^--(?:eval|execute|print)=/.test(text)) {
+      taken.add(own[i]);
+      texts.push(text.slice(text.indexOf('=') + 1));
+    } else if (text === '-m') {
+      if (own[i + 1] && own[i + 1].text === 'timeit') for (const w of own.slice(i + 2)) if (!w.text.startsWith('-')) texts.push(w.text); // it runs what it is given
+      i += 2; // python -m module: the rest is the module's
+      break;
+    } else if (/^(?:-[IWX]|--require|--import|--loader|--experimental-loader|--cwd|--config)$/.test(text)) {
+      i += 1;
+    } else if (/^(?:run|x)$/.test(text) && /^(?:bun|deno)$/.test(head)) {
+      continue;
+    } else if (!text.startsWith('-') || text === '-') {
+      break;
+    }
+  }
+  for (const w of own.slice(i)) if (/^--(?:eval|execute)=/.test(w.text)) texts.push(w.text.slice(w.text.indexOf('=') + 1)); // php artisan tinker --execute=…
+  return { texts, rest: own.slice(i), prints, taken };
+};
+
+// ---------------------------------------------------------------------------
 // Side-Effect Human-Approval Action Gates & Tighten-Only Session Compiler
 // ---------------------------------------------------------------------------
 

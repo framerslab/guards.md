@@ -1098,6 +1098,7 @@ group(() => {
   const r = p.cli('names');
   is('names prints what the settings are called, file by file', r.exit === 0 && r.stdout.includes('.env: API_KEY, DATABASE_URL, EMPTY (empty), PRIVATE_KEY, PORT') && r.stdout.includes('.env.local: TOKEN'), r.out);
   is('and no value, no line of a value, and no other file', !/made-up|MADEUPLINE|NOTE|OTHER|postgres/.test(r.out), r.out);
+  p.mkdir('src');
   is('a folder without one says so', /No \.env file/.test(p.cli('names', 'src').out));
 });
 
@@ -1205,6 +1206,31 @@ group(() => {
     p.put('AGENTS.md', `# Team\n\n${markStart}\n${block}\n${markEnd}\n`);
     const r = p.cli('init');
     is('an earlier block is replaced, and none of it is taken for the user\'s', r.exit === 0 && p.same('AGENTS.md', now) && r.err === '', `${r.err}\n${p.text('AGENTS.md')}`);
+  }
+});
+
+group(() => {
+  // uninstall gives only reasons that it knows to be true.
+  for (const [rel, kind] of [[claude, 'folder'], ['AGENTS.md', 'folder'], ['.claude', 'file']]) {
+    const p = place(`uninstall beside a ${kind} called ${rel}`);
+    if (kind === 'folder') p.mkdir(rel);
+    else p.put(rel, 'x\n');
+    const r = p.cli('uninstall');
+    is('there is nothing of ours, and no check or lock is spoken of', r.exit === 0 && /^Nothing of ours in /.test(r.out) && !/still starts|lock/i.test(r.out), r.out);
+  }
+  const p = place('uninstall with a comment in settings that are not ours');
+  p.put(claude, '{\n  // team\n  "model": "opus"\n}\n');
+  is('settings without a line of ours are not called dirty', /^Nothing of ours in /.test(p.cli('uninstall').out));
+  if (process.platform === 'win32' || process.getuid() === 0) return;
+  for (const [rel, keeps] of [[claude, true], ['AGENTS.md', false], ['.claude/settings.local.json', false]]) {
+    const q = place(`uninstall with ${rel} that cannot be read`);
+    q.put(rel, rel.endsWith('.json') ? '{}\n' : '# Team\n');
+    fs.chmodSync(q.file(rel), 0);
+    q.cli('init', '--agent', 'codex');
+    const r = q.cli('uninstall');
+    fs.chmodSync(q.file(rel), 0o644);
+    is('it says that the file could not be read, and no more than that', r.exit === 1 && r.out.includes(rel) && /(?:could|can)not be read \(EACCES\)|could not be read \(EACCES\)/.test(r.out) && !/still starts the check|stays in place/.test(r.out), r.out);
+    is('the check stays only where the file may start it', q.has(hook) === keeps && (!keeps || /may still start the check/.test(r.out)), r.out);
   }
 });
 
@@ -1475,6 +1501,41 @@ if (process.platform !== 'win32') group(() => { // links and modes work otherwis
   fs.chmodSync(p.file('AGENTS.md'), 0o644);
   const last = p.cli('uninstall');
   is('a second run takes it out', last.exit === 0 && p.same('AGENTS.md', '# Team\n'), last.out);
+});
+
+group(() => {
+  // A file that nobody may read: each is named once, and nothing is said of who wrote it.
+  if (process.platform === 'win32' || process.getuid() === 0) return;
+  const p = place('uninstall with two settings files that cannot be read');
+  p.cli('init', '--hooks', '--all-agents');
+  for (const rel of [gemini, '.aider.conf.yml']) fs.chmodSync(p.file(rel), 0);
+  const r = p.cli('uninstall');
+  for (const rel of [gemini, '.aider.conf.yml']) fs.chmodSync(p.file(rel), 0o644);
+  is('Gemini CLI\'s settings, which hold hooks and servers, are named once with both', r.exit === 1 && r.out.split(`${gemini} could not be read`).length === 2 && /Look in it for deny-paths-hook\.mjs and mcp-guards yourself/.test(r.out), r.out);
+  is('and once in the reason why .guards stays', r.out.includes(`because ${gemini} and .aider.conf.yml may still start the check`), r.out);
+
+  const q = place('a check that cannot be read');
+  q.cli('init', '--hooks');
+  fs.chmodSync(q.file(hook), 0);
+  const d = q.cli('doctor');
+  const u = q.cli('uninstall');
+  fs.chmodSync(q.file(hook), 0o755);
+  is('doctor says that it cannot be read, and sends nobody to sync, which cannot read it either', d.exit === 1 && /NOT TRIED\..*cannot be read \(EACCES\)/.test(d.out) && !/is not what guards-md|written again/.test(d.out), d.out);
+  is('uninstall says so too and ends with one, since the file stays', u.exit === 1 && q.has(hook) && u.out.includes(`${hook} stays, because it cannot be read (EACCES)`) && !/not a file this tool wrote/.test(u.out), u.out);
+  const again = q.cli('uninstall');
+  is('once it may be read, uninstall takes it away', again.exit === 0 && !q.has('.guards'), again.out);
+});
+
+group(() => {
+  // A file of somebody else in the place of the check: what doctor says to do has to work.
+  const p = place('another file in the place of the check');
+  p.cli('init', '--hooks');
+  p.put(hook, 'console.log("mine");\n');
+  const d = p.cli('doctor');
+  is('doctor says to move it away before sync', d.exit === 1 && /Move it away\. To have the check written again: npx guards-md sync/.test(d.out) && p.cli('sync').exit === 1, d.out);
+  fs.renameSync(p.file(hook), p.file('mine.mjs'));
+  const s = p.cli('sync');
+  is('and then sync writes the check', s.exit === 0 && p.cli('doctor').exit === 0, s.out);
 });
 
 fs.rmSync(root, { recursive: true, force: true });

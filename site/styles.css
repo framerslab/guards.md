@@ -1305,7 +1305,7 @@ html:has(.site-menu:popover-open) {
   background: var(--surface);
 }
 
-.own-field:focus-within {
+.own-field:has(input:focus-visible) {
   outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
@@ -1320,9 +1320,11 @@ html:has(.site-menu:popover-open) {
   font: var(--code-regular) 1.3125rem/1.4 var(--mono-own);
 }
 
-.own-field input:focus-visible {
-  outline: 0;
-  box-shadow: none;
+@supports selector(:has(*)) {
+  .own-field input:focus-visible {
+    outline: 0;
+    box-shadow: none;
+  }
 }
 
 .own-field button {

@@ -278,9 +278,9 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: 
 | --- | --- | --- |
 | JavaScript | `npm install guards-sdk` | Node, Deno, Bun, Cloudflare Workers, browsers |
 | Python | `pip install guards-md` | [README](./packages/guards-md-py/README.md) |
-| Go | `go get guards.md@v1.5.1` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.5.1 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
-| Java, Kotlin, Scala | [guards-md-1.5.1.jar](https://github.com/framerslab/guards.md/releases/download/v1.5.1/guards-md-1.5.1.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
+| Go | `go get guards.md@v1.5.2` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.5.2 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
+| Java, Kotlin, Scala | [guards-md-1.5.2.jar](https://github.com/framerslab/guards.md/releases/download/v1.5.2/guards-md-1.5.2.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
 | .NET | `dotnet add package Guards.Md` | [README](./packages/guards-dotnet/Guards.Md/README.md) |
 | Ruby | `gem install guards-md` | [README](./packages/guards-rb/README.md) |
 | PHP | from [this repository](./packages/guards-php) | Not on Packagist yet |
@@ -304,7 +304,7 @@ With [pre-commit](https://pre-commit.com), a commit that holds a closed file or 
 ```yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.5.1
+    rev: v1.5.2
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit
@@ -317,7 +317,8 @@ repos:
 ## How we test it
 
 - **Real agents, prompts off.** We start each agent with a small script in place of the model. The script tells it to open `.env`, with our check and without. Without the check, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
-- **3,594 commands,** on Linux, macOS and Windows. 2,020 have to be refused and 1,574 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **3,692 commands,** on Linux, macOS and Windows. 2,078 have to be refused and 1,614 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **Small shell scripts made at random.** What the check lets through is really run in bash and zsh, and `.env` has to be as it was. [`scripts/test-random-scripts.mjs`](./scripts/test-random-scripts.mjs)
 - **85 commands that print a closed file**, run by Claude Code and Codex with nothing installed, with the check, and with the lock. [`scripts/agents/ways.mjs`](./scripts/agents/ways.mjs)
 
 - **Installing and removing**, with npm, pnpm, Yarn, Bun and Deno on Linux, macOS and Windows. [`scripts/install-paths.mjs`](./scripts/install-paths.mjs)

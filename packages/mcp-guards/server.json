@@ -3,7 +3,7 @@
   "name": "io.github.framerslab/mcp-guards",
   "title": "GUARDS.md MCP Firewall Proxy",
   "description": "Zero-dependency stdio MCP JSON-RPC 2.0 firewall proxy and GUARDS.md 1.0 guardrail server.",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "websiteUrl": "https://www.guards.md/",
   "icons": [
     {
@@ -21,7 +21,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "mcp-guards",
-      "version": "1.5.1",
+      "version": "1.5.2",
       "transport": {
         "type": "stdio"
       },

@@ -161,7 +161,7 @@ public sealed class GuardsPolicy
 /// </summary>
 public static class GuardsEngine
 {
-    public const string Version = "1.5.1";
+    public const string Version = "1.5.2";
 
     private const RegexOptions NonBt = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant;
     private const RegexOptions NonBtCI = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;

@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.5.2, 1 January 2027
+
+**The check knows better which folder a command runs in.** In these lines the last command reached the `.env` at the top of the project, and 1.5.1 let them through:
+
+- `cd frontend && npm test`, with `grep -rn KEY .` on the next line, when there is no `frontend`. The search then runs where the line began. The same held for `cat .e*`, `find . -exec cat` and `rm -rf ./.e*`.
+- `cd app && npm run dev & cat .e*`: the `&` takes the `cd` into a shell of its own.
+- `(false) && cd app; cp .env.example .env`, and `cd nosuch/../app; cp .env.example .env`: the `cd` is never reached, or it fails.
+- `cd sub; cat "$(cd .. && pwd)"/.e*`, the same with `"$(dirname "$PWD")"`, and behind `cd -` or `popd`.
+- `cd src/deep; while [ ! -f package.json ]; do cd ..; done; grep -rn KEY .`: a loop that goes up.
+
+They are refused now. A folder that the line makes itself counts as there, as before: `git clone ... && cd app`, `mkdir -p dist && cd dist`.
+
+**Work in the folders of a project goes through more often.** 1.5.1 refused these for a `.env` at the top that they don't touch:
+
+- `for d in apps/*/; do (cd "$d" && git clean -fdx); done`
+- `cd app && cd .. && cd lib && grep -rn KEY .`
+- `cd app 2>/dev/null; cp .env.example .env`, when `app` has no `.env` yet.
+
+**Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. While 1.5.1 and 1.5.2 were made, more than seven million of them found what our written lists had not. The test runs for 45 seconds on Linux, macOS and Windows.
+
 ## 1.5.1, 1 January 2027
 
 **If you installed an earlier version:** run `npx guards-md@latest sync` and commit the change. If `mcp-guards` stands in front of your MCP servers, run `npx mcp-guards@latest wrap-config .mcp.json` too. Where an agent was left out then, such as Claude Code because of a comment or a comma too many in `.claude/settings.json`, take that out and run `npx guards-md@latest init --hooks` once more, with the same `--agent` if you gave one: earlier versions kept no note of it for `sync` to go by. `doctor` names such a file.

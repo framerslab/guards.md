@@ -8723,6 +8723,12 @@ function cmdDoctor(args) {
     }
   }
 
+  // From a folder without an installation of its own, check the repository that init would have us start in.
+  const top = gitFolderBelowTop(dir) ? gitTopLevel(dir) : '';
+  if (top && fs.existsSync(path.join(top, HOOK_FILE)) && !fs.existsSync(path.join(dir, HOOK_FILE)) && !fs.existsSync(path.join(dir, '.guards', 'managed.json'))) {
+    if (!jsonOut) console.log('The check is installed at the top of this repository in ' + top + '.');
+    dir = top;
+  }
   const tree = validatePolicyTree(dir);
   const own = loadRepoCustomDetectorsResult(dir);
   if (!own.ok) {

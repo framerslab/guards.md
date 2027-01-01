@@ -432,6 +432,18 @@ await group(async () => {
   is('the value of --agent is no folder', p.cli(p.dir, 'init', '--hooks', '--agent', 'claude').exit === 0);
 });
 
+await group(async () => {
+  const p = place('zed-without-note');
+  p.put('GUARDS.md', '---\nguards_spec: "1.0"\npii_redaction:\n  deny_paths: ["reports.csv"]\n---\n');
+  p.cli(p.dir, 'init', '--hooks');
+  fs.rmSync(path.join(p.dir, '.guards/managed.json'));
+  const own = '{"theme":"One Dark","private_files":["**/reports.csv","notes.txt"]}';
+  p.put('.zed/settings.json', own);
+  const r = p.cli(p.dir, 'uninstall');
+  is('without a record Zed keeps every private file', fs.readFileSync(path.join(p.dir, '.zed/settings.json'), 'utf8') === own);
+  is('uninstall names the setting it left alone', r.exit === 0 && /private_files.*\.zed\/settings\.json/.test(r.out), r.out);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`${checks - wrong} of ${checks} install checks right`);
 process.exit(wrong ? 1 : 0);

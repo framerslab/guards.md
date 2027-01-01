@@ -7092,8 +7092,7 @@ function readManagedManifest(dir) {
     ...empty,
     claudePermissionsDeny: now.length > then.length ? now : then,
     openCodePermissions: ourRun(listIn('.opencode/opencode.json', (s) => s.permissions).map(openCodeRuleKey), legacyOpenCodeRuleKeys(listed)),
-    zedPrivateFiles: listIn('.zed/settings.json', (s) => s.private_files).filter((p) => listed.includes(p)),
-    createdFiles: ['.claude/settings.json', '.codex/hooks.json', '.opencode/opencode.json', '.opencode/package.json', '.cursor/hooks.json', '.windsurf/hooks.json', '.gemini/settings.json', '.qwen/settings.json', '.factory/hooks.json', '.kiro/hooks/guards-md.json', '.zed/settings.json'],
+    createdFiles: ['.claude/settings.json', '.codex/hooks.json', '.opencode/opencode.json', '.opencode/package.json', '.cursor/hooks.json', '.windsurf/hooks.json', '.gemini/settings.json'],
     old: true,
     guessed: why,
   };
@@ -8668,6 +8667,10 @@ function cmdUninstall(args) {
   attempt(AGENT_FILES.zed[0], (file) => {
     const rel = AGENT_FILES.zed[0];
     const opened = openSettings(file, true);
+    if (!note.agents.includes('zed') && !note.zedPrivateFiles.length) {
+      if (Object.hasOwn(opened.value, 'private_files')) left.push(`Left private_files in ${here(file)} unchanged. There is no record of adding entries there.`);
+      return;
+    }
     const next = structuredClone(opened.value);
     if (Array.isArray(next.private_files)) {
       const ours = new Set(note.zedPrivateFiles || []);

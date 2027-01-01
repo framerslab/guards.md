@@ -888,11 +888,11 @@ Page: https://www.guards.md/guardrails/
 
 AI agent guardrails are limits on what an agent may read, run, send and save. Some are text that the model follows, and some are checks that a program makes before a call runs.
 
-Most projects need two or three kinds together. This page lists the kinds, shows one limit written in two of them, and gives the result of a test with 85 commands.
+Most projects need two or three types together. This page lists the types, shows one limit written in two of them, and gives the result of a test with 85 commands.
 
-### The kinds of guardrails
+### Types of guardrails
 
-| Kind | Who decides | Example | What it leaves open |
+| Type | Who decides | Example | What it leaves open |
 | Instructions | The model | "Do not read .env files" in AGENTS.md or CLAUDE.md | A call that goes against the text still runs |
 | Permission rules | The agent's own program | `Read(./.env)` under `deny` in [Claude Code](https://code.claude.com/docs/en/permissions) | Ways to the file that the rule doesn't see. Anthropic names `grep -r` over the folder and a script that opens the file |
 | A check before each call, often named a hook | A program that you choose | GUARDS.md in [Claude Code, Codex and others](https://www.guards.md/agents/) | What the call doesn't show, such as the inside of a script |
@@ -947,7 +947,7 @@ GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")
 
 `.env.example` stays open. In Codex you have to approve the check once in `/hooks`, and [the page on agents](https://www.guards.md/agents/) says what the others need.
 
-### What three kinds stopped in our test
+### Three types in our test
 
 An AI reviewer that had not seen our tests wrote 85 commands that print a closed file. Claude Code 2.1.358 and Codex 0.180.0 each ran all of them on a Mac, without permission prompts. We counted how many printed the file.
 
@@ -974,7 +974,7 @@ On Linux the numbers were 83, 54, 11 and 0 for Claude Code, and 83, 80, 11 and 0
 
 ### What GUARDS.md covers
 
-GUARDS.md is the third kind in the table, and part of the fifth. In a coding agent it refuses closed files. In front of MCP servers it refuses calls for closed files and takes secrets out of what comes back. In your own app, a library takes keys, passwords and personal data out of a reply while it is being written.
+GUARDS.md is the third type in the table, and part of the fifth. In a coding agent it refuses closed files. In front of MCP servers it refuses calls for closed files and takes secrets out of what comes back. In your own app, a library takes keys, passwords and personal data out of a reply while it is being written.
 
 The check doesn't stop a script that the agent writes and then runs. In Claude Code and Codex, [`npx guards-md lock`](https://www.guards.md/agents/#lock) closes the files to scripts as well. Neither is made to stop deleting, pushing or uploading, and neither can take back a secret that is already in the environment or in a log. A sandbox or a container is for that. [YOLO mode](https://www.guards.md/yolo-mode/) has more about runs without prompts.
 
@@ -1275,7 +1275,7 @@ Several agents have a mode in which a second model reviews what would have been 
 | Gemini CLI | [`--approval-mode auto_edit`](https://geminicli.com/docs/reference/configuration/), for edits only | [`security.disableYoloMode`](https://geminicli.com/docs/reference/configuration/) set to `true` |
 | Antigravity CLI | [`agy --mode auto`](https://antigravity.google/docs/permissions/) | A permission preset below Turbo in the [Gemini Admin Console](https://antigravity.google/docs/business/gemini-admin-console/) |
 
-If a deny rule is all you need, [the page on ignore files](https://www.guards.md/ignore-files/) has one to paste for each agent. [The kinds of guardrails](https://www.guards.md/guardrails/) says where rules, checks and sandboxes differ.
+If a deny rule is all you need, [the page on ignore files](https://www.guards.md/ignore-files/) has one to paste for each agent. [Types of guardrails](https://www.guards.md/guardrails/) says where rules, checks and sandboxes differ.
 
 ---
 
@@ -2202,7 +2202,7 @@ You can add your own, for example the prefix of your company's tokens, in [a sma
 
 ### What it does not do
 
-It looks for patterns. It does not find a person's name in a sentence, a diagnosis, or a password that somebody just says. For names and medical text there is [an add-on with a local model](https://www.guards.md/packages/#agentos). And it does not make an app comply with GDPR, HIPAA or PCI by itself. [Other kinds of guardrails](https://www.guards.md/guardrails/)
+It looks for patterns. It does not find a person's name in a sentence, a diagnosis, or a password that somebody just says. For names and medical text there is [an add-on with a local model](https://www.guards.md/packages/#agentos). And it does not make an app comply with GDPR, HIPAA or PCI by itself. [Other types of guardrails](https://www.guards.md/guardrails/)
 
 ---
 
@@ -2506,7 +2506,7 @@ echo "exit $?"
 
 Start with `AGENTS.md` if you use a coding agent at all. Add `GUARDS.md` when there is something in the folder that the agent should not see, which is true for most projects with a `.env` file. Add `llms.txt` when you publish documentation that other people's tools should find.
 
-[Set up GUARDS.md](https://www.guards.md/) · [What we tested](https://www.guards.md/evals/) · [The kinds of guardrails for AI agents](https://www.guards.md/guardrails/) · [GUARDS.md and GUARDRAILS.md side by side](https://www.guards.md/blog/guards-md-and-guardrails-md/)
+[Set up GUARDS.md](https://www.guards.md/) · [What we tested](https://www.guards.md/evals/) · [Types of AI agent guardrails](https://www.guards.md/guardrails/) · [GUARDS.md and GUARDRAILS.md side by side](https://www.guards.md/blog/guards-md-and-guardrails-md/)
 
 ---
 

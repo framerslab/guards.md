@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AI agent guardrails: the kinds, and what each one stops</title>
-  <meta name="description" content="Seven kinds of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them." />
+  <title>Types of AI agent guardrails, deterministic and model-based</title>
+  <meta name="description" content="Seven types of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them." />
   <link rel="canonical" href="https://www.guards.md/guardrails/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/guardrails/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/guardrails/" />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
-  <meta property="og:title" content="AI agent guardrails: the kinds, and what each one stops" />
-  <meta property="og:description" content="Seven kinds of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them." />
-  <meta name="twitter:title" content="AI agent guardrails: the kinds, and what each one stops" />
-  <meta name="twitter:description" content="Seven kinds of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them." />
+  <meta property="og:title" content="Types of AI agent guardrails, deterministic and model-based" />
+  <meta property="og:description" content="Seven types of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them." />
+  <meta name="twitter:title" content="Types of AI agent guardrails, deterministic and model-based" />
+  <meta name="twitter:description" content="Seven types of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/guardrails/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -39,7 +39,7 @@
         "@type": "TechArticle",
         "name": "What AI agent guardrails are",
         "url": "https://www.guards.md/guardrails/",
-        "description": "Seven kinds of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them.",
+        "description": "Seven types of guardrails for AI agents: who decides in each, an example, and what it leaves open. With 85 commands run against three of them.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -150,18 +150,18 @@
       <div class="wrap">
         <h1>What AI agent guardrails are</h1>
         <p class="prose">AI agent guardrails are limits on what an agent may read, run, send and save. Some are text that the model follows, and some are checks that a program makes before a call runs.</p>
-        <p class="prose">Most projects need two or three kinds together. This page lists the kinds, shows one limit written in two of them, and gives the result of a test with 85 commands.</p>
+        <p class="prose">Most projects need two or three types together. This page lists the types, shows one limit written in two of them, and gives the result of a test with 85 commands.</p>
       </div>
     </section>
 
     <section id="kinds" class="doc-section" aria-labelledby="kinds-title">
       <div class="wrap">
-        <h2 id="kinds-title">The kinds of guardrails</h2>
-        <div class="table-scroll" role="region" aria-label="The kinds of AI agent guardrails">
+        <h2 id="kinds-title">Types of guardrails</h2>
+        <div class="table-scroll" role="region" aria-label="Types of AI agent guardrails">
           <table role="table" class="ruled-table stack-table">
             <thead role="rowgroup">
               <tr role="row">
-                <th role="columnheader" scope="col">Kind</th>
+                <th role="columnheader" scope="col">Type</th>
                 <th role="columnheader" scope="col">Who decides</th>
                 <th role="columnheader" scope="col">Example</th>
                 <th role="columnheader" scope="col">What it leaves open</th>
@@ -275,7 +275,7 @@ pii_redaction:
 
     <section id="test" class="doc-section" aria-labelledby="test-title">
       <div class="wrap">
-        <h2 id="test-title">What three kinds stopped in our test</h2>
+        <h2 id="test-title">Three types in our test</h2>
         <p>An AI reviewer that had not seen our tests wrote 85 commands that print a closed file. Claude Code 2.1.358 and Codex 0.180.0 each ran all of them on a Mac, without permission prompts. We counted how many printed the file.</p>
         <div class="table-scroll" role="region" aria-label="Commands that printed a closed file, of 85, on a Mac">
           <table role="table" class="ruled-table stack-table">
@@ -372,7 +372,7 @@ pii_redaction:
     <section id="guards-md" class="doc-section" aria-labelledby="guards-md-title">
       <div class="wrap">
         <h2 id="guards-md-title">What GUARDS.md covers</h2>
-        <p>GUARDS.md is the third kind in the table, and part of the fifth. In a coding agent it refuses closed files. In front of MCP servers it refuses calls for closed files and takes secrets out of what comes back. In your own app, a library takes keys, passwords and personal data out of a reply while it is being written.</p>
+        <p>GUARDS.md is the third type in the table, and part of the fifth. In a coding agent it refuses closed files. In front of MCP servers it refuses calls for closed files and takes secrets out of what comes back. In your own app, a library takes keys, passwords and personal data out of a reply while it is being written.</p>
         <p>The check doesn't stop a script that the agent writes and then runs. In Claude Code and Codex, <a href="/agents/#lock"><code class="nb">npx guards-md lock</code></a> closes the files to scripts as well. Neither is made to stop deleting, pushing or uploading, and neither can take back a secret that is already in the environment or in a log. A sandbox or a container is for that. <a href="/yolo-mode/">YOLO mode</a> has more about runs without prompts.</p>
       </div>
     </section>

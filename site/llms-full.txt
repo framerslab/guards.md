@@ -277,7 +277,7 @@ The operating system then refuses those files to every command the agent runs, a
 - **It names what it can't close:** a file on your list that is committed, since `git show` prints git's own copy, and on a Mac a file that opens in a copy of its whole folder.
 - **It works on Linux and macOS, and for Codex on Windows.** On Linux, Claude Code's sandbox needs `bubblewrap` and `socat`. On Windows, Codex needs the sandbox it calls [elevated](https://learn.chatgpt.com/docs/windows/windows-sandbox), and Claude Code needs WSL2.
 - **Each person runs it once,** since the settings it writes are for one computer. `npx guards-md lock --off` takes it out again, and both files are as they were before.
-[What else to know before you turn it on](https://github.com/framerslab/guards.md#close-the-files-to-scripts-too)
+[OS sandbox lock flags and exceptions](https://github.com/framerslab/guards.md#os-sandbox-lock-npx-guards-md-lock)
 
 ### OpenCode, version 1 and version 2
 
@@ -758,7 +758,7 @@ We ran this with CLI 1.6.7 on a Mac, with a Gemini API key. In the first column 
 
 Google's page on the sandbox [lists `.env` among the files it blocks](https://antigravity.google/docs/sandbox/) by default. For the `.env` of our project that was not so until we added the rule.
 
-### The way out of the sandbox
+### How prompts-off bypasses the sandbox
 
 When the sandbox refuses a command, the CLI tells the model that it can try again outside. With `proceed-in-sandbox` you are asked first. In the mode `auto`, Google says, [only risky actions wait for your yes](https://antigravity.google/docs/permissions/#default-cli-system-behaviors-and-guardrails). With prompts off (`--dangerously-skip-permissions`) nobody is asked, and in our run the second try printed the file. So with prompts off, use the check below as well.
 
@@ -1195,7 +1195,7 @@ Use it in a container or a virtual machine when nobody is watching. On your own 
 
 ### The YOLO flag in each agent
 
-| Agent | Switch it on with | What goes | What still holds |
+| Agent | Switch it on with | What it turns off | What still holds |
 | [Claude Code](https://code.claude.com/docs/en/permission-modes) | `claude --dangerously-skip-permissions` | Most permission prompts | Deny rules, rules that ask, and in most cases a stop before `rm` on your home folder |
 | [Codex](https://learn.chatgpt.com/docs/agent-approvals-security) | `codex --yolo` | The approvals and the sandbox | A hook that you have approved, in our test |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) | `copilot --yolo` | The prompts for tools, paths and web addresses | Deny rules, such as `--deny-tool` |

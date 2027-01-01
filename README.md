@@ -76,7 +76,7 @@ $ npm publish
 GUARDS.md actions.publish_package refused `npm publish`. Leave it to a person, do not look for another way, and go on with the rest.
 ```
 
-- **Built-in action classes (9):** `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email`, and `send_message`, plus custom named rules matching `commands` or `tools` patterns ([docs/actions.md](./docs/actions.md), [SPEC.md §10](./SPEC.md#10-rules-for-actions-11)).
+- **Built-in action classes (9):** `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files`, `spend_money`, `post_public`, `send_email`, and `send_message`, plus custom named rules matching `commands` or `tools` patterns ([docs/actions.md](./docs/actions.md), [SPEC.md section 10](./SPEC.md#10-rules-for-actions-11)).
 - **Decisions:** `deny` refuses immediately; `ask` requires per-call confirmation (and refuses when unattended). Dry runs and read-only commands (`npm publish --dry-run`, `terraform plan`) pass through. Run `npx guards-md@latest sync` before adding `1.1` rules to older hook installs.
 
 ---

@@ -106,6 +106,10 @@
   --btn-solid-fg: #090E0B;
   --btn-solid-border: #7AD977;
   --btn-solid-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 2px 0 #1B4727, 0 4px 14px rgb(92 190 140 / 0.25);
+  --syn-cmt: #A8C2B3;
+  --syn-key: #9DE5F5;
+  --syn-kw: #93EDA8;
+  --syn-str: #F5D598;
   --radius: 8px;
   --radius-large: 16px;
 }
@@ -133,6 +137,10 @@
   --btn-solid-fg: #F8FAF8;
   --btn-solid-border: #042611;
   --btn-solid-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 2px 0 #031B0C, 0 4px 10px rgb(7 59 28 / 0.18);
+  --syn-cmt: #2E4C3B;
+  --syn-key: #004357;
+  --syn-kw: #064D26;
+  --syn-str: #5C2F00;
   --text: #0A1610;
   --muted: #24382C;
   --accent: #003E1A;
@@ -2624,6 +2632,24 @@ html:has(.site-menu:popover-open) {
 
 pre[data-goes-on] {
   mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
+}
+
+/* Cohesive brand terminal syntax highlighting via CSS Custom Highlight API */
+
+::highlight(syn-cmt) {
+  color: var(--syn-cmt);
+}
+
+::highlight(syn-key) {
+  color: var(--syn-key);
+}
+
+::highlight(syn-kw) {
+  color: var(--syn-kw);
+}
+
+::highlight(syn-str) {
+  color: var(--syn-str);
 }
 
 /* On a phone the two panes of the example show all of their lines. */

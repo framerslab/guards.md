@@ -1,6 +1,6 @@
-import { decodeFile, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20270101f';
-import { bindTabs } from '../ui.js?v=20270101f';
-import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270101f';
+import { decodeFile, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20270101g';
+import { bindTabs, initSyntaxHighlighting } from '../ui.js?v=20270101g';
+import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270101g';
 import {
   buildDemoPresets,
   runAgentosGuardStream,
@@ -8,13 +8,13 @@ import {
   scanCustomDetectors,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from '../tier0-engine.js?v=20270101f';
+} from '../tier0-engine.js?v=20270101g';
 import {
   EARLY_AGENTS_MD_SAMPLE,
   STARTER_TEMPLATES,
   compilePolicyFromPrompt,
   withoutUsualSettings,
-} from '../guards-compiler.js?v=20270101f';
+} from '../guards-compiler.js?v=20270101g';
 
 function initCarousel(shellSel, trackSel, prevSel, nextSel) {
   const shell = document.querySelector(shellSel);
@@ -214,6 +214,7 @@ const updateWbTabsCarousel = initCarousel('[data-wb-carousel]', '#wb-tablist', '
 const updatePrevFileCarousel = initCarousel('[data-wb-prevfile-carousel]', '[data-wb-prevfile-strip]', '[data-wb-prevfile-prev]', '[data-wb-prevfile-next]');
 
 initTableScrollCarousels();
+initSyntaxHighlighting();
 
 const tabButtons = Array.from(document.querySelectorAll('[data-wb-tab]'));
 const panels = {

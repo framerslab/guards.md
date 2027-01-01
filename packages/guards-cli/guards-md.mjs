@@ -8533,7 +8533,7 @@ const startIn = (folder) => `const d=${folder},i=p=>import(url.pathToFileURL(pat
 const CLAUDE_START = startIn("process.env.CLAUDE_PROJECT_DIR||'.'");
 const CLAUDE_COMMAND = `node -e "${CLAUDE_START}"`;
 // Codex starts hooks from where it was started itself, so the folder is found from the top of the repository, and the copy in the git folder is told
-// which one it is. The text is the same for every shell: JavaScript reads \u{24} as a $, and no shell does.
+// which one it is. The text is the same for every shell: JavaScript reads \u{24} as a $, and sh, PowerShell and cmd.exe do not.
 const codexStart = (below) => startIn("process.env.CLAUDE_PROJECT_DIR=(''+child_process.execSync('git rev-parse --show-toplevel||echo .',{stdio:'pipe'})).trim()"
   + (below ? `+'/${below.replace(/[^\w/. -]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`)}'` : ''));
 const codexCommand = (below) => `node -e "${codexStart(below)}" ${HOOK_FILE} --agent codex --event pre`;

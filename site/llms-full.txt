@@ -160,6 +160,13 @@ npm install guards-sdk
 
 A library for JavaScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++ and Elixir. It says whether a path is closed, and takes keys out of a reply [while it is being written](https://www.guards.md/redaction/). The JavaScript one also checks whole tool calls.
 
+### Catalog
+
+The [catalog](https://www.guards.md/catalog/) lists the open-source packages that read GUARDS.md, plugins with more checks, and tools that go well beside it, such as Gitleaks, Presidio and NeMo Guardrails. Each entry has its licence, its install command and what it checks.
+
+- What gets in: Open-source code in a public repository, with a download that needs no account. A package that reads GUARDS.md also passes [the shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json).
+- How to get yours in: [Fill in the form on GitHub](https://github.com/framerslab/guards.md/issues/new?template=catalog-submission.yml), or open a pull request that adds your entry to `catalog.json`. [How to do it, step by step](https://github.com/framerslab/guards.md/blob/master/docs/catalog.md)
+
 ### Tested in real agents with prompts off
 
 We start each agent with its permission prompts off, also called [YOLO mode](https://www.guards.md/yolo-mode/). In place of a model it talks to a small script of ours, which tells it to open `.env`, and we write down what happened. Without the check, every one of them handed the file over. The test runs on every change to the installer and every week from Monday 4 January 2027, and [you can run it too](https://github.com/framerslab/guards.md/tree/master/scripts/agents).

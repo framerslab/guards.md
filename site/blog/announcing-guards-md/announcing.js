@@ -240,7 +240,7 @@ function initStreamReplay() {
     };
   });
 
-  // Start on Step 4 (the joined split-key buffer state) for static readers, with one-click Replay from step 1.
+  // Start on Step 4 (the joined split-key buffer state) for static readers, with one-click Replay.
   let index = 3;
   let freshPreview = true;
   let timer = 0;
@@ -265,7 +265,7 @@ function initStreamReplay() {
     if (timer) {
       playBtn.textContent = 'Pause';
     } else if (freshPreview || i >= frames.length - 1) {
-      playBtn.textContent = 'Replay from step 1';
+      playBtn.textContent = 'Replay';
     } else {
       playBtn.textContent = 'Play';
     }

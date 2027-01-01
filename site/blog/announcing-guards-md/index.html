@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Announcing GUARDS.md: Open guardrails for AI coding agents, MCP servers and streams</title>
-  <meta name="description" content="GUARDS.md 1.0 lists closed paths and secret redaction rules in one repository file, with coding-agent hooks, an MCP proxy, and 9 language libraries." />
+  <meta name="description" content="GUARDS.md 1.0 lists closed paths and secret redaction rules in one repository file, with coding-agent hooks, an MCP proxy, and 10 language libraries." />
   <link rel="canonical" href="https://www.guards.md/blog/announcing-guards-md/" />
   <link rel="alternate" hreflang="en" href="https://www.guards.md/blog/announcing-guards-md/" />
   <link rel="alternate" hreflang="x-default" href="https://www.guards.md/blog/announcing-guards-md/" />
@@ -12,9 +12,9 @@
   <link rel="preload" href="/fonts/atkinson-hyperlegible-mono.woff2" as="font" type="font/woff2" crossorigin />
   <meta name="theme-color" content="#090E0B" />
   <meta property="og:title" content="Announcing GUARDS.md: Open guardrails for AI coding agents, MCP servers and streams" />
-  <meta property="og:description" content="GUARDS.md 1.0 lists closed paths and secret redaction rules in one repository file, with coding-agent hooks, an MCP proxy, and 9 language libraries." />
+  <meta property="og:description" content="GUARDS.md 1.0 lists closed paths and secret redaction rules in one repository file, with coding-agent hooks, an MCP proxy, and 10 language libraries." />
   <meta name="twitter:title" content="Announcing GUARDS.md: Open guardrails for AI coding agents, MCP servers and streams" />
-  <meta name="twitter:description" content="GUARDS.md 1.0 lists closed paths and secret redaction rules in one repository file, with coding-agent hooks, an MCP proxy, and 9 language libraries." />
+  <meta name="twitter:description" content="GUARDS.md 1.0 lists closed paths and secret redaction rules in one repository file, with coding-agent hooks, an MCP proxy, and 10 language libraries." />
   <meta property="og:type" content="article" />
   <meta property="og:url" content="https://www.guards.md/blog/announcing-guards-md/" />
   <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
@@ -40,7 +40,7 @@
         "@type": "TechArticle",
         "name": "Announcing GUARDS.md",
         "url": "https://www.guards.md/blog/announcing-guards-md/",
-        "description": "GUARDS.md 1.0 lists closed paths and secret redaction rules in one repository file, with coding-agent hooks, an MCP proxy, and 9 language libraries.",
+        "description": "GUARDS.md 1.0 lists closed paths and secret redaction rules in one repository file, with coding-agent hooks, an MCP proxy, and 10 language libraries.",
         "isPartOf": {
           "@type": "WebSite",
           "name": "GUARDS.md",
@@ -257,7 +257,7 @@ npx guards-md@latest lock            # adds deny_paths to Claude Code and Codex 
     <section id="evals" class="doc-section" aria-labelledby="evals-title">
       <div class="wrap">
         <h2 id="evals-title">Evaluation results</h2>
-        <p>Every pull request in <code>framerslab/<wbr>guards.md</code> runs against <a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">3,616 shell, file, and Git test calls</a> in CI (2,035 evasions refused and 1,581 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.5.1 refused 11 calls (five <code>.env</code> reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off (<a href="/yolo-mode/">YOLO mode details</a>).</p>
+        <p>Every pull request in <code>framerslab/<wbr>guards.md</code> runs against <a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">3,692 shell, file, and Git test calls</a> in CI (2,078 evasions refused and 1,614 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.5.1 refused 11 calls (five <code>.env</code> reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off (<a href="/yolo-mode/">YOLO mode details</a>).</p>
         <p>The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):</p>
 
         <figure class="an-figure" data-an-bench-fig aria-labelledby="an-fig2-title">
@@ -362,7 +362,7 @@ npx guards-md@latest lock            # adds deny_paths to Claude Code and Codex 
           <p class="an-fig-lead">Below is a recorded run of <code>createStreamProcessor({ holdbackChars: 256 })</code> on a 752-character Git diff carrying a synthetic OpenAI key split between chunks 3 and 4. Each meter tick marks roughly 16 buffered characters, and coral ticks show where the partial or joined key sits inside the buffer before replacement.</p>
 
           <div class="an-transport">
-            <button type="button" class="an-ctrl-btn" data-an-play data-primary="true">Replay from step 1</button>
+            <button type="button" class="an-ctrl-btn" data-an-play data-primary="true">Replay</button>
             <button type="button" class="an-ctrl-btn" data-an-step>Step</button>
           </div>
 
@@ -524,7 +524,7 @@ brew install framerslab/tap/guards-md   # install guards-md and mcp-guards via H
         <div class="an-cta-grid" role="navigation" aria-label="Project links">
           <a class="an-cta-card" href="https://github.com/framerslab/guards.md">
             <span class="an-cta-title">View source and tests on GitHub</span>
-            <span class="an-cta-desc">Apache-2.0 source, 3,616 command tests, 228 shared conformance vectors, and release tags at framerslab/guards.md.</span>
+            <span class="an-cta-desc">Apache-2.0 source, 3,692 command tests, 228 shared conformance vectors, and release tags at framerslab/guards.md.</span>
           </a>
           <a class="an-cta-card" href="/packages/">
             <span class="an-cta-title">Install language packages</span>

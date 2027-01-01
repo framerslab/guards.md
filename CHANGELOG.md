@@ -2,9 +2,23 @@
 
 ## 1.5.2, January 2027
 
-**A search behind a `cd` that fails is judged where it runs.** `cd frontend && npm test`, and `grep -rn KEY .` on the next line: when there is no `frontend`, the search runs in the folder where the line began, and a `.env` there was shown. The same held for `cat .e*`, `find . -exec cat` and `rm -rf ./.e*`. The check goes back with the shell now. Behind `git clone ... && cd app` it stays in `app`, since the line itself makes that folder. A `cd` whose own list ends with `&`, a `cd` with a redirect and `command cd` may have moved another shell, so both folders count, and `$PWD` stands for each of them. An `&` elsewhere in the line changes nothing: `cd apps/web; npm run dev & sleep 3; cp .env.example .env` goes through now.
+**The check knows better which folder a command runs in.** In these lines the last command reached the `.env` at the top of the project, and 1.5.1 let them through:
 
-**Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. In the night before 1.5.1 more than two million of them found what our written lists had not. It runs for 45 seconds on Linux, macOS and Windows.
+- `cd frontend && npm test`, with `grep -rn KEY .` on the next line, when there is no `frontend`. The search then runs where the line began. The same held for `cat .e*`, `find . -exec cat` and `rm -rf ./.e*`.
+- `cd app && npm run dev & cat .e*`: the `&` takes the `cd` into a shell of its own.
+- `(false) && cd app; cp .env.example .env`, and `cd nosuch/../app; cp .env.example .env`: the `cd` is never reached, or it fails.
+- `cd sub; cat "$(cd .. && pwd)"/.e*`, the same with `"$(dirname "$PWD")"`, and behind `cd -` or `popd`.
+- `cd src/deep; while [ ! -f package.json ]; do cd ..; done; grep -rn KEY .`: a loop that goes up.
+
+They are refused now. A folder that the line makes itself counts as there, as before: `git clone ... && cd app`, `mkdir -p dist && cd dist`.
+
+**Work in the folders of a project goes through more often.** 1.5.1 refused these for a `.env` at the top that they don't touch:
+
+- `for d in apps/*/; do (cd "$d" && git clean -fdx); done`
+- `cd app && cd .. && cd lib && grep -rn KEY .`
+- `cd app 2>/dev/null; cp .env.example .env`, when `app` has no `.env` yet.
+
+**Small shell scripts made at random are a test of the repository.** The check is asked about each one, and what it lets through is really run in bash and zsh in a folder of its own. Then `.env` has to be as it was, and what stands in it may not be shown or stand in another file. While 1.5.1 and 1.5.2 were made, more than six million of them found what our written lists had not. The test runs for 45 seconds on Linux, macOS and Windows.
 
 **A search is asked about ignored folders and about the folder above.** `rg -g secrets -g 'secrets/**' KEY .` goes into a folder that git ignores and showed the `.env` in it. Claude Code's search did the same with these two patterns, and the one in VS Code with the second alone. A search that starts above the project, with `..` as its path, showed the project's closed files. Both are refused now, and so is a search of a folder that holds too many files to be looked through: the message asks for the folders you need. What the check says was compared with what ripgrep prints for more than 2,400 searches.
 

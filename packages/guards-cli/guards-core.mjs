@@ -3744,6 +3744,21 @@ export function createGuardPipeline(options = {}) {
         }
       }
 
+      // The rules for actions. `ask` is handed to the app: it asks, and after a yes it makes the call itself.
+      if (policy.actions && Object.keys(policy.actions).length > 0) {
+        let covered;
+        try {
+          covered = coveringAction(policy, { toolName, toolArgs: args, host: options.host || '', server: options.server || '' });
+        } catch (err) {
+          if (!err || !err.tooMuch) throw err;
+          covered = { name: 'unreadable', decision: 'deny', seen: toolName, via: '', why: `${err.tooMuch}, too deep to read`, fields: [], commands: [] };
+        }
+        if (covered) {
+          const { decision, reasonCode, reason } = actionAnswer(policy, covered, { canAsk: options.canAsk !== false });
+          return { ok: dryRun, allowed: dryRun, decision: dryRun ? 'flag' : 'block', boundary: 'tool_call', reasonCode, categories: [covered.name], args, action: covered.name, actionDecision: decision, error: reason };
+        }
+      }
+
       let baseRes;
       if (action === 'off' || !baseScanOpts.enabled) {
         baseRes = { ok: true, allowed: true, decision: 'allow', boundary: 'tool_call', reasonCode: null, categories: [], args };
@@ -5673,6 +5688,8 @@ const ACTION_PROGRAMS = {
   dropdb: { takes: '-h --host -p --port -U --username --maintenance-db', help: '--help -? --version -V' },
   supabase: { takes: '--workdir --project-ref --db-url --network-id -o --output' },
   prisma: { takes: '--schema --config --url --file' },
+  'make|gmake': { takes: '-C --directory -f --file --makefile -I -o -W' },
+  just: { takes: '-f --justfile -d --working-directory --set' },
   curl: { takes: '-A -b -c -C -d -D -e -E -F -H -K -m -o -P -Q -r -t -T -u -U -w -x -X -y -Y -z --data --data-ascii --data-binary --data-raw --data-urlencode --json --form --form-string --upload-file --request --url --header --user --output --user-agent --referer --cookie --cookie-jar --cert --key --cacert --capath --proxy --proxy-user --max-time --connect-timeout --retry --retry-delay --retry-max-time --resolve --write-out --config --range --limit-rate --mail-from --mail-rcpt --mail-auth --oauth2-bearer --aws-sigv4 --interface --dump-header --url-query --variable' },
   wget: { takes: '-O -o -a -i -P -U -T -t -w -Q -e -B -D -A -R -X -I -l --post-data --post-file --method --body-data --body-file --header --output-document --user-agent --user --password --timeout --tries' },
   'http|https|xh|xhs': { takes: '-a --auth -A --auth-type -o --output -p --print -s --style --session --session-read-only --proxy --verify --cert --cert-key --timeout --max-redirects --raw' },
@@ -5979,7 +5996,7 @@ function printedBy(words, handed) {
 
 // A command and everything it starts, put into run.found: its program, its words, its plain words and flags, and the text that is handed to it
 // by echo, printf or a here-document. `via` is the command of the line that runs the script it stands in.
-function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = new Map(), dir = '', via = '' } = {}) {
+function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = new Map(), dir = '', via = '', isAway = false } = {}) {
   const words = withoutFront(written);
   if (words.length === 0) return;
   if (level > ACTION_STARTS_MAX) throw { tooMuch: 'commands that start one another' };
@@ -5993,6 +6010,7 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
     handed,
     dir,
     via,
+    isAway, // in a container or on another computer
     line: lazily(() => lineOf(words)),
     args: lazily(() => argumentsOf(words, programSpec(program))),
     code: lazily(() => (SCRIPT_RUNTIME_RE.test(program) || it.key === 'python' ? inlineOf({ head: program, own: shortFlags(words) }).texts : [])),
@@ -6000,11 +6018,12 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
   };
   run.found.push(it);
   const passes = /^(?:xargs|parallel)$/.test(program) ? () => null : handed; // these two read it themselves
+  const away = isAway || CONTAINER_RE.test(program) || program === 'ssh';
   for (const one of startedBy(it)) {
-    if (one.text === undefined) followCommand(one.words, [], passes, run, { level: level + 1, depth, vars, dir, via });
-    else readActionCommands(one.text, run, { depth: depth + 1, vars: new Map(vars), given: one.isInput ? undefined : passes, dir, via });
+    if (one.text === undefined) followCommand(one.words, [], passes, run, { level: level + 1, depth, vars, dir, via, isAway: away });
+    else readActionCommands(one.text, run, { depth: depth + 1, vars: new Map(vars), given: one.isInput ? undefined : passes, dir, via, isAway: away });
   }
-  for (const one of run.scripts ? run.scripts(it, dir) : []) readActionCommands(one.text, run, { depth: depth + 1, dir: one.dir, via: via || it.line() });
+  for (const one of run.scripts && !away ? run.scripts(it, dir) : []) readActionCommands(one.text, run, { depth: depth + 1, dir: one.dir, via: via || it.line() });
 }
 
 /**
@@ -6012,7 +6031,7 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
  * deeply to read. What all of them share stands in `run`: `found`, `left` (how many letters variables may still fill in), and two functions
  * of a program that can open files: `scripts` gives the texts of the project that a command runs, `folder` where a cd leads.
  */
-function readActionCommands(text, run, { depth = 0, vars = new Map(), given = () => null, dir = '', via = '' } = {}) {
+function readActionCommands(text, run, { depth = 0, vars = new Map(), given = () => null, dir = '', via = '', isAway = false } = {}) {
   if (depth > ACTION_DEPTH_MAX) throw { tooMuch: 'commands inside commands' };
   const inside = new Map(); // what the only command of a $( ) prints
   // $x is filled in when this line sets it to a plain text, and $( ) when a single echo, printf or here-document stands in it. What is not
@@ -6055,7 +6074,7 @@ function readActionCommands(text, run, { depth = 0, vars = new Map(), given = ()
     if (c.sub) inside.set(c.sub, inside.has(c.sub) ? () => null : lazily(() => withoutLastLines(prints())));
     const here = folderOf(c.scope);
     if (run.folder && own.length === 2 && /^(?:cd|pushd)$/.test(own[0].text) && own[1].refs.length === 0) folders.set(c.scope, run.folder(here, own[1].text));
-    followCommand(words, c.to, handed, run, { depth, vars, dir: here, via });
+    followCommand(words, c.to, handed, run, { depth, vars, dir: here, via, isAway });
   }
 }
 
@@ -6802,6 +6821,7 @@ export function coveringAction(policy, { toolName = '', toolArgs, command, host 
     if (best && (best.decision === rule.decision || rule.decision !== 'deny')) continue;
     let seen = '';
     let via = '';
+    let why = '';
     let isTool = false;
     const isNamed = ACTION_NAMES.includes(action);
     if (action === 'delete_files') {
@@ -6810,9 +6830,10 @@ export function coveringAction(policy, { toolName = '', toolArgs, command, host 
       if (gone || it) {
         seen = gone ? gone.seen : it.line();
         via = gone ? gone.via || '' : it.via;
+        why = gone ? gone.why || '' : '';
       }
     }
-    if (!seen && isNamed && tool && !(action === 'delete_files' && deletes) && toolActs(action, tool, args)) isTool = true;
+    if (!seen && isNamed && tool && toolActs(action, tool, args)) isTool = true;
     if (!seen && !isTool && isNamed && action !== 'delete_files') {
       const sql = tool && action === 'delete_data' ? destroyingSqlIn(tool, args) : '';
       if (sql) seen = `${name}: ${sql}`;
@@ -6825,16 +6846,16 @@ export function coveringAction(policy, { toolName = '', toolArgs, command, host 
     if (!seen && !isTool && name && rule.tools.some((pattern) => toolFits(pattern, name, host, server))) isTool = true;
     if (!seen && !isTool && rule.commands.length > 0) [seen, via] = commandOfPatterns(rule.commands, run.found, texts);
     if (!seen && !isTool) continue;
-    best = { name: action, decision: rule.decision, seen: seen || name, via: seen ? via : '', fields: isTool ? Object.keys(args).slice(0, 12) : [], commands: run.found };
+    best = { name: action, decision: rule.decision, seen: seen || name, via: seen ? via : '', why, fields: isTool ? Object.keys(args).slice(0, 12) : [], commands: run.found };
     if (rule.decision === 'deny') break;
   }
   return best;
 }
 
 /** Commands that another reader took apart already, as words, for coveringAction: each is followed to what it starts. */
-export function readCommandWords(words, found, { to = [], handed = () => null, dir = '', scripts, folder } = {}) {
+export function readCommandWords(words, found, { to = [], handed = () => null, dir = '', isAway = false, scripts, folder } = {}) {
   const own = words.map((word) => (typeof word === 'string' ? madeWord(word) : { ...madeWord(word.text), quoted: Boolean(word.quoted) }));
-  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, { found, left: 200000, scripts, folder }, { dir });
+  followCommand(own, to.map((word) => (typeof word === 'string' ? madeWord(word) : word)), handed, { found, left: 200000, scripts, folder }, { dir, isAway });
 }
 
 /** Whether one of the commands writes into .git or .claude. In the mode that asks nothing Claude Code may then run the line unasked. */
@@ -6847,11 +6868,12 @@ export const writesSettings = (commands) => commands.some(writesIntoSettings);
 export function actionAnswer(policy, covered, { canAsk = false } = {}) {
   const hide = policyToScanOptions(policy, { onlySecrets: true });
   const short = (text) => {
-    const said = redactOnePass(oneLine(String(text).slice(0, 4000).replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/g, ' ')), hide);
+    const said = redactOnePass(oneLine(String(text).replace(/__UNKNOWN__/g, '$…').slice(0, 4000).replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/g, ' ')), hide);
     return said.length > 120 ? `${said.slice(0, 119)}…` : said;
   };
-  const { name, decision, seen, via, fields } = covered;
-  const call = via ? `\`${short(via)}\`, which runs \`${short(seen)}\`` : `\`${short(seen)}\``;
+  const { name, decision, seen, via, why, fields } = covered;
+  const because = why ? ` (${short(why)})` : '';
+  const call = via ? `\`${short(via)}\`, which runs \`${short(seen)}\`${because}` : `\`${short(seen)}\`${because}`;
   const rule = `GUARDS.md actions.${name}`;
   if (decision === 'ask' && canAsk) {
     const more = fields.length > 0 ? ` with ${fields.map(short).join(', ')}` : '';

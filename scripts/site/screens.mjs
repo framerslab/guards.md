@@ -107,7 +107,7 @@ const measure = () => {
         range.setEnd(node, i + 1);
         const r = range.getClientRects()[0];
         if (!r) continue;
-        if (y !== null && r.top > y + r.height / 2) list.push({ before: before.slice(-60), after: node.data.slice(i, i + 12), placed: i === 0 });
+        if (y !== null && r.top > y + r.height / 2) list.push({ before: before.slice(-60), after: node.data.slice(i, i + 12), placed: i === 0, at: node.parentElement });
         y = r.top;
         before += node.data[i];
       }
@@ -127,6 +127,8 @@ const measure = () => {
     // A box that holds a file, an example or a picture of a folder keeps its lines: what wraps would read as another setting.
     const keeps = box && !el.matches('.file-pre, .diff-pre') && /\n[ \t]+\S/.test(el.textContent);
     for (const e of ends(el)) {
+      // In the redaction example the row with a secret wraps on purpose, so that the whole value shows.
+      if (e.at.closest('.diff-line:has(.leak-span, .redact-token)')) continue;
       if (flag(e)) tear('a flag breaks after its dashes', e);
       else if (strict && name(e)) tear('a command or an example breaks inside a name', e);
       else if (cell && !e.placed && /\w$/.test(e.before) && /^\w/.test(e.after)) tear('a cell of a table breaks inside a word', e);

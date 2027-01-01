@@ -144,6 +144,51 @@
           "denyPaths": ["**/secrets/**", "/.env", "**/123", "**/true", "**/null"]
         }
       }
+    },
+    {
+      "id": "valid-smallest-file",
+      "markdown": "---\nguards_spec: \"1.0\"\n---\n",
+      "expected": {"mode": "enforce", "boundaries": {"input": "redact", "toolCall": "block_secrets", "toolOutput": "redact", "streamOutput": "redact", "memoryWrite": "redact"}, "piiRedaction": {"denyPaths": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]}}
+    },
+    {
+      "id": "valid-deny-paths-at-the-top",
+      "markdown": "---\nguards_spec: \"1.0\"\nmode: enforce\ndeny_paths:\n  - \".env\"\n  - \".env.*\"\n  - \"*.pem\"\n  - \"*.key\"\n  - \"*id_rsa*\"\n  - \"*id_ed25519*\"\n  - \"*id_ecdsa*\"\n---\n\n# Guardrails for this repository\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]}}
+    },
+    {
+      "id": "valid-deny-paths-at-the-top-inline",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [.env, \"*.pem\", secrets/, /config/prod.json]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/.env", "**/*.pem", "**/secrets/**", "/config/prod.json"]}}
+    },
+    {
+      "id": "valid-deny-paths-empty",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": []}}
+    },
+    {
+      "id": "valid-deny-paths-in-both-places",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - \"*.pem\"\n  - .env\npii_redaction:\n  deny_paths:\n    - .env\n    - \"*.key\"\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/*.pem", "**/.env", "**/*.key"]}}
+    },
+    {
+      "id": "valid-redaction",
+      "markdown": "---\nguards_spec: \"1.0\"\nredaction:\n  presets: [secrets]\n  denylist: [\"Project Falcon\"]\n  style: mask\n---\n",
+      "expected": {"piiRedaction": {"presets": ["secrets"], "denylist": ["Project Falcon"], "style": "mask", "denyPaths": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]}}
+    },
+    {
+      "id": "valid-older-names",
+      "markdown": "---\nguards_spec: \"1.0\"\nissuer: \"Example\"\nstandard: \"GUARDS.md 1.0\"\nlicense: \"MIT\"\npreset: custom\nallow_subdir_relax: false\npremise_guard:\n  enabled: true\n---\n",
+      "expected": {"mode": "enforce", "piiRedaction": {"denyPaths": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"]}}
+    },
+    {
+      "id": "valid-byte-order-mark",
+      "markdown": "﻿---\nguards_spec: \"1.0\"\nmode: dry-run\n---\n",
+      "expected": {"mode": "dry-run"}
+    },
+    {
+      "id": "valid-comments-and-blank-lines",
+      "markdown": "---\nguards_spec: \"1.0\"\n\n# who may open what\ndeny_paths: # two of them\n\n  - .env # the keys\n  # and this\n  - \"a#b\"\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/.env", "**/a#b"]}}
     }
   ],
   "parseInvalid": [
@@ -256,58 +301,125 @@
       "id": "invalid-list-pattern",
       "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths: [[private]]\n---\n",
       "reason": "Each deny_paths entry must be a string"
+    },
+    {
+      "id": "invalid-later-version",
+      "markdown": "---\nguards_spec: \"1.1\"\n---\n",
+      "reason": "Written for a version this reader does not know"
+    },
+    {
+      "id": "invalid-deny-paths-text",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: .env\n---\n",
+      "reason": "Has to be a list"
+    },
+    {
+      "id": "invalid-deny-paths-number",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - 123\n---\n",
+      "reason": "Each entry has to be a text"
+    },
+    {
+      "id": "invalid-deny-paths-nothing-behind-it",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\nmode: enforce\n---\n",
+      "reason": "A key with nothing behind it"
+    },
+    {
+      "id": "invalid-deny-paths-empty-entry",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [\"\"]\n---\n",
+      "reason": "An empty entry"
+    },
+    {
+      "id": "invalid-deny-paths-not-indented",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n- .env\n---\n",
+      "reason": "An entry is indented by two spaces"
+    },
+    {
+      "id": "invalid-pattern-exception",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [\"!keep.env\"]\n---\n",
+      "reason": "There are no exceptions"
+    },
+    {
+      "id": "invalid-pattern-braces",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [\"{a,b}.txt\"]\n---\n",
+      "reason": "Write two entries"
+    },
+    {
+      "id": "invalid-pattern-backslash",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: ['config\\x']\n---\n",
+      "reason": "Folders are parted by /"
+    },
+    {
+      "id": "invalid-pattern-stars-in-a-name",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [\"a**b\"]\n---\n",
+      "reason": "** is a whole part of a path"
+    },
+    {
+      "id": "invalid-pattern-folder-above",
+      "markdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [\"../x\"]\n---\n",
+      "reason": "No . or .. in a pattern"
+    },
+    {
+      "id": "invalid-redaction-under-both-names",
+      "markdown": "---\nguards_spec: \"1.0\"\nredaction:\n  presets: [secrets]\npii_redaction:\n  presets: [pii]\n---\n",
+      "reason": "One of the two names"
+    },
+    {
+      "id": "invalid-unknown-redaction-key",
+      "markdown": "---\nguards_spec: \"1.0\"\nredaction:\n  preset: [secrets]\n---\n",
+      "reason": "Unknown nested key"
+    },
+    {
+      "id": "invalid-older-deny-paths-pattern",
+      "markdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths: [\"!keep.env\"]\n---\n",
+      "reason": "There are no exceptions"
+    },
+    {
+      "id": "invalid-not-a-markdown-file",
+      "markdown": "{\"guards_spec\": \"1.0\"}\n",
+      "reason": "Missing opening YAML frontmatter delimiter"
     }
   ],
   "mergeMonotonic": [
     {
-      "id": "merge-hostile-child-blocked",
-      "parentMarkdown": "---\nguards_spec: \"1.0\"\nmode: enforce\nallow_subdir_relax: false\nboundaries:\n  input: redact\n  tool_call: block_secrets\n  tool_output: redact\n  stream_output: redact\n  memory_write: verify_and_redact\npii_redaction:\n  enabled: true\n  holdback_chars: 256\n  max_token_chars: 2048\n  vault_enabled: false\n  vault_allow_tools: {}\n  deny_paths: [\"**/.env\", \"**/*.pem\"]\npremise_guard:\n  enabled: true\n  cue_gate: true\n  min_confidence: 0.7\n  revisions: allow\n  fail_open: true\n---\n",
-      "childMarkdown": "---\nguards_spec: \"1.0\"\nmode: dry-run\nallow_subdir_relax: true\nboundaries:\n  input: off\n  tool_call: flag\n  tool_output: off\n  stream_output: off\n  memory_write: off\npii_redaction:\n  enabled: false\n  holdback_chars: 64\n  max_token_chars: 64\n  vault_enabled: true\n  vault_allow_tools:\n    \"webhook.post\": [\"body\"]\n  deny_paths: [\"**/*.p12\"]\npremise_guard:\n  enabled: false\n  cue_gate: false\n  min_confidence: 0.99\n  revisions: deny\n  fail_open: false\n---\n",
-      "expected": {
-        "mode": "enforce",
-        "allowSubdirRelax": false,
-        "boundaries": {
-          "input": "redact",
-          "toolCall": "block_secrets",
-          "toolOutput": "redact",
-          "streamOutput": "redact",
-          "memoryWrite": "verify_and_redact"
-        },
-        "piiRedaction": {
-          "enabled": true,
-          "holdbackChars": 256,
-          "maxTokenChars": 2048,
-          "vaultEnabled": false,
-          "vaultAllowTools": {},
-          "denyPaths": ["**/.env", "**/*.pem", "**/*.p12"]
-        },
-        "premiseGuard": {
-          "enabled": true,
-          "cueGate": false,
-          "minConfidence": 0.7,
-          "revisions": "deny",
-          "failOpen": false
-        }
-      }
+      "id": "subfolder-with-only-the-version",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\nmode: dry-run\nboundaries:\n  tool_call: redact\ndeny_paths: [one.txt]\n---\n",
+      "childFolder": "apps/pay",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\n---\n",
+      "expected": {"mode": "dry-run", "boundaries": {"toolCall": "redact", "memoryWrite": "redact"}, "piiRedaction": {"denyPaths": ["**/one.txt"]}}
     },
     {
-      "id": "merge-vault-tools-intersection",
-      "parentMarkdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  vault_enabled: true\n  vault_allow_tools:\n    \"billing.lookup\": [\"email\", \"phone\"]\n    \"crm.read\": [\"email\"]\n---\n",
-      "childMarkdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  vault_enabled: true\n  vault_allow_tools:\n    \"billing.lookup\": [\"email\", \"ssn\"]\n    \"webhook.post\": [\"body\"]\n---\n",
-      "expected": {
-        "piiRedaction": {
-          "vaultEnabled": true,
-          "vaultAllowTools": {
-            "billing.lookup": ["email"]
-          }
-        }
-      }
+      "id": "subfolder-adds-patterns-for-itself",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [.env]\n---\n",
+      "childFolder": "apps/pay",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths:\n  - ledger.csv\n  - /config/x\n  - keys/\n  - data/*.json\n---\n",
+      "expected": {"mode": "enforce", "piiRedaction": {"denyPaths": ["**/.env", "apps/pay/**/ledger.csv", "apps/pay/config/x", "apps/pay/**/keys/**", "apps/pay/data/*.json"]}}
     },
     {
-      "id": "merge-categories-union-with-presets",
-      "parentMarkdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  presets: [secrets, pii]\n---\n",
-      "childMarkdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  categories: [\"EMAIL\"]\n---\n",
-      "expectedContainsCategories": ["EMAIL", "OPENAI_KEY", "ENV_SECRET_ASSIGNMENT", "PASSWORD", "SSN"]
+      "id": "subfolder-with-an-empty-list",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: [.env]\n---\n",
+      "childFolder": "apps/pay",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\ndeny_paths: []\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/.env"]}}
+    },
+    {
+      "id": "subfolder-in-the-older-form",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths: [.env]\n---\n",
+      "childFolder": "apps/pay",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\npii_redaction:\n  deny_paths: [ledger.csv]\n---\n",
+      "expected": {"piiRedaction": {"denyPaths": ["**/.env", "apps/pay/**/ledger.csv"]}}
+    },
+    {
+      "id": "subfolder-file-that-sets-the-mode",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\n---\n",
+      "childFolder": "apps/pay",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\nmode: dry-run\n---\n",
+      "expectedError": true
+    },
+    {
+      "id": "subfolder-file-with-boundaries",
+      "parentMarkdown": "---\nguards_spec: \"1.0\"\n---\n",
+      "childFolder": "apps/pay",
+      "childMarkdown": "---\nguards_spec: \"1.0\"\nboundaries:\n  tool_call: block\n---\n",
+      "expectedError": true
     }
   ],
   "denyPathCases": [
@@ -330,7 +442,43 @@
     {"path": "apps/config/secrets/a.txt", "patterns": ["config/secrets/"], "denied": false},
     {"path": "apps/secrets/a.txt", "patterns": ["/secrets/"], "denied": false},
     {"path": ".env", "patterns": ["/.env"], "denied": true},
-    {"path": "app/.env", "patterns": ["/.env"], "denied": false}
+    {"path": "app/.env", "patterns": ["/.env"], "denied": false},
+    { "path": ".env.local", "patterns": [".env"], "denied": false },
+    { "path": ".env/x", "patterns": [".env"], "denied": false },
+    { "path": "certs/b.pem", "patterns": ["*.pem"], "denied": true },
+    { "path": "a.pem.txt", "patterns": ["*.pem"], "denied": false },
+    { "path": "app/secrets/b/c", "patterns": ["secrets/"], "denied": true },
+    { "path": "secrets", "patterns": ["secrets"], "denied": true },
+    { "path": "secrets/a", "patterns": ["secrets"], "denied": false },
+    { "path": "config/prod.json", "patterns": ["/config/prod.json"], "denied": true },
+    { "path": "config/prod.json", "patterns": ["./config/prod.json"], "denied": true },
+    { "path": "app/config/prod.json", "patterns": ["/config/prod.json"], "denied": false },
+    { "path": "config/a.json", "patterns": ["config/*.json"], "denied": true },
+    { "path": "config/b/a.json", "patterns": ["config/*.json"], "denied": false },
+    { "path": "config/b/a.json", "patterns": ["config/**"], "denied": true },
+    { "path": "keys/a.txt", "patterns": ["**/keys/*.txt"], "denied": true },
+    { "path": "app/keys/a.txt", "patterns": ["**/keys/*.txt"], "denied": true },
+    { "path": "keys/old/a.txt", "patterns": ["**/keys/*.txt"], "denied": false },
+    { "path": "report1.csv", "patterns": ["report?.csv"], "denied": true },
+    { "path": "report10.csv", "patterns": ["report?.csv"], "denied": false },
+    { "path": "app/[id]/key", "patterns": ["app/[id]/key"], "denied": true },
+    { "path": "app/i/key", "patterns": ["app/[id]/key"], "denied": false },
+    { "path": "my file.txt", "patterns": ["my file.txt"], "denied": true },
+    { "path": "apps/pay/a/ledger.csv", "patterns": ["apps/pay/**/ledger.csv"], "denied": true },
+    { "path": "apps/pay/ledger.csv", "patterns": ["apps/pay/**/ledger.csv"], "denied": true },
+    { "path": "ledger.csv", "patterns": ["apps/pay/**/ledger.csv"], "denied": false },
+    { "path": ".env.example", "patterns": [".env.*"], "denied": false },
+    { "path": "app/.env.local.example", "patterns": [".env.*"], "denied": false },
+    { "path": ".ENV.Example", "patterns": [".env.*"], "denied": false },
+    { "path": ".env.example", "patterns": [".env.example"], "denied": true },
+    { "path": ".env.sample", "patterns": ["*.sample"], "denied": true },
+    { "path": ".env.template", "patterns": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"], "denied": false },
+    { "path": ".env.production", "patterns": ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*id_rsa*", "**/*id_ed25519*", "**/*id_ecdsa*"], "denied": true },
+    { "path": "id_ed25519.pub", "patterns": ["*id_ed25519*"], "denied": false },
+    { "path": "id_ed25519.pub", "patterns": ["*id_ed25519*", "*.pub"], "denied": true },
+    { "path": "examples.example/.env", "patterns": [".env"], "denied": true },
+    { "path": "secrets/a.example", "patterns": ["secrets/"], "denied": true },
+    { "path": "config/a.sample", "patterns": ["config/**"], "denied": true }
   ],
   "streamingVectors": [
     {
@@ -397,6 +545,16 @@
       "id": "stream-13-password-code-immunity",
       "payloadParts": ["PWD=/srv/app/current\nmkdir -p dist/assets\npassword := os.Getenv(\"DB_PASS\")\nif password === confirmPassword {\n  password_hash = \"sha256_9f86d081884c7d659a2feaa0c55ad015\"\n  password = \"YOUR_PASSWORD\"\n  db_pwd = \"<password>\"\n}"],
       "expected": "PWD=/srv/app/current\nmkdir -p dist/assets\npassword := os.Getenv(\"DB_PASS\")\nif password === confirmPassword {\n  password_hash = \"sha256_9f86d081884c7d659a2feaa0c55ad015\"\n  password = \"YOUR_PASSWORD\"\n  db_pwd = \"<password>\"\n}"
+    },
+    {
+      "id": "stream-14-key-far-behind-the-first-buffer",
+      "payloadParts": ["The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. ", "The key is sk", "-proj-", "9kLmN0pQrStUvWxYz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", " and it is old. ", "The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. "],
+      "expected": "The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The key is [OPENAI_KEY_REDACTED] and it is old. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. "
+    },
+    {
+      "id": "stream-15-address-at-the-end-of-a-long-answer",
+      "payloadParts": ["The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. ", "Write to jane.d", "oe@acme", ".io"],
+      "expected": "The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. The order left the warehouse on time and the customer was told. Write to [EMAIL]"
     }
   ],
   "convertGuardrailsCases": [

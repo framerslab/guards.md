@@ -2,11 +2,12 @@
 // Follow guards-md through a project's life, from a package or the local checkout.
 // install, block, configure, repeat, remove. Prints one JSON object; exit 1 when a step that must hold does not.
 //
-//   node scripts/install-paths.mjs --path npx --version 1.5.2
+//   node scripts/install-paths.mjs --path npx --version 1.5.3
 //   node scripts/install-paths.mjs --path local
 //   node scripts/install-paths.mjs --list
 //
 // The project has a space in its name, its own AGENTS.md and its own .claude/settings.json, because real ones do.
+import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';

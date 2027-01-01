@@ -649,7 +649,7 @@ class ConformanceTest {
         CliRunResult confRes = runCli("verify-conformance");
         assertEquals(0, confRes.exitCode(), confRes.err());
         assertTrue(confRes.out().contains("CONFORMANCE PASS: " + Conformance.verifyBundled().checksPassed() + " checks"));
-        assertEquals("1.5.2", Cli.VERSION);
+        assertEquals("1.5.3", Cli.VERSION);
 
         // Unknown flags fail closed
         assertEquals(1, runCli("verify-conformance", "--unknown").exitCode());

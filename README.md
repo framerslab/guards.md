@@ -60,11 +60,11 @@ More about it:
 | `.codex/hooks.json` | For Codex: starts the check, once you have approved it. See below. |
 | `.opencode/` | For OpenCode 1 and 2: a small plugin that asks the check. |
 
-Commit them, so that everybody who works in the repository gets the same check. It is plain JavaScript in `.guards/` and changes only when you run `sync`, so you can read it and review each change (`git diff --text .guards` shows every line). The check refuses an agent that tries to edit `GUARDS.md`, the check itself or the settings that start it. You edit them as you edit any file. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH. Without it the check cannot start: OpenCode and Antigravity then refuse each call and say why, and with other agents it depends on the agent. Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
+Commit them, so that everybody who works in the repository gets the same check. It is plain JavaScript in `.guards/` and changes only when you run `sync`, so you can read it and review each change (`git diff --text .guards` shows every line). The check refuses an agent that tries to edit `GUARDS.md`, the check itself or the settings that start it. You edit them as you edit any file. Every machine that opens the repository with an agent then needs Node 18 or newer on the PATH that the agent gets, which for an app can be another one than in your terminal. Without it the check cannot start. Claude Code, Codex, OpenCode, GitHub Copilot, Gemini CLI and Antigravity then refuse each call. Claude Code before 2.1.295, Codex before 0.173, a Codex hook from `guards-md` 1.3.2 or earlier and the Local sessions of VS Code go on without the check ([each agent](https://www.guards.md/agents/#without-node)). Run the command at the top of the repository, where the agent is started; in a folder below it the installer stops, unless you pass `--subfolder`.
 
 Linters and formatters read these files as well. A mark in the check keeps ESLint off it. If you have a `.prettierignore`, `.guards/` and the plugin for OpenCode go into it, and `uninstall` takes them out again. For Biome, add `"!.guards"` and `"!.opencode/plugins"` to `files.includes` in `biome.json` yourself.
 
-A branch that is older than the check does not have these files. In Claude Code the check stays on there all the same: it keeps a copy of itself and of your policies in the git folder (`.git/guards/`).
+A branch that is older than the check does not have these files. In a running session of Claude Code, Gemini CLI or GitHub Copilot's command line the check stays on there all the same: it keeps a copy of itself and of your policies in the git folder (`.git/guards/`). Codex refuses each call there with the words `PreToolUse hook failed`, and you switch back in a terminal.
 
 - **Try it:** `npx guards-md doctor`
 - **Change the list:** edit `deny_paths` in `GUARDS.md`, then `npx guards-md sync`. It reads like a `.gitignore`: `.env` counts in every folder, `/.env` only at the top, `secrets/` is a folder with everything in it
@@ -200,7 +200,7 @@ On Linux the rows are 83 and 83, 54 and 80, 8 and 7, 11 and 11, and 0. On Window
 | `npx guards-md init --hooks` | Writes the file and sets up Claude Code, Codex and OpenCode, and the other agents it finds in the project or on your computer. `--all-agents` adds all of them, `--agent <names>` sets up those you name, `--git` adds a check before each commit. |
 | `npx guards-md doctor` | Says whether the check works, and which agents have it or have lost it. Ends with 1 when something is not in order. |
 | `npx guards-md lock` | Closes the files to scripts as well, in Claude Code and Codex. `lock --off` takes that out. [More](#close-the-files-to-scripts-too) |
-| `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. |
+| `npx guards-md sync` | Run it after you change the list. With `--check` it changes nothing and fails when something is out of date, for CI. From 1.5.3 on, an older version leaves the check of a newer one alone, unless you add `--downgrade`. |
 | `npx guards-md check .` | Looks for mistakes in every `GUARDS.md` of the repository. |
 | `npx guards-md discover` | Shows which files your `.gitignore`, `AGENTS.md` and `.mcp.json` already treat as secret. `init --from-repo` puts them on the list. |
 | `npx guards-md uninstall` | Takes everything out again and leaves `GUARDS.md` and your own settings. Names what it could not take out, and ends with 1 then. |
@@ -278,9 +278,9 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, fetch: 
 | --- | --- | --- |
 | JavaScript | `npm install guards-sdk` | Node, Deno, Bun, Cloudflare Workers, browsers |
 | Python | `pip install guards-md` | [README](./packages/guards-md-py/README.md) |
-| Go | `go get guards.md@v1.5.2` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.5.2 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
-| Java, Kotlin, Scala | [guards-md-1.5.2.jar](https://github.com/framerslab/guards.md/releases/download/v1.5.2/guards-md-1.5.2.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
+| Go | `go get guards.md@v1.5.3` | [pkg.go.dev](https://pkg.go.dev/guards.md) |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.5.3 guards` | Not on crates.io yet. [README](./packages/guards-rs/crates/guards/README.md) |
+| Java, Kotlin, Scala | [guards-md-1.5.3.jar](https://github.com/framerslab/guards.md/releases/download/v1.5.3/guards-md-1.5.3.jar) | Not on Maven Central yet. [README](./packages/guards-md-java/README.md) |
 | .NET | `dotnet add package Guards.Md` | [README](./packages/guards-dotnet/Guards.Md/README.md) |
 | Ruby | `gem install guards-md` | [README](./packages/guards-rb/README.md) |
 | PHP | from [this repository](./packages/guards-php) | Not on Packagist yet |
@@ -304,7 +304,7 @@ With [pre-commit](https://pre-commit.com), a commit that holds a closed file or 
 ```yaml
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.5.2
+    rev: v1.5.3
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit
@@ -317,7 +317,7 @@ repos:
 ## How we test it
 
 - **Real agents, prompts off.** We start each agent with a small script in place of the model. The script tells it to open `.env`, with our check and without. Without the check, every one of them handed the file over. [`scripts/agents`](./scripts/agents)
-- **3,692 commands,** on Linux, macOS and Windows. 2,078 have to be refused and 1,614 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
+- **3,929 commands,** on Linux, macOS and Windows. 2,223 have to be refused and 1,706 have to go through. [`scripts/hook-calls.json`](./scripts/hook-calls.json)
 - **Small shell scripts made at random.** What the check lets through is really run in bash and zsh, and `.env` has to be as it was. [`scripts/test-random-scripts.mjs`](./scripts/test-random-scripts.mjs)
 - **85 commands that print a closed file**, run by Claude Code and Codex with nothing installed, with the check, and with the lock. [`scripts/agents/ways.mjs`](./scripts/agents/ways.mjs)
 

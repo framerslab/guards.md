@@ -6,7 +6,7 @@ require "pathname"
 # Deterministic GUARDS.md 1.0 parser, monotonic policy merger, deny_paths glob matcher,
 # bounded-holdback streaming secret and PII redactor, CLI, and stdio MCP server.
 module GuardsMd
-  VERSION = "1.5.2"
+  VERSION = "1.5.3"
 
   CANONICAL_GUARDS_MD = <<~MARKDOWN
     ---

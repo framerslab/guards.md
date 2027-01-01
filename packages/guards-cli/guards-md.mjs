@@ -64,7 +64,7 @@ const SELF_FILE = (() => {
 })();
 const __dirname = path.dirname(SELF_FILE);
 
-const CLI_VERSION = '1.5.2';
+const CLI_VERSION = '1.5.3';
 
 const FENCE_START = '<!-- guards-md:start -->';
 const FENCE_END = '<!-- guards-md:end -->';
@@ -747,7 +747,8 @@ function runHookRuntime(deps) {
 
   // Nothing changes on disk while one call is judged, and a loop over fifty files asks for the same paths thousands of times: each is
   // looked up once.
-  const lookedUp = { real: new Map(), folder: new Map(), there: new Map() };
+  const lookedUp = { real: new Map(), folder: new Map(), there: new Map(), ignored: new Map() };
+  const gone = new Set(); // folders that are not there, so nothing in them is: a commit can bring thousands of files into one
   const once = (kind, abs, look) => {
     if (!lookedUp[kind].has(abs)) lookedUp[kind].set(abs, look());
     return lookedUp[kind].get(abs);
@@ -762,9 +763,14 @@ function runHookRuntime(deps) {
     if (depth > 16) {
       emitProtocolDeny('GUARDS.md hook: symlink resolution exceeded 16 hops (failing closed)', true);
     }
+    const above = hPath.dirname(absPath);
+    if (gone.has(above)) return hPath.join(lookedUp.real.get(above), hPath.basename(absPath));
+    const isGone = (error) => error.code === 'ENOENT' || error.code === 'ENOTDIR';
+    let isSure = true; // not when a folder may not be looked into
     try {
       return realPath(absPath);
-    } catch {
+    } catch (error) {
+      isSure = isGone(error);
       const parts = [];
       let cur = absPath;
       while (true) {
@@ -795,11 +801,19 @@ function runHookRuntime(deps) {
         parts.unshift(hPath.basename(cur));
         if (parent === cur) return absPath;
         cur = parent;
+        let real = lookedUp.real.get(cur);
         try {
-          return hPath.join(realPath(cur), ...parts);
-        } catch {
-          // continue upward
+          real = real || realPath(cur);
+        } catch (error1) {
+          isSure = isSure && isGone(error1);
+          continue;
         }
+        for (let n = 1; isSure && n < parts.length && parts.length < 30; n += 1) { // none of those in between is there, and none is a link
+          const folder = hPath.join(cur, ...parts.slice(0, n));
+          lookedUp.real.set(folder, hPath.join(real, ...parts.slice(0, n)));
+          gone.add(folder);
+        }
+        return hPath.join(real, ...parts);
       }
     }
   }
@@ -888,9 +902,11 @@ function runHookRuntime(deps) {
       if (withinRoot(near)) collectPolicyForTarget(root, near);
     }
   }
-  // Whether the check goes on when the files of a branch hold none: the line that started it knows the copy, and the copy is there.
+  // Whether the check goes on when the files of a branch hold none: the line that started it knows the copy, the copy is there, and the agent keeps
+  // its hooks for the session. Cursor and the Local sessions of VS Code (tool_name) read them again when their file changes, and may then start none.
   const goesOnFromGit = (root) => {
-    const git = globalThis.guardsCopy === 1 && gitOf(root);
+    const readsAgain = agent === 'cursor' || (agent === 'copilot' && payload.tool_name !== undefined);
+    const git = globalThis.guardsCopy === 1 && !readsAgain && gitOf(root);
     return Boolean(git) && isFile(hPath.join(git.common, 'guards', 'deny-paths-hook.mjs'));
   };
   function entryAt(file) {
@@ -2166,32 +2182,59 @@ function runHookRuntime(deps) {
       && (types.length === 0 || types.some((type) => (rgTypeGlobs(type) || [`*.${type}`]).some((glob) => rgGlob(glob, near, false))));
     // It goes through the files git lists, through ignored ones that a glob names, and through all of a folder that is ignored itself.
     const seesIgnored = [input, input.file_filtering_options || {}].some((one) => one.respect_git_ignore === false);
-    const until = Date.now() + 700;
-    const under = (folder) => Array.from(filesUnder(hPath.join(dir, folder), (name) => name !== 'node_modules', false, Math.max(1, until - Date.now()))).filter((file) => !file.tooMany).map((file) => `${folder}${file.rel}`);
-    const listed = listedByGit(dir, ['--cached', '--others', '--exclude-standard']) || [];
-    const all = listed.length > 0 && !seesIgnored ? listed : under('');
+    const isInside = withinRoot(hPath.relative(repoRootReal, dir));
+    const up = isInside ? '' : hPath.relative(dir, repoRootReal).replace(/\\/g, '/');
+    const isAbove = up !== '' && withinRoot(up); // the search starts above the project
+    const until = Date.now() + (isInside || isAbove ? FOLDER_TIME_MAX_MS : 1500);
+    let isCut = false; // what was not looked at is not clean
+    // Another repository below has ignore files of its own, and only a glob opens what they leave out: git lists that one.
+    const apart = [];
+    const isApart = (near) => !taking && !seesIgnored && hFs.existsSync(hPath.join(dir, near, '.git')) && apart.push(near) > 0;
+    const under = (folder) => Array.from(filesUnder(hPath.join(dir, folder), (name, near) => name !== 'node_modules' && !isApart(folder + near), false, Math.max(1, until - Date.now()))).filter((file) => !file.tooMany || !(isCut = true)).map((file) => `${folder}${file.rel}`);
+    const listed = listedByGit(dir, LISTED);
+    let all = listed && !seesIgnored && !(listed.length === 0 && isIgnoredWhole(dir)) ? listed : under('');
+    if (isAbove && apart.includes(up)) apart.unshift(...apart.splice(apart.indexOf(up), 1)); // this project first
+    for (const one of apart) {
+      if (one !== up && Date.now() > until) {
+        isCut = true;
+        break;
+      }
+      for (const near of listedByGit(hPath.join(dir, one), LISTED) || under(`${one}/`)) all.push(near.startsWith(`${one}/`) ? near : `${one}/${near}`);
+    }
     if (all === listed && taking && tool !== 'read_many_files') {
-      for (const near of listedByGit(dir, ['--others', '--ignored', '--exclude-standard', '--directory']) || []) {
+      const ignored = listedByGit(dir, IGNORED) || [];
+      // If Git accounts for no files at all, check the glob against the files on disk.
+      if (all.length === 0 && ignored.length === 0) all = under('');
+      for (const near of ignored) {
         const folder = near.endsWith('/');
+        // rg goes into an ignored folder when the last glob that fits it lets it in. VS Code makes secrets and secrets/** of secrets/**.
+        const last = folder && rules.filter((rule) => rgGlob(rule.glob, near.slice(0, -1), rule.out)).pop();
         if (!folder) all.push(near);
-        else if (!/(?:^|\/)node_modules\/$/.test(near) && rules.some((rule) => !rule.out && (rgGlob(rule.glob, near.slice(0, -1), false) || startsAt(rule.glob.replace(/^\//, ''), near)))) for (const file of under(near)) all.push(file);
+        else if (!/(?:^|\/)node_modules\/$/.test(near) && (last ? !last.out : toolName !== 'Grep' && rules.some((rule) => !rule.out && startsAt(rule.glob.replace(/^\//, ''), near)))) for (const file of under(near)) all.push(file);
       }
     }
     // What .ignore and .rgignore leave out of a search, unless a glob names it.
     const left = taking ? [] : ['.ignore', '.rgignore'].map((name) => ignoreText(hPath.join(repoRootReal, name))).filter((text) => text && text !== GONE).flatMap((text) => readIgnore(text));
     const hits = [];
-    const prefix = hPath.relative(repoRootReal, dir).replace(/\\/g, '/');
+    const prefix = askedName(repoRootReal, `${dir}${hPath.sep}-`).slice(0, -2); // without the system's own folders in front
     for (const near of new Set(all)) {
-      const rel = hPath.posix.normalize(prefix ? `${prefix}/${near}` : near);
-      if (rel.startsWith('../') || (windows && path.isAbsolute(rel))) continue; // another project's
-      const { eff, tests } = policyInFolder(repoRootReal, rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
+      const isOurs = isInside || (isAbove && startsAt(near, `${up}/`));
+      const rel = hPath.posix.normalize(isOurs && !isInside ? near.slice(up.length + 1) : prefix ? `${prefix}/${near}` : near);
+      const { eff, tests } = policyInFolder(repoRootReal, isOurs && rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
       const hit = tests.find(({ pat, re }) => fits(re, rel));
-      if (!hit || !isTaken(near) || saidOf(left, rel) === 'out') continue;
-      const text = ignoreText(hPath.join(repoRootReal, rel));
+      if (!hit || !isTaken(near) || (isOurs && saidOf(left, rel) === 'out')) continue;
+      const text = ignoreText(hPath.join(dir, near));
       if (text !== GONE) hits.push({ rel, text, pat: hit.pat, eff });
     }
     const patterns = texts('pattern', 'regex', 'query');
     const shown = tool !== 'read_many_files' && ![input.isRegexp, input.is_regex, input.isRegex].includes(false) && isForeign(patterns[0] || '') ? hits[0] : hits[matchingText(tool === 'read_many_files' ? undefined : patterns[0], hits.map((hit) => hit.text), { fixed: [input.isRegexp, input.is_regex, input.isRegex].includes(false), fold: toolName !== 'Grep' || Boolean(input['-i']), across: Boolean(input.multiline) })];
+    if (!shown && isCut && (isInside || isAbove)) {
+      const cut = `GUARDS.md deny_paths blocked ${toolName}: "${texts('path', 'dir_path', 'directory', 'folder')[0] || '.'}" holds too many files for the search to be checked. Name the folders you need`;
+      const dry = policyInFolder(repoRootReal, '').eff.mode === 'dry-run' ? 'dry-run' : '';
+      if (!dry) emitProtocolDeny(cut);
+      process.stderr.write(`[${dry}] ${cut.replace(' blocked ', ' flagged ')}\n`);
+      return;
+    }
     if (!shown) return; // no line of them matches
     const said = `GUARDS.md deny_paths blocked ${toolName}: it would print what "${shown.rel}" holds (matched "${shown.pat}"). Name another folder, or leave the file out`;
     const soft = shown.eff.mode === 'dry-run' ? 'dry-run' : '';
@@ -2282,7 +2325,7 @@ function runHookRuntime(deps) {
       else if (src[j] === '}' && (open -= 1) === 0) break;
     }
     const m = /^([!#~=^]?)([A-Za-z_]\w*|[0-9@*])(\[[^\]]*\])?(?:(:?[-=+?]|%%?|##?|\/\/?|\^\^?|,,?|:)([\s\S]*))?$/.exec(src.slice(i + 2, j));
-    return { ref: m ? { name: m[2], sigil: m[1], op: m[4] || '', arg: m[5] || '', all: /^\[[@*]\]$/.test(m[3] || '') } : { name: '', op: '', arg: src.slice(i + 2, j) }, length: Math.min(j, src.length) - i + 1 };
+    return { ref: m ? { name: m[2], sigil: m[1], op: m[4] || '', arg: m[5] || '', at: m[3] || '', all: /^\[[@*]\]$/.test(m[3] || '') } : { name: '', op: '', arg: src.slice(i + 2, j) }, length: Math.min(j, src.length) - i + 1 };
   }
 
   // The inside of $'…' with its escapes turned into the characters they stand for.
@@ -2448,9 +2491,12 @@ function runHookRuntime(deps) {
       word = null;
       goes = '';
     };
-    // `glob` is the word as a pattern in which what was quoted stands for itself, `raw` keeps its backslashes.
+    // `glob` is the word as a pattern in which what was quoted stands for itself, `raw` keeps its backslashes, and `lead` is what stands
+    // at its start before any quote, escape or variable.
     const add = (text, quoted, raw = text) => {
-      if (!word) word = { text: '', glob: '', raw: '', quoted: false, refs: [], dots: false };
+      if (!word) word = { text: '', glob: '', raw: '', quoted: false, refs: [], dots: false, lead: '', leads: true };
+      word.leads = word.leads && !quoted && raw === text;
+      if (word.leads) word.lead += text;
       word.text += text;
       // At this point Bash has consumed its escapes. Any backslash left in a
       // Windows path separates folders, including the one just before a star.
@@ -2464,6 +2510,7 @@ function runHookRuntime(deps) {
       add('', quoted);
       const mark = `\uE001${word.refs.length}\uE002`;
       word.refs.push({ ...ref, quoted });
+      word.leads = false;
       word.text += mark;
       word.glob += mark;
       word.raw += raw;
@@ -2909,7 +2956,9 @@ function runHookRuntime(deps) {
     };
     for (const c of commands) {
       if (c.sub !== 0) continue; // inside the $( ) of a command
-      if (c.list) { // names=(a b): a part of the command before
+      if (c.list) { // names=(a b): a part of the command before, and with a $( ) in it that one ends as the last of them does
+        const holder = tokens.length > 1 && tokens[tokens.length - 2].c;
+        if (holder && c.words.some((word) => word.refs.some((ref) => !ref.name))) holder.isOpen = true;
         if (tokens.length > 0) tokens[tokens.length - 1] = { is: 'end', mark: closed.get(c.scope) ?? '' };
         continue;
       }
@@ -2921,7 +2970,7 @@ function runHookRuntime(deps) {
       const holdsMore = c.words.length > c.front.length || c.from.length + c.to.length > 0 || Boolean(c.something);
       for (const word of c.front) tokens.push({ is: c.led ? '?' : word });
       if (holdsMore) tokens.push({ is: c.words.length === c.front.length && (c.group || /^(?:\}|fi|done)$/.test(c.front[c.front.length - 1] || '')) ? 'redirect' : 'simple', c });
-      tokens.push({ is: 'end', mark: c.then });
+      if (holdsMore || c.then !== '') tokens.push({ is: 'end', mark: c.then }); // then ( … ): a keyword in front of a bracket ends nothing
     }
     while (scope !== '') close();
     let at = 0;
@@ -3196,13 +3245,23 @@ function runHookRuntime(deps) {
       // no submodules
     }
     const files = [];
-    for (const rel of [...raw.split('\0').filter(Boolean), ...inner]) {
-      if (!rel.endsWith('/')) files.push(rel);
-      else if (!args.includes('--directory') && depth < 5) for (const f of listedByGit(hPath.join(absRoot, rel), args, depth + 1) || []) files.push(rel + f); // one by one: a call takes no hundred thousand arguments
+    const entries = raw.split('\0').filter(Boolean);
+    for (const [i, rel] of [...entries, ...inner].entries()) {
+      if (!rel.endsWith('/') || (args.includes('--directory') && i < entries.length)) files.push(rel);
+      else if (depth < 5) for (const f of listedByGit(hPath.join(absRoot, rel), args, depth + 1) || []) files.push(rel + f); // one by one: a call takes no hundred thousand arguments
     }
     return files;
   }
 
+  // Whether git ignores a folder as a whole. A search that starts in it finds what one from above leaves out.
+  const isIgnoredWhole = (abs) => once('ignored', abs, () => {
+    try {
+      hExecFileSync('git', ['-c', 'safe.directory=*', '-C', abs, 'check-ignore', '-q', '.'], { stdio: 'ignore', timeout: 3000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+      return true;
+    } catch {
+      return false;
+    }
+  });
   const LISTED = ['--cached', '--others', '--exclude-standard'];
   const IGNORED = ['--others', '--ignored', '--exclude-standard', '--directory']; // a folder that is ignored whole stands there as one entry
 
@@ -3693,6 +3752,7 @@ function runHookRuntime(deps) {
   };
   const SILENT_RE = /^(?:echo|printf|read|mapfile|readarray|for|foreach|select|case|cd|chdir|pushd|popd|set-location|export|local|declare|typeset|readonly|unset|alias|unalias|set|shopt|setopt|shift|return|exit|break|continue|true|false|:|sleep|wait|kill|let|seq|date|pwd|hash|umask|ulimit)$/;
   const ELSEWHERE_RE = /^(?:docker|docker-compose|podman|podman-compose|nerdctl|finch|kubectl|oc|k3s|lxc|incus|limactl|multipass|vagrant|wsl|gcloud|aws|az|fly|flyctl|heroku|railway|devcontainer|ansible)$/; // what they run is in a container or on another computer, and its files and folders are not these
+  const HOLDS_PROGRAM_RE = /(?:PAGER|EDITOR|VISUAL|COMMAND|ASKPASS)$|^(?:GIT_EXTERNAL_DIFF|RSYNC_RSH|CVS_RSH)$/; // names of variables
   const RUNNER_RE = /^(?:watch|parallel|nohup|tmux|screen|concurrently|nodemon|entr|hyperfine|expect|unbuffer|at|batch|su|doas|sudo|time|timeout|env|xargs)$/; // a text they are given is a command
   const LOOKER_RE = /^(?:gh|glab|code|cursor|open|xdg-open|start|vale|yamllint|actionlint|shellcheck|markdownlint|markdownlint-cli2|markdown-link-check|lychee|ajv|taplo|jsonlint|cspell|codespell|misspell|typos|proselint|alex|pandoc|glow|mdcat|difft|delta|bat|batcat|hexyl|cloc|tokei|scc|claude|codex|gemini|opencode|aider|dig|drill|host|nslookup|whois|ping6?|traceroute6?|tracepath|mtr|nc|ncat|telnet|nmap|ssh|autossh)$/;
   const PIPES_OBJECTS_RE = /^(?:select-string|sls|get-content|gc|ri|mi|rni|cpi|sc|clc|ac|(?:remove|move|rename|copy|set|clear|add)-(?:item|content))$/i; // PowerShell: what is piped in are the files themselves
@@ -4164,7 +4224,7 @@ function runHookRuntime(deps) {
   const WRITER_RE = /["'](?:rm|rmdir|mv|cp|sed|tee|dd|truncate|chmod|chown|unlink|shred|trash|del)["']|(?:\b|[._])(?:write\w*|remove\w*|unlink\w*|rename\w*|rm\w*|truncate\w*|delete\w*|move\w*|copy\w*|chmod|dump\w*|save\w*|touch|append\w*|rmtree|put_contents|set-content|out-file)\s*\(|\b(?:unlink|rename|truncate|rmtree|Set-Content|Out-File|Remove-Item)\b|["'][wax]\+?b?["']|["']>>?|>>?\s*["'$]|\bpop\s*\(|\bos\s*\.\s*replace\s*\(|\bPath\s*\([^()]*\)\s*\.\s*replace\s*\(/i;
 
   // A pattern of grep, rg or find as a test of a text, or null when this cannot read it.
-  function textTest(patterns, { basic, fixed, fold, whole, isTimed }) {
+  function textTest(patterns, { basic, fixed, fold, whole, word, isTimed }) {
     const tests = patterns.flatMap((p) => p.split('\n')).map((given) => {
       let text = fixed ? given.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : given;
       if (basic && !fixed) text = text.replace(/\\([(){}|+?])|([(){}|+?])/g, (_m, special, plain) => special || `\\${plain}`);
@@ -4172,7 +4232,7 @@ function runHookRuntime(deps) {
       // Where nobody stops it, no pattern that could take for ever: a repeated group, or more than two parts of any length.
       if (!isTimed && (text.length > 300 || /\)[*+{]/.test(text) || (text.replace(/\\./g, '').replace(/\[[^\]]*\]/g, '').match(/[*+]|\{\d+,\d*\}/g) || []).length > 2)) return null;
       try {
-        return new RegExp(whole ? `^(?:${text})$` : text, fold ? 'im' : 'm');
+        return new RegExp(whole ? `^(?:${text})$` : word ? `(?<!\\w)(?:${text})(?!\\w)` : text, fold ? 'im' : 'm');
       } catch {
         return null;
       }
@@ -4217,7 +4277,7 @@ function runHookRuntime(deps) {
     return value;
   }
 
-  function checkShellCommand(repoRootRaw, repoRootReal, baseCwd, rootPolicy, toolName, cmdStr, isSh = false) {
+  function checkShellCommand(repoRootRaw, repoRootReal, baseCwd, rootPolicy, toolName, cmdStr, isSh = false, isLater = false) {
     if (!cmdStr || typeof cmdStr !== 'string') return;
     const dryRun = rootPolicy.mode === 'dry-run';
     // Codex and Gemini CLI report the same shell tool on every platform. On Windows they start PowerShell. So does another agent whose command starts
@@ -4328,6 +4388,8 @@ function runHookRuntime(deps) {
       return !secretNames.has(foldPath(text));
     };
 
+    const exported = new Set(); // names that a program started by the line sees, and '*' behind set -a
+    let staysSet = false; // whether the command that is read now surely runs, once and in this shell: then what it sets is set behind it
     // Every value a reference may stand for; UNKNOWN where this text does not say.
     const valuesOf = (ref, cwd) => {
       if (!ref.name) {
@@ -4346,7 +4408,7 @@ function runHookRuntime(deps) {
       const arg = () => textIn(ref.arg, cwd);
       // ${x:-a} and ${x:+a} ask each value by itself: with the colon an empty one counts as not set.
       const isSet = (value) => value !== '' || ref.op[0] !== ':';
-      if (/^:?=$/.test(ref.op) && !values.some((value) => isSet(value))) vars.set(ref.name, new Set([arg()]));
+      if (/^:?=$/.test(ref.op) && !(values.length > 0 && values.every((value) => isSet(value)))) vars.set(ref.name, new Set([arg(), ...values.filter((value) => isSet(value)), ...(staysSet ? [] : [''])]));
       if (/^:?[-=]$/.test(ref.op)) return values.length === 0 ? [arg()] : values.flatMap((value) => (value.includes(UNKNOWN) ? [value, arg()] : [isSet(value) ? value : arg()]));
       if (/^:?\+$/.test(ref.op)) return values.length === 0 ? [''] : values.map((value) => (isSet(value) ? arg() : ''));
       if (values.length === 0) return [UNKNOWN];
@@ -4510,14 +4572,15 @@ function runHookRuntime(deps) {
       // What is more a sentence, a program or a setting than a path has to be on disk; a file that is made need not be.
       const must = !changes && (there || /[\s"'()|$=;,<]/.test(text));
       if (!changes && /^[\w.-]+:\d+(?:\/|$)/.test(text) && !exists(cwd, text)) return; // localhost:3000/.env is an address
-      const at = (file, only) => {
-        if (windows) file = windowsPath(file);
+      const at = (given, only) => {
+        const file = (windows ? windowsPath(given) : given).replace(/^file:\/\/(?:localhost)?/i, '').replace(/^~(?=\/|$)/, process.env.HOME || '~');
         if (!changes && /[*?]/.test(file) && !exists(cwd, file)) return; // a pattern in quotes that opened to nothing
         if (!/^(?:\.{1,2}\/?)?$/.test(file) && (!only || exists(cwd, file))) look(cwd, file, changes, left);
       };
       for (const file of pathsOf(word, cwd)) at(file, must);
       const parts = /\s/.test(text) ? [] : text.split(word.cuts || (windows ? /[=;,<@]|(?<!^[a-z]):/i : /[=:;,<@]/));
       for (const part of parts.length > 1 ? parts : []) at(part, there || (!changes && isOnlyWord(part)));
+      if (/\$\w+\[[^\]\s]+\]/.test(word.given || '')) at(text.replace(/\[[^\]\s]+\]/g, ''), true); // $files[2] is one of them in zsh
       if (!windows && word.raw && word.raw.includes('\\')) at(word.raw.replace(/\\/g, '/'), must);
       if (word.given && word.given.includes('\\') && /\$\{?pwd\}?/i.test(word.given)) at(word.given.replace(/\$\{?pwd\}?/gi, cwd).replace(/\\/g, '/'), true); // $PWD\.env
     };
@@ -4667,8 +4730,8 @@ function runHookRuntime(deps) {
       return files;
     };
     const deniedAt = (file, counts = () => true) => {
-      const paths = new Set([toCheckablePath(repoRootRaw, file.abs)]);
-      const resolved = file.real && toCheckablePath(repoRootReal, file.real);
+      const paths = new Set([askedName(repoRootRaw, file.abs)]);
+      const resolved = file.real && askedName(repoRootReal, file.real);
       if (file.real) paths.add(resolved);
       const inside = under(repoRootRaw, file.abs);
       for (const rel of paths) {
@@ -4695,7 +4758,7 @@ function runHookRuntime(deps) {
       const fromTop = hPath.relative(repoRootRaw, abs).replace(/\\/g, '/');
       const isInside = !/^(?:\.\.(?:\/|$)|\/|[A-Za-z]:)/.test(fromTop);
       const isSamePlace = samePath(hPath.relative(repoRootReal, real).replace(/\\/g, '/'), fromTop); // a linked folder is judged by where it leads
-      const start = isInside ? fromTop : toCheckablePath(repoRootRaw, abs).replace(/\/$/, '');
+      const start = isInside ? fromTop : askedName(repoRootRaw, `${abs}${hPath.sep}-`).slice(0, -2);
       let folder = null;
       let place = '';
       let policy = null;
@@ -5222,26 +5285,27 @@ function runHookRuntime(deps) {
       return uses.length > 0 && uses.length < 200 && uses.every((at) => isInFront(at, at + named[1].length));
     };
 
-    const visit = (commands, startDirs, depth, source = cmdStr) => {
+    const visit = (commands, startDirs, depth, source = cmdStr, firstScript = false) => {
       const isAway = Boolean(running && running.isAway);
       const isTranslated = Boolean(run.isTranslated); // of this text: what is read later has its own
       const around = run.around || []; // the commands in front of it, when another shell runs it
       const closed = new Map(run.closed);
       if (depth > 12) throw { tooMuch: 'shell command nested too deeply to read' };
       const powerShell = run.shell === 'pwsh';
-      const inner = (text, cwd, shell = run.shell, isSentAway = false) => {
+      const inner = (text, cwd, shell = run.shell, isSentAway = false, firstScriptHere = false) => {
         const before = vars; // what the inner text sets stays in it
         const outer = run.shell;
         const judged = running;
         run.shell = shell;
         if (isSentAway) running = { ...judged, isAway: true };
         run.around = [...around, ...units.filter((v) => !running || v.c.n < running.c.n)]; // mkdir new; sh -c 'cd new && ls'
-        visit(readAll(text), [cwd], depth + 1, text);
+        visit(readAll(text), [cwd], depth + 1, text, firstScriptHere);
         run.around = around;
         running = judged;
         run.shell = outer;
         vars = before;
       };
+      const asCommand = (texts) => texts.map((text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`)).join(' ');
       const runText = (text, cwd) => {
         const said = text.trim().replace(/^!\s*/, '').replace(/^--?[A-Za-z][\w-]*=(?=\S+\s)/, '');
         const isCommand = () => {
@@ -5251,7 +5315,8 @@ function runHookRuntime(deps) {
             return false; // no command
           }
         };
-        if (/\s/.test(said) && (isKnown(programName(said.split(/\s/, 1)[0])) || isCommand())) inner(said, cwd);
+        const first = programName(said.split(/\s/, 1)[0]);
+        if (/\s/.test(said) && (isKnown(first) || WRAPPER_RE.test(first) || isCommand())) inner(said, cwd);
       };
       // The strings in a one-line program: a file it names, or a command it runs.
       // `marks` is where the texts stand that it puts together itself: then only those are judged.
@@ -5808,9 +5873,10 @@ function runHookRuntime(deps) {
         const cwd = here[0];
         const sets = [];
         // A value replaces the ones before it only where it surely does: not in ( ), not for one command (f=a cat $f), not in a pipe or a list with an & behind it.
+        const isInThisShell = c.scope === '' && !c.piped && c.then !== '|' && listOf(c).mark !== '&';
         const isOwnCommand = c.words.every((w) => RESERVED_RE.test(w.text) || ASSIGNS_RE.test(w.text) || DECLARES_RE.test(c.words[0].text));
-        const alone = c.scope === '' && isOwnCommand;
-        const keep = (variable, values, isSure = c.sure && alone && !c.piped && c.then !== '|' && listOf(c).mark !== '&') => {
+        staysSet = c.sure && isInThisShell && !isAgain;
+        const keep = (variable, values, isSure = c.sure && isOwnCommand && isInThisShell) => {
           const replaces = isSure && !isAgain;
           sets.push(variable);
           setIn.delete(variable);
@@ -5825,7 +5891,7 @@ function runHookRuntime(deps) {
           keep(m[1], values);
           if (values.every(Boolean) && isOwnCommand && !/^(?:&&|\|\|)$/.test(c.joined) && !c.piped && c.then !== '|' && !c.inCase && listOf(c).mark !== '&') setIn.set(m[1], { loops: loopsOf(c), scope: c.scope });
           for (const value of values) {
-            if (/(?:PAGER|EDITOR|VISUAL|COMMAND)$/.test(m[1])) runText(value, cwd);
+            if (HOLDS_PROGRAM_RE.test(m[1])) runText(value, cwd);
             if (/^(?:BASH_ENV|ENV)$/.test(m[1])) look(cwd, value, false); // a shell reads it as it starts
             if (/^core\.hookspath$/i.test(value)) refuseChange('a change of git core.hooksPath, which would switch the commit hooks off');
           }
@@ -5838,7 +5904,7 @@ function runHookRuntime(deps) {
           continue;
         }
         let at = 0;
-        while (at < c.words.length && ((!c.words[at].quoted && RESERVED_RE.test(c.words[at].text)) || assign(c.words[at]))) at += 1;
+        while (at < c.words.length && ((!c.words[at].quoted && RESERVED_RE.test(c.words[at].text)) || (/^[A-Za-z_]\w*(?:\[|\+?=)/.test(c.words[at].lead ?? c.words[at].text) && assign(c.words[at])))) at += 1;
         if (at > 0 && c.words[at - 1].text === 'time' && c.words[at] && c.words[at].text === '-p') at += 1;
         const rest = c.words.slice(at);
         while (rest[1] && rest[0].refs.length === 0 && /^(?:builtin|command)$/.test(rest[0].text) && /^(?:cd|chdir|pushd|popd|set|read|export|eval)$/.test(rest[1].text)) rest.shift();
@@ -5860,20 +5926,36 @@ function runHookRuntime(deps) {
           add({ head: first });
           continue;
         }
+        if (first === 'set' && rest.slice(1).some((w) => /^-[a-z]*a|^allexport$/.test(w.text))) exported.add('*');
         if (DECLARES_RE.test(first)) {
           for (const w of rest.slice(1)) assign(w);
+          if (first === 'export' || rest.slice(1).some((w) => /^-[A-Za-z]*x/.test(w.text))) for (const w of rest.slice(1)) exported.add((/^[A-Za-z_]\w*/.exec(w.text) || [''])[0]);
           add({ head: first });
           continue;
         }
         // The words after the first. One that may be this or that option makes a command of each; other values stand together.
-        let lines = [[]];
-        for (const w of rest.slice(1)) {
-          const values = expand(w, cwd);
-          const together = w.refs.some((r) => r.all || r.name === '@' || r.name === '*');
-          const apart = !together && values.length > 1 && (values.some((fields) => fields.some((one) => /^-(?!\d)/.test(one.text))) || lines.length * values.length <= 64);
-          lines = apart ? lines.flatMap((line) => values.map((fields) => [...line, ...fields])) : lines.map((line) => [...line, ...values.flat()]);
-          if (lines.length > 200) throw { tooMuch: 'too many values for the options of one command' };
-        }
+        const inTurn = (start) => {
+          let made = start;
+          for (const w of rest.slice(1)) {
+            const values = expand(w, cwd);
+            const together = w.refs.some((r) => r.all || r.name === '@' || r.name === '*');
+            const apart = !together && values.length > 1 && (values.some((fields) => fields.some((one) => /^-(?!\d)/.test(one.text))) || made.length * values.length <= 64);
+            made = apart ? made.flatMap((line) => values.map((fields) => [...line, ...fields])) : made.map((line) => [...line, ...values.flat()]);
+            if (made.length > 200) throw { tooMuch: 'too many values for the options of one command' };
+          }
+          return made;
+        };
+        // cp "$d/a" "$d/b": whatever $d is, it is the same in both words.
+        const named = rest.slice(1).flatMap((w) => w.refs).filter((ref) => ref.name);
+        const open = Array.from(new Set(named.map((ref) => ref.name))).filter((name) => vars.has(name) && vars.get(name).size > 1);
+        const same = open.length === 1 && /^[A-Za-z_]\w*$/.test(open[0]) && !/^(?:_|S?RANDOM|SECONDS|LINENO|BASHPID|EPOCH\w*)$/.test(open[0]) ? named.filter((ref) => ref.name === open[0]) : [];
+        const turns = same.length > 1 && vars.get(open[0]).size <= 64 && same.every((ref) => !ref.at && !ref.sigil && !/=$/.test(ref.op)) ? vars.get(open[0]) : null;
+        const lines = turns ? Array.from(turns).flatMap((value) => {
+          vars.set(open[0], new Set([value]));
+          return inTurn([[]]);
+        }) : inTurn([[]]);
+        if (turns) vars.set(open[0], turns);
+        if (lines.length > 200) throw { tooMuch: 'too many values for the options of one command' };
         const others = lines.length === 1 ? lines[0] : Array.from(new Set(lines.flat()));
         if (powerShell && /^(?:new-psdrive|ndr|mount)$/i.test(first)) {
           const arg = (flag) => others.find((_w, i) => i > 0 && flag.test(others[i - 1].text))?.text;
@@ -5974,6 +6056,8 @@ function runHookRuntime(deps) {
         timesRead.set(c, turn);
         if (first === 'printf' && others[0] && others[0].text === '-v' && others[1]) keep(others[1].text, [printfText(others.slice(2).map((w) => w.text)), ...others.slice(2).map((w) => w.text)]);
       }
+
+      staysSet = false;
 
       // Then who takes the names a command prints: xargs behind it, the command around its $( ), and whoever uses the variable
       // they are read into. Each with the greps they pass on the way.
@@ -6456,6 +6540,9 @@ function runHookRuntime(deps) {
           if (run !== null) {
             run.given.slice(0, 10).forEach((w, n) => vars.set(String(n), new Set(pathsOf(w, cwd)))); // its $0, $1, $@
             for (const every of ['@', '*']) if (run.given.length > 1) vars.set(every, new Set(run.given.slice(1).flatMap((w) => pathsOf(w, cwd))));
+            // What the line sets and does not hand on is not set in there.
+            const handed = new Set([...exported, ...c.words.map((w) => (/^[A-Za-z_]\w*(?==)/.exec(w.text) || [''])[0])]);
+            if (!handed.has('*')) for (const [name1, values] of vars) if (/^[A-Za-z_]/.test(name1) && !handed.has(name1) && process.env[name1] === undefined) vars.set(name1, new Set([...values, '']));
             inner(run.text, cwd, shell);
           }
           if (run === null && runsInput(u)) for (const text of textsInto(u)) inner(text, cwd, shell);
@@ -6525,7 +6612,7 @@ function runHookRuntime(deps) {
             searchFolder('a recursive grep', root, cwd, {
               enter,
               links: on('-R', '--dereference-recursive'),
-              reads: (file) => isRead(file.name) && showsOf(s, on('-v', '-L', '-z') || s.flags.some((f) => /^--(?:inv|files-witho|null-d|pre|decompress)/.test(f)), { grep: !on('-P', '--perl-regexp'), basic: head === 'grep' && !on('-E', '-P', '--extended-regexp', '--perl-regexp'), fixed: head === 'fgrep' || on('-F', '--fixed-strings'), fold: on('-i', '-y', '--ignore-case') })(file.abs),
+              reads: (file) => isRead(file.name) && showsOf(s, on('-v', '-L', '-z') || s.flags.some((f) => /^--(?:inv|files-witho|null-d|pre|decompress)/.test(f)), { grep: !on('-P', '--perl-regexp'), basic: head === 'grep' && !on('-E', '-P', '--extended-regexp', '--perl-regexp'), fixed: head === 'fgrep' || on('-F', '--fixed-strings'), fold: on('-i', '-y', '--ignore-case'), whole: on('-x', '--line-regexp'), word: on('-w', '--word-regexp') })(file.abs),
               leaveOut: (file) => (/(?:^|\/)node_modules\//.test(file.rel) ? '--exclude-dir=node_modules' : `--exclude="${file.name}"`),
             });
           }
@@ -6541,7 +6628,7 @@ function runHookRuntime(deps) {
         if (RG_RE.test(head)) {
           const s = searchArgs(own, RG_VALUED, []);
           const on = (...flags) => s.flags.some((f) => flags.includes(f));
-          const counts = on('-l', '--files-with-matches', '--files-without-match', '-c', '--count', '--count-matches') && !on('--files', '--json', '--passthru', '--passthrough'); // names and numbers, no line
+          const counts = on('-q', '--quiet', '-l', '--files-with-matches', '--files-without-match', '-c', '--count', '--count-matches') && !on('--files', '--json', '--passthru', '--passthrough'); // names and numbers, no line, or nothing at all
           const lists = on('--files') || counts;
           const handed = lists ? handedOn(u) : null;
           for (const w of [...s.files, ...(counts && !handed.read && !handed.changed ? [] : s.roots)]) name(w, cwd);
@@ -6555,6 +6642,11 @@ function runHookRuntime(deps) {
           const taking = globs.some((g) => !g.out);
           const deepest = s.values.filter((v) => /^(?:-d|--max-?depth)$/.test(v.name)).map((v) => Number(v.value)).pop();
           const types = s.flags.includes('--type-add') ? [] : s.values.filter((v) => v.name === '-t' || v.name === '--type').map((v) => v.value);
+          // The last of -i, -s and -S counts. Smart case takes a for A as long as no letter of the pattern is a capital; \S and \W are no letters.
+          const way = s.flags.filter((f) => /^(?:-[iSs]|--(?:ignore-case|smart-case|case-sensitive))$/.test(f)).pop() || (head === 'ag' ? '-S' : '');
+          const asked = s.values.filter((p) => /^(?:-e|--regexp)$/.test(p.name)).map((p) => p.value);
+          const folds = /^(?:-i|--ignore-case)$/.test(way) || (/^(?:-S|--smart-case)$/.test(way) && !(asked.length > 0 ? asked : [s.all[0] ? s.all[0].text : '']).every((p) => /\p{Lu}/u.test(p.replace(/\(\?P?<\w+>|\\[\s\S]/g, ''))));
+          const bounds = head === 'rg' ? s.flags.filter((f) => /^(?:-[wx]|--(?:word|line)-regexp)$/.test(f)).pop() : undefined;
           const isType = (base) => types.length === 0 || types.some((t) => (rgTypeGlobs(t) || ['*']).some((g) => rgGlob(g, base, false)));
           const isRead = (rel, abs) => {
             if (rel.split('/').length > deepest) return false;
@@ -6573,12 +6665,17 @@ function runHookRuntime(deps) {
               const { listed, ignored } = together.get(abs) || { listed: listedByGit(abs, LISTED) };
               // A glob that names an ignored file brings it back.
               const back = listed && taking ? ignored || listedByGit(abs, IGNORED) || [] : [];
-              files = listed && !(roots.length > 0 && listed.length === 0) ? beside(abs, [...listed, ...back]) : null;
+              // rg -g secrets -g 'secrets/**': one glob opens the ignored folder, the other what is in it.
+              const isNamed = (near) => globs.reduce((named, g) => (rgGlob(g.glob, hPath.relative(cwd, hPath.join(abs, near)).replace(/\\/g, '/'), g.out) ? !g.out : named), false);
+              const until = Date.now() + FOLDER_TIME_MAX_MS; // for all of them together
+              const opened = back.filter((near) => near.endsWith('/') && !/(?:^|\/)node_modules\/$/.test(near) && isNamed(near.slice(0, -1)))
+                .flatMap((near) => Array.from(filesUnder(hPath.join(abs, near), (folder) => folder !== 'node_modules', false, Math.max(1, until - Date.now()))).map((file) => (file.tooMany ? file : { ...file, rel: `${near}${file.rel}` })));
+              files = listed && !(listed.length === 0 && isIgnoredWhole(abs)) ? [...beside(abs, [...listed, ...back.filter((near) => !near.endsWith('/'))]), ...opened] : null;
             }
             searchFolder(head, root, cwd, {
               files,
               links: on('-L', '--follow'),
-              reads: (file) => isRead(file.rel, file.abs) && (lists ? handed.read(file.rel) : showsOf(s, on('-v', '-U', '-z', '-r', '--invert-match', '--files-without-match', '--passthru', '--passthrough', '--multiline', '--pre', '--replace', '--search-zip', '--encoding', '-E') || (on('-L') && head !== 'rg'), { basic: false, fixed: on('-F', '--fixed-strings', '-Q', '--literal'), fold: on('-i', '--ignore-case', '-S', '--smart-case') || head === 'ag' })(file.abs)),
+              reads: (file) => isRead(file.rel, file.abs) && (lists ? handed.read(file.rel) : showsOf(s, on('-v', '-U', '-z', '-r', '--invert-match', '--files-without-match', '--passthru', '--passthrough', '--multiline', '--pre', '--replace', '--search-zip', '--encoding', '-E') || (on('-L') && head !== 'rg'), { basic: false, fixed: on('-F', '--fixed-strings', '-Q', '--literal'), fold: folds, whole: bounds === '-x' || bounds === '--line-regexp', word: bounds === '-w' || bounds === '--word-regexp' })(file.abs)),
               leaveOut: (file) => (head === 'rg' ? `-g '!${file.name}'` : `--ignore="${file.name}"`),
             });
           }
@@ -6598,12 +6695,24 @@ function runHookRuntime(deps) {
           return;
         }
 
+        // Only a script run directly by find or fd in this folder can rely on a label still being absent.
+        const searchExec = (words, inPlace) => {
+          const first = inPlace && isFirstLoud(c) && u.to.every(isNowhere) && u.near?.length === 1 && u.near[0] === cwd;
+          inner(asCommand(words), cwd, run.shell, false, first);
+        };
         if (head === 'find') {
           const first = args.findIndex((w) => /^(?:-(?![HLPEXdsx]$|O|D$)|[()!,])/.test(w.text));
           const roots = (first === -1 ? args : args.slice(0, first)).filter((w) => !w.text.startsWith('-'));
           const rest = first === -1 ? [] : args.slice(first);
           args.forEach((w, i) => {
             if (i > 0 && /^-(?:fprint0?|fls|fprintf)$/.test(args[i - 1].text)) name(w, cwd, true);
+          });
+          // -exec cat .env: what it names beside {} is asked like any other command. In the place of {} stands a file that is open.
+          args.forEach((w, i) => {
+            if (!/^-(?:exec|execdir|ok|okdir)$/.test(w.text)) return;
+            const end = args.findIndex((one, n) => n > i && (one.text === ';' || (one.text === '+' && args[n - 1].text === '{}')));
+            const words = args.slice(i + 1, end === -1 ? undefined : end).map((one) => one.text.replaceAll('{}', '/dev/null'));
+            if (words.length > 1) searchExec(words, w.text === '-exec' && !args.slice(0, i).some((one) => /^-(?:exec|execdir|ok|okdir|fprint0?|fls|fprintf)$/.test(one.text)));
           });
           const files0 = args.findIndex((w) => w.text === '-files0-from');
           if (files0 !== -1 && args[files0 + 1]) name(args[files0 + 1], cwd);
@@ -6695,6 +6804,11 @@ function runHookRuntime(deps) {
         }
 
         if (/^(?:gh|glab)$/.test(head) && args.some((w) => /^(?:checkout|co)$/.test(w.text))) keepAllPolicies(repoRootReal); // that branch may be older than the check
+        const behindEnv = c.words.findIndex((w) => programName(w.text) === 'env') + 1; // env GIT_PAGER='cat .env' git log
+        for (let i = behindEnv; behindEnv > 0 && i < c.words.length && /^-|=/.test(c.words[i].text); i += 1) {
+          const m = ASSIGNS_RE.exec(c.words[i].text);
+          if (m && HOLDS_PROGRAM_RE.test(m[1])) runText(m[2], cwd);
+        }
         if (head === 'git') {
           let at = 0;
           let dir = cwd; // git -C moves it
@@ -6709,17 +6823,29 @@ function runHookRuntime(deps) {
           const rest = asGiven.filter((w) => !isLeftOut(w));
           const leftOut = asGiven.filter(isLeftOut).map((w) => w.text.replace(/^:(?:[!^]|\(exclude\))/, '').replace(/^\.\/|\/+$/g, ''));
           const on = (re) => rest.some((w) => re.test(w.text));
-          if (sub === 'commit' && on(/^(?:--no-veri(?:fy?)?|-(?!-)[aeiopqsvz]*n.*)$/)) refuseChange('git commit --no-verify bypass');
+          // git -C ../other commit --no-verify: another repository that is there, outside this project and with no policy of its own. Not a second working
+          // folder of this one, which shares its hooks, and not one that --git-dir or GIT_DIR turns into this one, or that the same line makes.
+          const isBeside = () => {
+            const [mine, its] = [repoRootReal, resolveRealPathBestEffort(dir)].map((one) => gitOf(one));
+            if (!its || u.near?.length !== 1 || dir.includes(UNKNOWN) || args.slice(0, at).some((w) => /^--(?:git-dir|work-tree|namespace)/.test(w.text))) return false;
+            // Nor behind a command that may put this one in its place: mv, ln, anything that is not git or quiet.
+            if (depth > 0 || isLater || functions.size > 0 || /\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b/.test(cmdStr) || units.some((v) => v.c !== c && (v.c.n < c.n || v.c.then === '&') && v.head !== 'git' && !isQuiet(v.c))) return false;
+            if (['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR'].some((one) => process.env[one] || u.vars.has(one)) || units.some((v) => v.c.n < c.n && v.head === 'git' && v.own.some((w) => /^(?:worktree|clone|init|submodule)$/.test(w.text)))) return false;
+            const root = resolveRealPathBestEffort(its.top);
+            return !(mine && samePath(resolveRealPathBestEffort(mine.common), resolveRealPathBestEffort(its.common))) && !startsAt(`${root}/`, `${repoRootReal}/`) && !startsAt(`${repoRootReal}/`, `${root}/`)
+              && !exists(root, 'GUARDS.md') && !exists(root, '.guards') && ![its.own, its.common].some((one) => one && exists(one, 'guards'));
+          };
+          if (sub === 'commit' && on(/^(?:--no-veri(?:fy?)?|-(?!-)[aeiopqsvz]*n.*)$/) && !isBeside()) refuseChange('git commit --no-verify bypass');
           // HUSKY=0 git commit, LEFTHOOK=0 git commit: the program that starts the commit hooks starts none then.
           const skips = /^(?:commit|merge|rebase|cherry-pick|revert|am|push)$/.test(sub) && ['HUSKY', 'LEFTHOOK'].find((one) => Array.from(u.vars.get(one) || []).some((value) => /^(?:0|false)$/i.test(value)));
-          if (skips && (skips === 'LEFTHOOK' || exists(dir, '.husky'))) refuseChange(`${skips}=0 switches the commit hooks off, as git commit --no-verify does`);
+          if (skips && (skips === 'LEFTHOOK' || exists(dir, '.husky')) && !isBeside()) refuseChange(`${skips}=0 switches the commit hooks off, as git commit --no-verify does`);
           const hooks = args.findIndex((w) => /^(?:--config-env=)?core\.hookspath(?:=|$)/i.test(w.text));
           if (sub === 'config' && rest.some((w, i) => /^--?(?:remove|rename)-section$/.test(w.text) && rest[i + 1] && /^core$/i.test(rest[i + 1].text))) refuseChange('git config on the section "core", which holds core.hooksPath');
-          if (hooks !== -1 && (args[hooks].text.includes('=') || (sub === 'config' && (args[hooks + 1] || has(/^--unset/))))) {
+          if (hooks !== -1 && (args[hooks].text.includes('=') || (sub === 'config' && (args[hooks + 1] || has(/^--unset/)) && !/^(?:get|--get(?:-all|-regexp)?)$/.test(rest.find((w, i) => !/^(?:--(?:global|local|system|worktree|show-origin|show-scope|null|name-only|includes)|-z|-f|--(?:file|type)(?:=.*)?)$/.test(w.text) && !/^(?:-f|--file|--type)$/.test(rest[i - 1]?.text || ''))?.text || '')))) {
             const local = sub === 'config' && hooks > at && hooks === args.length - 2 && args[hooks + 1].text
               && args.slice(at + 1, hooks).every((w) => /^(?:--local|--replace-all|set)$/.test(w.text))
               && args.slice(0, at).every((w, i) => w.text === '-C' || args[i - 1]?.text === '-C');
-            if (!local || hasCommitCheck(dir)) refuseChange('a change of git core.hooksPath, which would switch the commit hooks off');
+            if ((!local && !(sub !== 'config' && isBeside())) || (local && hasCommitCheck(dir))) refuseChange('a change of git core.hooksPath, which would switch the commit hooks off');
           }
           // git runs these itself: rebase -x, bisect run, submodule foreach, filter-branch, config alias.x
           if (/^(?:rebase|bisect|submodule|filter-branch|config|difftool|mergetool)$/.test(sub)) {
@@ -6773,9 +6899,17 @@ function runHookRuntime(deps) {
           // git diff fix/event.key -- src: what stands in front of -- is a branch or a commit.
           const isInFront = (i) => i < endOfOptions && /^(?:diff|difftool|log|shortlog|whatchanged|rev-list|show|checkout)$/.test(sub) && !rest[i].text.startsWith('-') && !rest[i].text.includes(':')
             && !on(/^--no-index$/) && !isValueOf(i, GIT_VALUE_NEXT_RE);
-          const isNoPath = (w, i) => i === settingAt || isInFront(i) || (sub === 'config' && (/^--default=/.test(w.text) || isValueOf(i, /^--default$/)))
+          const isNoPath = (w, i) => i === settingAt || isInFront(i) || /^(?:check-ref-format|for-each-ref|show-ref|symbolic-ref)$/.test(sub) || (sub === 'config' && (/^--default=/.test(w.text) || isValueOf(i, /^--default$/)))
             || (/^(?:merge|merge-base|rebase)$/.test(sub) && (w.text.startsWith('-') ? /^--onto=/.test(w.text) : !isValueOf(i, /^(?:-F|--file|-x|--exec)$/)))
-            || (PRINTERS_RE.test(sub) && options.includes(w) && /^[^-:.\s][^:\s]*[^:\s./]\.\.\.?[^:\s./][^:\s]*$/.test(w.text) && !exists(dir, w.text));
+            || (PRINTERS_RE.test(sub) && options.includes(w) && /^[^-:.\s][^:\s]*[^:\s./]\.\.\.?[^:\s./][^:\s]*$/.test(w.text) && !exists(dir, w.text))
+            || isRevision(w, i);
+          // git show fix/event.key, git checkout fix/event.key: where no such file is, git takes the word for a branch or a commit, or ends with an error.
+          // git checkout puts a file back that is not there any more, so there git is asked.
+          const isPrinter = PRINTERS_RE.test(sub) && sub !== 'stash' && !on(/^--no-index$/);
+          const moves = args.slice(0, at).flatMap((w, i, all) => (w.text === '-C' && all[i + 1] ? [all[i + 1].text] : []));
+          const isRevision = (w, i) => (isPrinter || sub === 'checkout') && i < options.length && /^[^-:*?[\]\s][^:*?[\]\s]*$/.test(w.text) && !w.text.includes(UNKNOWN) && !isValueOf(i, GIT_VALUE_NEXT_RE)
+            && !(run.shell === 'pwsh' && w.text.includes(',')) && isNotThere(u, w.text, moves) && /^(?:|time|command)$/.test(c.words.slice(c.front.length).map((one) => one.text).filter((text) => !ASSIGNS_RE.test(text)).join('\n').split(/(?:^|\n)(?:\/\S*\/)?git(?:\n|$)/)[0]) && !args.slice(0, at).some((one) => /^--(?:git-dir|work-tree)/.test(one.text)) && !/\bGIT_(?:DIR|WORK_TREE)\b/.test(cmdStr)
+            && (isPrinter || (rest.every((one) => one === w || one.text.startsWith('-')) && Boolean(resolveCommit(w.text)?.length)));
           const plain = rest.filter((one) => (!one.text.startsWith('-') || one.text === '-') && (sub === 'stash' || !sought.has(one))).map((one) => one.text);
           const stash = sub === 'stash' ? plain[0] || 'push' : '';
           const putsAway = /^(?:push|save)$/.test(stash) || (sub === 'stash' && rest[0]?.text === '--');
@@ -6803,7 +6937,7 @@ function runHookRuntime(deps) {
           const checkReturn = (root, source) => {
             if (source.includes(UNKNOWN)) return refuseChange(`git ${sub} to a branch that is not written out could bring another policy. Write its name out`);
             const at = (file) => hPath.relative(root, hPath.join(repoRootReal, file)).replace(/\\/g, '/');
-            const files = ['GUARDS.md', '.guards/deny-paths-hook.mjs', '.claude/settings.json'].map(at);
+            const files = ['GUARDS.md', '.guards/deny-paths-hook.mjs', (AGENT_FILES[agent] || AGENT_FILES.claude)[0]].map(at);
             const there = askGit(root, ['ls-tree', '-r', '--full-tree', '--name-only', '-z', source, '--', ...files], true);
             if (!there) return uncertain();
             if (there.length === 0) return;
@@ -6942,6 +7076,28 @@ function runHookRuntime(deps) {
             if (commit) checkHeld([commit + '^', commit], false);
           }
 
+          // A missing answer about uncommitted changes must not consume the time for checking the policy and hooks.
+          const throwsAway = (words) => {
+            const [start, until, wasSlow] = [Date.now(), gitUntil, gitSlow];
+            gitUntil = undefined;
+            const changed = git(...differences, ...words);
+            gitSlow = wasSlow;
+            gitUntil = until && until + (Date.now() - start);
+            if (!changed?.length) return;
+            for (const file of beside(top() || dir, changed.slice(0, 20000))) {
+              const hit = deniedAt(file);
+              if (hit) return refuseRead(`${toolName}: git ${sub} would throw away what is changed in "${hit.path}" (matched "${hit.pat}") and stands in no commit. Name the files you mean, or git stash first`, hit.eff);
+            }
+          };
+          if (sub === 'reset' && on(/^--hard$/)) throwsAway(['HEAD', '--']);
+          // add -p, checkout -p, reset -p and their like print every change before they ask about it.
+          const asksAbout = { add: /^(?:-(?!-)[A-Za-z]*[pie][A-Za-z]*|--(?:patch|interactive|edit))$/, commit: /^(?:-[aqvso]*p[A-Za-z]*|--(?:patch|interactive))$/ }[sub === 'stage' ? 'add' : sub] || (/^(?:checkout|reset|restore|stash)$/.test(sub) ? /^(?:-(?!-)[A-Za-z]*p[A-Za-z]*|--patch)$/ : null);
+          if (asksAbout && on(asksAbout) && (sub !== 'stash' || /^(?:push|save)$/.test(plain[0] || 'push') || exists(dir, plain[0]))) { // git stash show -p is judged above
+            const source = rest.map((w, i) => (/^(?:-s|--so[urce]*)$/.test(w.text) ? rest[i + 1]?.text : /^(?:-s|--so[urce]*=)(.+)$/.exec(w.text)?.[1])).find(Boolean);
+            const given = plain.slice(sub === 'stash' && /^(?:push|save)$/.test(plain[0] || '') ? 1 : 0).filter((one) => one !== source);
+            const first = sub === 'stash' ? [] : given.slice(0, 1).filter((one) => !exists(dir, one) && resolveCommit(one)?.length);
+            inner(asCommand(['git', '-C', dir, 'diff', ...(sub === 'reset' || on(/^(?:-S|--staged)$/) ? ['--cached'] : sub === 'stash' ? ['HEAD'] : []), ...first, ...(source ? [source] : []), '--', ...given.slice(first.length)]), cwd);
+          }
           // What is staged but in no commit goes with git stash, git reset --hard and git checkout -f.
           if ((sub === 'reset' && on(/^--hard$/)) || (sub === 'checkout' && on(/^(?:-f|--force)$/)) || putsAway) {
             const adds = units.some((v) => v.head === 'git' && v.c.n < c.n && v.own.some((w) => /^(?:add|stage)$/.test(w.text)));
@@ -7182,14 +7338,18 @@ function runHookRuntime(deps) {
             : (plain.length > 1 && (plain[0].includes(UNKNOWN) || askGit(dir, ['rev-parse', '--verify', '-q', `${plain[0]}^{commit}`]) !== null)) || (listed1.length > 0 && plain.length === 1));
           const from = isRef ? plain[0] : joinedTo ? joinedTo[1] : flagged === -1 ? '' : (rest[flagged + 1] || { text: '' }).text;
           const indexed = sub === 'restore' && on(/^(?:-S|--staged)$/) && !on(/^(?:-W|--worktree)$/);
+          // Even with -f, checkout of named paths only puts those paths back.
+          const putBack = sub === 'restore' && !indexed ? [...plain.slice(flagged === -1 ? 0 : 1), ...listed1] : sub !== 'checkout' || makes ? []
+            : dashes !== -1 ? rest.slice(dashes + 1).map((one) => one.text) : [...plain.slice(isRef || (plain.length === 1 && !exists(dir, plain[0]) && !hasPattern(plain[0])) ? 1 : 0), ...listed1];
+          const force = on(/^(?:--force|-f|--discard-changes)$/);
+          if (putBack.length) throwsAway([...(from || on(/^(?:-S|--staged)$/) ? ['HEAD'] : []), '--', ...putBack.map((one) => one || '.'), ...asGiven.filter(isLeftOut).map((w) => w.text)]);
+          else if (force && /^(?:checkout|switch)$/.test(sub)) throwsAway(['HEAD', '--']);
           if (sub === 'restore' && !indexed) {
-            const paths = [...plain.slice(flagged === -1 ? 0 : 1), ...listed1];
-            for (const source of [from || (on(/^(?:-S|--staged)$/) ? 'HEAD' : ''), ...(from ? [] : movedTo)]) checkPaths(source, paths);
+            for (const source of [from || (on(/^(?:-S|--staged)$/) ? 'HEAD' : ''), ...(from ? [] : movedTo)]) checkPaths(source, putBack);
           }
           if (sub === 'switch' || sub === 'checkout') {
             const creates = on(/^(?:-[bBcC]|--(?:force-)?create|--orphan)$/);
             const branch = plain[creates ? 1 : 0];
-            const force = on(/^(?:--force|-f|--discard-changes)$/);
             const goes = sub === 'switch' && on(/^--orphan$/) && checkTree(UNKNOWN, [], [], 'list');
             if (goes?.length) refuseChange(`git switch --orphan would remove "${goes[0]}" ${HUMAN}`);
             if (isRef && !creates && (plain.length > 1 || listed1.length)) checkPaths(from, [...plain.slice(1), ...listed1]);
@@ -7261,7 +7421,10 @@ function runHookRuntime(deps) {
           } else {
             for (const w of named) {
               if (sub === 'rm' && !indexOnly) refuseClosed(dir, w.text, true);
-              if (!indexOnly || isOwn(dir, w.text)) name(asGitHasIt(w), dir, changes, false, leftByGit(w.text));
+              // git restore --staged .env gives the next commit what the last one holds of it, and neither shows nor changes the file. Another option may: -p
+              // prints the change, and --work is --worktree.
+              const isUnstaged = sub === 'restore' && !rest.some((one) => one.text.includes(UNKNOWN)) && options.some((one) => /^(?:-S|--staged|-qS|-Sq)$/.test(one.text)) && options.every((one) => !one.text.startsWith('-') || /^(?:-S|--staged|-q|--quiet|-qS|-Sq|--(?:no-)?progress)$/.test(one.text));
+              if (!(indexOnly || (isUnstaged && !IGNORE_FILE_RE.test(`/${w.text}`))) || isOwn(dir, w.text)) name(asGitHasIt(w), dir, changes, false, leftByGit(w.text));
             }
           }
           if (/^(?:checkout|restore|rm)$/.test(sub) && !indexOnly) {
@@ -7287,6 +7450,7 @@ function runHookRuntime(deps) {
           // fd -e pem -x cat: every name it finds goes to the command after -x, or to the one behind a pipe.
           const at = args.findIndex((w) => /^(?:-x|-X|--exec|--exec-batch)$/.test(w.text));
           const run = at === -1 ? null : commandOf(args.slice(at + 1));
+          if (at !== -1 && args.length > at + 2) searchExec(args.slice(at + 1).map((w) => w.text.replace(/\{(?:\/|\/\/|\.|\/\.)?\}/g, '/dev/null')), !has(/^--base-directory(?:=|$)/));
           const handed = run ? { read: does(run, opensNames) && (() => true), changed: does(run, changesFiles) && (() => true) } : handedOn(u);
           if (!handed.read && !handed.changed) return;
           const s = searchArgs(at === -1 ? own : own.slice(0, at + 1), new Set(['-e', '--extension', '-E', '--exclude', '-t', '--type', '-d', '--max-depth', '-S', '--size', '-c', '--color', '-j', '--threads', '--search-path', '--base-directory']), []);
@@ -7395,7 +7559,7 @@ function runHookRuntime(deps) {
             if (IGNORE_FILE_RE.test(file) && texts.some((text) => OVERWRITES_RE.test(text))) record(cwd, file, () => null);
           }
           for (const w of texts.some((text) => WRITER_RE.test(text)) ? given.rest : []) {
-            for (const file of w.text === '-' || w.text.includes(UNKNOWN) ? [] : pathsOf(w, cwd)) {
+            for (const file of w.text === '-' || w.text.includes(UNKNOWN) ? [] : pathsOf(w, cwd).filter(Boolean)) { // no name is no folder: f=a.py; python3 - "$f"
               if (isOwn(cwd, file) || (exists(cwd, file) && heldBy(cwd, file))) refuseChange(`a one-line program that is given "${file}" and could change it ${HUMAN}`);
             }
           }
@@ -7426,6 +7590,21 @@ function runHookRuntime(deps) {
         const behind = prog === -1 ? null : commandOf(args.slice(prog));
         if (behind && INTERPRETER_RE.test(behind.head)) for (const text of inlineOf(behind).texts) program(text, cwd, behind.head);
         if (!isKnown(head)) args.forEach((w, i) => { if (i > 0 && /^(?:-[a-z]*c|-C|-x|--command|--call|--exec|--execute|--filter|--run|--cmd)$/.test(args[i - 1].text)) runText(w.text, cwd); else if (/^--(?:command|call|exec|execute|filter|run|cmd)=/.test(w.text)) runText(w.text, cwd); }); // npx -c 'cat .env', $0 -c '…'
+        // Options that start a program on this computer: rsync -e, tar -I, man -P.
+        const STARTS_RE = head === 'rsync' ? /^(?:-[A-Za-z]*e|--rsh)$/ : /^(?:bsd|g)?tar$/.test(head) ? /^(?:-[A-Za-z]*I|--use-compress-program)$/ : head === 'man' ? /^(?:-[A-Za-z]*P|--pager)$/ : null;
+        if (STARTS_RE) args.forEach((w, i) => {
+          const joined = /^(--[a-z-]+)=([\s\S]+)$/.exec(w.text) || (/\s/.test(w.text) && (head === 'rsync' ? /^(-[A-Za-z]*?e)([\s\S]+)$/ : head === 'man' ? /^(-[A-Za-z]*?P)([\s\S]+)$/ : /^(-I)([\s\S]+)$/).exec(w.text));
+          const option = joined ? joined[1] : args[i - 1]?.text || '';
+          if (STARTS_RE.test(option) || (/tar$/.test(head) && /^--use-c[a-z-]*$/.test(option)) || (joined && !joined[1].startsWith('--'))) runText(joined ? joined[2] : w.text, cwd);
+          else if (/tar$/.test(head) && /^(?:--checkpoint-action=)?exec=/.test(w.text)) runText(w.text.slice(w.text.indexOf('exec=') + 5), cwd);
+        });
+        if (head === 'expect') for (const text of [...args.map((w) => w.text), ...textsInto(u)]) for (const m of text.matchAll(/\bopen\s+"?([^\s"\]|]+)/g)) look(cwd, m[1], false);
+        if (head === 'expect') for (const text of [...args.map((w) => w.text), ...textsInto(u)]) for (const m of text.matchAll(/(?:^|[;\n{[])\s*(?:spawn|exec|system)\s+(?:-\w+\s+)*([^;\n\]}]+)/g)) runText(m[1].trim().replace(/^"([\s\S]*)"$/, '$1'), cwd);
+        // ssh -o 'ProxyCommand=cat .env' host: that one runs on this computer.
+        if (/^(?:ssh|autossh|scp|sftp)$/.test(head)) args.forEach((w, i) => {
+          const starts = /^(?:-[46AaCfGgKkMNnqsTtVvXxYy]*o)?\s*(?:ProxyCommand|LocalCommand|KnownHostsCommand)(?:\s*=\s*|\s+)([\s\S]+)$/i.exec(w.text);
+          if (starts && (w.text.startsWith('-') || /^-[46AaCfGgKkMNnqsTtVvXxYy]*o$/.test(args[i - 1]?.text || ''))) inner(starts[1], cwd);
+        });
         if (/^(?:ssh|autossh)$/.test(head)) {
           // What follows the host runs there and is read like any other command: ssh host cat /srv/app/.env
           let k = 0;
@@ -7437,9 +7616,11 @@ function runHookRuntime(deps) {
         if (said.some((text) => /disableAllHooks/.test(text)) && said.some((text) => programName(text) === 'claude')) refuseChange(`claude with disableAllHooks, which would switch this hook off ${HUMAN}`);
         if (/^(?:select-string|sls|get-content|gc|type|findstr|(?:copy|move|remove)-item)$/i.test(head)) for (const w of args) w.dots = true; // on Windows * takes .env as well
         if (/^(?:vim?|nvim|ex|ed)$/.test(head)) {
-          for (const text of [...args.map((w) => w.text), ...textsInto(u)]) {
+          // What stands between a, i or c and a dot is text that goes into the file.
+          for (const text of [...args.map((w) => w.text), ...textsInto(u).map((one) => one.replace(/^[\d.$,%]*[aic]!?[ \t]*\n[\s\S]*?(?:^\.[ \t]*$|$(?![\s\S]))/gm, ''))]) {
             for (const m of text.matchAll(/[^\s"'()|,[\]]*ignore\b/g)) if (IGNORE_FILE_RE.test(`/${hPath.basename(m[0])}`)) record(cwd, m[0], () => null);
-            for (const m of text.matchAll(/(?:^|[|\n+])\s*(?:[%\d.$,]*)(r|re|read|e|edit|w|wq|write|sav|saveas|sp|split|vs|vsplit|tabe|tabedit)!?\s+([^\s|]+)/g)) look(cwd, m[2], /^(?:w|wq|write|sav|saveas)$/.test(m[1]));
+            for (const m of text.matchAll(/(?:^|[|\n+])[\s:]*(?:(?:sil(?:ent)?!?|keepalt|noautocmd|lockmarks)\s+)*(?:[%\d.$,]*)(r|re|read|e|edit|w|wq|write|sav|saveas|sp|split|vs|vsplit|tabe|tabedit)!?\s+([^\s|!][^\s|]*)/g)) look(cwd, m[2], /^(?:w|wq|write|sav|saveas)$/.test(m[1]));
+            for (const m of text.matchAll(/(?:^|[|\n+])[\s:]*(?:(?:sil(?:ent)?!?|keepalt|noautocmd|lockmarks)\s+)*(?:[%\d.$,]*)(?:(?:r|re|read|w|write)\s*)?!\s*([^\n]+)/g)) runText(m[1], cwd);
           }
         }
         // A shell further on in the line: docker exec app sh -c 'cat .env'
@@ -7457,6 +7638,7 @@ function runHookRuntime(deps) {
 
         // The words that are a program, no file: sed's and awk's first one, jq's and yq's filter.
         let words = args.filter((w) => w.text !== '' || w.quoted); // sed '' .env: the empty word is the script
+        let isScript = false; // python3 manage.py test app.tests.Case: of what a script is given only a file that is there is one
         if (powerShell) words = cmdletWords(head, own, c.joined !== '&' && !isKnown(head));
         if (head === 'sed') {
           const made = sedWords(words);
@@ -7513,7 +7695,13 @@ function runHookRuntime(deps) {
         } else if (/^(?:g|color)?diff$/.test(head)) {
           words = withoutLabels(words);
         } else if (INTERPRETER_RE.test(head) && !ALWAYS_INLINE_RE.test(head)) {
-          const { taken } = inlineOf(u);
+          const { taken, texts, rest } = inlineOf(u);
+          // Not with a program or an option in front of the script that may start it in another folder.
+          const said = c.words.slice(c.front.length).map((w) => w.text).filter((text) => !ASSIGNS_RE.test(text));
+          const first = said.findIndex((text) => INTERPRETER_RE.test(programName(text)));
+          const isInPlace = /^(?:|time|npx|bunx|uv run|poetry run|pipenv run|pnpm exec|yarn)$/.test(said.slice(0, first).join(' ')) && !said.slice(first + 1).some((text) => /^(?:-C|--(?:cwd|directory|dir|chdir|prefix)(?:=|$))/.test(text))
+            && !Array.from(u.vars.keys()).some((one) => /(?:_DIR|_CWD|_PREFIX|_ROOT)$/i.test(one));
+          isScript = texts.length === 0 && rest.length > 0 && !/^(?:-|\/(?:dev|proc)\/[\s\S]*)$/.test(rest[0].text) && (rest[0].from || rest[0]).refs.every((ref) => ref.name) && !rest[0].text.includes(UNKNOWN) && u.from.length === 0 && c.stdin.length === 0 && !c.piped && isInPlace && !isElsewhere() && (firstScript || isFirstLoud(u.c)) && u.near?.length === 1 && u.near[0] === cwd;
           words = words.filter((w) => !taken.has(w) && w.text !== '-'); // its flags, its script and what the script is given
           // tests/test_rsa.py::test_name is the file in front of ::, and python -m unittest tests.test_rsa.RsaTest names no file at all.
           const tests = words.findIndex((w, i) => i > 0 && /^(?:pytest|unittest)$/.test(w.text) && words[i - 1].text === '-m'); // also behind -m coverage run
@@ -7545,6 +7733,9 @@ function runHookRuntime(deps) {
           const spares = has(/^(?:-(?!-)[A-Za-z]*n[A-Za-z]*|--no-clobber|--update=none|--ignore-existing)$/) && (head === 'rsync' || (/^(?:cp|mv)$/.test(head) && !has(/^(?:-(?!-)[A-Za-z]*[fi][A-Za-z]*|--force|--interactive(?:=.*)?)$/))); // what is there stays. Of -n, -f and -i the last one counts
           const flat = has(/^(?:-(?!-)[A-Za-z]*T[A-Za-z]*|--no-target-directory)$/);
           const fresh = Boolean(target) && COPIER_RE.test(head) && sources.length === 1 && isMadeFromExample(target, sources, cwd, c);
+          // cp -n "$d/.env.example" "$d/.env", and [ -f "$d/.env" ] || cp "$d/.env.example" "$d/.env": where there is one it stays, in any folder.
+          const isFirst = Boolean(target) && head === 'cp' && sources.length === 1 && /^\.env(?:\.[\w.-]+)?$/.test(hPath.basename(target.text)) && (sources[0].text === '' || isShownFile(hPath.basename(sources[0].text), ''))
+            && !deniedByName(hPath.basename(sources[0].text)) && linked.size === 0 && (spares || isAskedFirst(u));
           const isThere = isFolder(hPath.resolve(cwd, to || '.')) || /[\\/]$/.test(to || '');
           const remote = /^(?:[\w.-]+@)?[\w.-]+:(?!\\)/.test(to || '') && !exists(cwd, to); // deploy@host:/srv/app
           const away = remote || (to || '').includes(UNKNOWN);
@@ -7560,7 +7751,7 @@ function runHookRuntime(deps) {
               if (links && !IGNORE_FILE_RE.test(made) && !FLOW_RE.test(made.replace(/\\/g, '/'))) linked.set(pathKey(made), placeOf(cwd, file));
               refuseOpened(cwd, file, made);
               if (!under(repoRootRaw, made)) continue;
-              if (spares && exists(cwd, made)) continue;
+              if ((spares || isFirst) && exists(cwd, made)) continue;
               if (!inside || !isFolder(hPath.resolve(cwd, file))) look(cwd, made, true, leaves(made, heldBefore.get(file)), fresh);
               for (const one of isFolder(hPath.resolve(cwd, file)) ? filesUnder(hPath.resolve(cwd, file), (folder) => folder !== 'node_modules', false) : []) {
                 if (one.tooMany) break;
@@ -7569,6 +7760,7 @@ function runHookRuntime(deps) {
             }
           }
           if (target && !remote && fresh) look(cwd, target.text, true, () => undefined, true);
+          else if (isFirst && !remote && !isThere) return;
           else if (target && !remote && !(spares && exists(cwd, target.text) && !isThere)) name(TAKES_NAMES_RE.test(head) ? asItStands(target) : target, cwd, true, false, sources.some((w) => w.text.includes(UNKNOWN)) ? () => null : isThere || sources.length === 1 ? () => undefined : undefined);
           else for (const dir of into) look(cwd, dir, true);
           if (head === 'rsync' && has(/^--del/) && target) refuseHeld([target], cwd, 'rsync --delete');
@@ -7601,7 +7793,7 @@ function runHookRuntime(deps) {
           if (touchesOnly && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).every((file) => !isOwn(cwd, file) && !IGNORE_FILE_RE.test(`/${file}`))) continue;
           // python3 find.py '\.env\.example' gives a script a pattern. It counts as a name where a file of that name is there.
           const isSearched = !changes && INTERPRETER_RE.test(head) && pathsOf(w, cwd).some((file) => file.includes('\\'));
-          for (const dir of [cwd, ...into.map((one) => hPath.resolve(cwd, one))]) name(w.written || TAKES_NAMES_RE.test(head) ? asItStands(w) : w, dir, changes || w.written, !known || isSearched, leftBy(u, cwd, w));
+          for (const dir of [cwd, ...into.map((one) => hPath.resolve(cwd, one))]) name(w.written || TAKES_NAMES_RE.test(head) ? asItStands(w) : w, dir, changes || w.written, !known || isSearched || (isScript && !w.text.includes(UNKNOWN)), leftBy(u, cwd, w));
           const core = !known && !w.written && !looksOnly && !w.text.includes(UNKNOWN) && pathsOf(w, cwd).find((file) => exists(cwd, file) && isCore(cwd, file));
           const tool = own.find((o, i) => !o.text.startsWith('-') && (i > 0 || !WRAPPER_RE.test(programName(o.text)))) || own[0];
           if (core) refuseChange(`${toolName}: "${programName(tool.text)}" is given "${core}" and could change it ${HUMAN}. cat, head and grep can read it`);
@@ -7664,10 +7856,27 @@ function runHookRuntime(deps) {
       };
       const isQuiet = (c) => {
         const u = unitsOf.get(c);
-        if (!u || !u.to.every(isNowhere) || u.sets.some((name1) => /^(?:CDPATH|HOME|PWD|OLDPWD|IFS|PATH|ENV|BASH_ENV)$/.test(name1))) return false;
+        if (functions.has(ownWords(c).name)) return false;
+        if (!u || !u.to.every(isNowhere) || u.sets.some((name1) => /^(?:CDPATH|HOME|PWD|OLDPWD|IFS|ENV|BASH_ENV)$/.test(name1))) return false;
         if (u.head === 'cd') return Boolean(folderOf(c));
-        return u.own.length === 0 || /^(?:echo|printf|true|false|:|set|exit|return|test|\[\[?|pwd|ls|cat|head|tail|wc|which|type|date|whoami|uname|hostname|sleep|wait)$/.test(ownWords(c).name);
+        const { name: said, args } = ownWords(c);
+        if (args.every((w) => w.refs.length === 0)) {
+          const [first, ...more] = args.map((w) => w.text).filter((text) => text !== '--no-pager');
+          if (said === 'git' && (/^(?:status|rev-parse|log|describe|ls-files|diff|show)$/.test(first) ? !more.some((text) => /^(?:-[oO]|--(?:out|ext-diff|textconv))/.test(text)) : first === 'branch' ? more.join() === '--show-current' : first === 'remote' && /^(?:-v|--verbose)?$/.test(more.join()))) return true;
+          if (args.length === 1 && /^(?:-[vV]|--version|version)$/.test(first) && /^(?:git|gh|node|npm|npx|pnpm|yarn|bun|deno|python3?|pip3?|ruby|go|cargo|rustc|java|php|docker)$/.test(said)) return true;
+        }
+        return u.own.length === 0 || /^(?:echo|printf|true|false|:|set|export|exit|return|test|\[\[?|pwd|ls|cat|head|tail|wc|which|type|date|whoami|uname|hostname|sleep|wait)$/.test(ownWords(c).name);
       };
+      // Whether a command surely is the first of the call that can make a file: no other one in front of it, beside it, in a $( ) of the line or in
+      // another turn of a loop, and no trap, function or text inside this text, which bring a command at another time. Nor does the line wait for one.
+      let isStraight;
+      const isFirstLoud = (c) => {
+        isStraight ??= depth === 0 && !isLater && functions.size === 0 && !commands.some((one) => one.then === '&') && !Array.from(closed.values()).includes('&')
+          && !units.some((v) => /^(?:trap|coproc|alias|function)$/.test(v.head));
+        return isStraight && c.loops.length === 0 && c.sub === 0 && units.every((v) => v.c === c || (isQuiet(v.c) && v.c.loops.length === 0 && !/^(?:sleep|wait)$/.test(v.head)) || (v.c.n > c.n && v.c.sub === 0 && v.c.pipe !== c.pipe));
+      };
+      const isElsewhere = () => Boolean(running && running.isAway); // in a container or on another computer, of which this disk says nothing
+      const isNotThere = (u, file, moves = []) => !isElsewhere() && isFirstLoud(u.c) && Boolean(u.near) && u.near.every((one) => !exists(moves.reduce((at, to) => hPath.resolve(at, to), one), file));
       // npm install && cp .env.example .env: a file that was not there when the line began, made from one that is meant to be shown. Nobody's settings are
       // lost by it. Not where a link was made, and not behind git stash, which can bring back the one copy there is. And not when a folder that the line can
       // be in has such a file.
@@ -7677,12 +7886,59 @@ function runHookRuntime(deps) {
       const isMadeFromExample = (target, sources, cwd, c) => sources.length > 0 && sources.every((w) => isShownFile(w.text, '') && !deniedByName(w.text) && !w.text.includes(UNKNOWN) && !hasPattern(w.glob || w.text))
         && !target.text.includes(UNKNOWN) && !hasPattern(target.glob || target.text) && isNowhereYet(target.text, c) && linked.size === 0
         && !units.some((v) => v.c.n < c.n && v.head === 'git' && v.own.some((w) => w.text === 'stash'));
+      // Whether the question right in front of a copy is about the very file that it makes, word for word: [ -f "$d/.env" ] || cp x "$d/.env", and
+      // if [ ! -f "$d/.env" ]; then cp x "$d/.env". Whatever $d is, no file that is there is written over.
+      const isAskedFirst = (u) => {
+        const { c } = u;
+        if (/\balias\b|(?:\[|\btest|\bcp)\s*\(\s*\)|\bfunction\s+(?:\[|test\b|cp\b)/.test(cmdStr)) return false; // these words mean something else here
+        const earlier = Array.from(new Set(units.filter((v) => v.c.sub === 0 && v.c.n < c.n).map((v) => v.c)));
+        // then on a line of its own, and then echo new; in front of the copy.
+        if (c.front.some((word) => /^(?:else|elif|fi|done|esac)$/.test(word))) return false;
+        let then = c;
+        while (earlier.length > 0 && !then.front.includes('then')) {
+          const one = earlier[earlier.length - 1];
+          const isThen = one.words.length === 1 && isMark(one.words[0], 'then');
+          if (!isThen && !(one.scope === c.scope && then.joined !== '&&' && then.joined !== '||' && /^[;\n]$/.test(one.then) && /^(?:echo|printf|:)$/.test(ownWords(one).name) && isQuiet(one) && one.front.every((word) => word === 'then'))) break;
+          then = earlier.pop();
+          if (isThen) break;
+        }
+        if (then !== c && !then.front.includes('then') && !isMark(then.words[0], 'then')) return false;
+        const asks = earlier.pop();
+        if (!asks || run.shell !== 'sh' || asks.scope !== c.scope || !isMark(c.words[c.front.length], 'cp') || u.own[0]?.text !== 'cp' || asks.piped || c.piped || asks.from.length + asks.to.length > 0 || asks.copied || asks.handed) return false;
+        const words = asks.words.slice(asks.front.length);
+        const kind = ['test', '[', '[['].find((one) => isMark(words[0], one));
+        if (!kind || (kind === '[[' && depth > 0) || (kind !== 'test' && !isMark(words[words.length - 1], kind === '[' ? ']' : ']]'))) return false;
+        const given = words.slice(1, kind === 'test' ? undefined : -1);
+        const turned = isMark(given[0], '!');
+        const [flag, file, ...more] = turned ? given.slice(1) : given;
+        const target = c.words.filter((w) => w.quoted || !w.text.startsWith('-')).pop();
+        // cp "${d:=a}/x" "$d/y" sets $d itself, and so can $( ).
+        if (c.words.some((w) => w.refs.some((ref) => !ref.name || ref.sigil || /=/.test(ref.op)))) return false;
+        // "~/x" and ~/x are two files, x{.a,} is two names in the copy, and a \ stays in quotes: of such words nothing is known here.
+        const isPlainName = (w) => /^[\w./ @+,:%-]*$/.test(w.raw.replace(/\$(?:\{\w+\}|\w+)/g, ''));
+        // Without quotes a shell cuts $d at its blanks and opens its * in test and in [: then the question is another one, or an error.
+        const isWhole = (ref) => /^[A-Za-z_]\w*$/.test(ref.name || '') && !/^(?:_|S?RANDOM|SECONDS|LINENO|BASHPID|EPOCH\w*)$/.test(ref.name) && !ref.sub && !ref.op && !ref.arg
+          && (ref.quoted || (!u.vars.has('IFS') && u.vars.has(ref.name) && Array.from(u.vars.get(ref.name)).every((value) => !value.includes(UNKNOWN) && !/[\s*?[\]\\]/.test(value))));
+        if (!file || more.length > 0 || !/^-[efs]$/.test(flag.text) || hasPattern(file.glob) || !target || file.raw !== target.raw || !isPlainName(file) || file.refs.length !== target.refs.length) return false;
+        if (!file.refs.every((ref, i) => ref.name === target.refs[i].name && (isWhole(ref) || (kind === '[[' && isWhole({ ...ref, quoted: true }))) && isWhole(target.refs[i]))) return false;
+        const isNot = (asks.front.filter((w) => w === '!').length + (turned ? 1 : 0)) % 2 === 1;
+        if (c.joined === '||') return !isNot && asks.joined !== '&&'; // a && [ -f x ] || cp: when a fails nobody has asked
+        if (c.joined === '&&') return isNot && asks.joined !== '||';
+        // if a && [ ! -f x ]; then: as the last of a list joined by && it decides alone that the branch does not run.
+        let start = asks;
+        while (start && start.joined === '&&' && !/^(?:if|elif)$/.test(start.front.filter((w) => w !== '!').pop() || '')) {
+          start = earlier.pop();
+          if (start && (start.scope !== c.scope || start.then !== '&&')) return false;
+        }
+        return isNot && /^[;\n]$/.test(asks.then) && Boolean(start) && start.joined !== '||' && (start === asks || asks.joined === '&&') && (then.front.includes('then') || isMark(then.words[0], 'then')) && /^(?:if|elif)$/.test(start.front.filter((w) => w !== '!').pop() || '');
+      };
       // cat .env.example > .env and sed 's/KEY=/KEY=x/' .env.example > .env do the same.
       const isExampleTurnedInto = (u, target, cwd) => {
         const words = u.own.slice(1).filter((w) => !/^-[neEru]+$/.test(w.text));
         const files = u.head === 'sed' ? words.slice(1) : words.length === 0 ? u.from : words;
-        return depth === 0 && /^(?:cat|sed)$/.test(u.head) && ownWords(u.c).name === u.head && u.to.length === 1 && u.from.length === (files === u.from ? 1 : 0) && !u.c.handed && isMadeFromExample(target, files, cwd, u.c);
+        return depth === 0 && /^(?:cat|sed)$/.test(u.head) && ownWords(u.c).name === u.head && u.to.filter((w) => !(w.fd === 2 && isNowhere(w))).length === 1 && u.from.length === (files === u.from ? 1 : 0) && !u.c.handed && isMadeFromExample(target, files, cwd, u.c);
       };
+      const KEPT_NAMES_RE = /^(?:UID|EUID|GID|EGID|PPID|USERNAME|BASH\w*|SHELLOPTS|ARGC|HISTCMD|LINENO|TTYIDLE|ZSH\w*|status|pipestatus|funcstack|signals|options)=/; // some shells refuse to set these
       // What [!] -e, -f, -s or -d says of one file in this folder now, or undefined for any other question.
       const fileTest = (dir, args) => {
         const not = args.length === 3 && args[0].text === '!';
@@ -7698,10 +7954,14 @@ function runHookRuntime(deps) {
       };
       // Whether it succeeds: test, [ and [[ with their closing bracket, which ask one file by -e, -f, -s or -d, while the files are as they are now; cd to
       // a folder that is there; true, false, and echo, as long as somebody takes what it says.
+      let setsPlainly; // no list and no readonly in the line, which can make an assignment fail
       const succeeds = (c, areAsNow) => {
         const u = unitsOf.get(c);
         const { name: name1, args: words } = ownWords(c);
-        if (!u || u.from.length > 0 || !u.to.every(isNowhere) || c.copied || c.handed) return undefined;
+        if (!u || u.from.length > 0 || !u.to.every(isNowhere) || c.copied || c.handed || c.isOpen) return undefined;
+        const sets = c.words.slice(c.front.length + (isMark(c.words[c.front.length], 'export') ? 1 : 0)); // X=1, export X=1
+        setsPlainly ??= !commands.some((one) => one.list) && !units.some((v) => /^(?:readonly|declare|typeset|local)$/.test(v.head) || v.own.some((w) => /^(?:readonly|declare|typeset|local)$/.test(w.text)));
+        if (sets.length > 0 && setsPlainly && sets.every((w) => /^[A-Za-z_]\w*=/.test(w.lead) && !KEPT_NAMES_RE.test(w.text) && w.refs.every((ref) => ref.name && !ref.sub && !ref.op))) return true;
         if (/^(?:echo|true|:)$/.test(name1) || (name1 === 'pwd' && words.every((w) => /^-[LP]$/.test(w.text)))) return true;
         if (name1 === 'printf') return words.length > 0 && words[0].refs.length === 0 && !words[0].text.replace(/%[%s]/g, '').includes('%') && !words[0].text.startsWith('-') ? true : undefined;
         if (name1 === 'false') return false;
@@ -8339,7 +8599,7 @@ function runHookRuntime(deps) {
       const texts = (Array.isArray(given) ? given : [given]).map((one) => (one && typeof one === 'object' ? String(one.command ?? one.cmd ?? '') : String(one ?? '')));
       const quoted = texts.map((text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`)).join(' ');
       const isList = !Array.isArray(given) || toolInput?.commands !== undefined || texts.length < 2;
-      for (const text of isList ? texts : [quoted]) checkShellCommand(repoRootRaw, repoRootReal, workFolder, rootPolicy, toolName, text);
+      for (const [n, text] of (isList ? texts : [quoted]).entries()) checkShellCommand(repoRootRaw, repoRootReal, workFolder, rootPolicy, toolName, text, false, n > 0);
     } else {
       const maybePaths = extractCandidatePaths(toolName, toolInput);
       const isMutatingOther = Boolean(toolName) && !onlyLooks(toolName);
@@ -8461,6 +8721,7 @@ function buildDenyPathsHookScript() {
     windowsPath.toString(),
     windowsDevice.toString(),
     'const HOOK_MANAGERS = ' + JSON.stringify(HOOK_MANAGERS) + ';',
+    'const AGENT_FILES = ' + JSON.stringify(AGENT_FILES) + ';',
     '',
     runHookRuntime.toString(),
     '',
@@ -8526,6 +8787,22 @@ function refuseElsewhere(dir, file) {
   }
 }
 
+// The folder on the way to a file that may not be opened, in words, or ''.
+function shutFolder(file) {
+  const isShut = (folder) => {
+    try {
+      fs.accessSync(folder, fs.constants.X_OK);
+      return false;
+    } catch (err) {
+      return ['EACCES', 'EPERM'].includes(err.code);
+    }
+  };
+  let folder = path.dirname(file);
+  if (!isShut(folder)) return '';
+  while (path.dirname(folder) !== folder && isShut(path.dirname(folder))) folder = path.dirname(folder);
+  return `, since the folder ${fromHome(folder)} cannot be opened`;
+}
+
 // The text of a file, or null when it is not there. Bytes that are not UTF-8 would be lost on the way back.
 function readOwnText(file) {
   let bytes;
@@ -8534,7 +8811,7 @@ function readOwnText(file) {
   } catch (err) {
     if (err.code === 'ENOENT') return null;
     if (err.code === 'EISDIR' || err.code === 'ENOTDIR') throw new LeaveAlone(file, err.code === 'EISDIR' ? 'it is a folder' : 'the folder it belongs in is a file');
-    throw Object.assign(new LeaveAlone(file, `it cannot be read (${err.code || err.message})`), { isUnread: true });
+    throw Object.assign(new LeaveAlone(file, `it cannot be read (${err.code || err.message})${shutFolder(file)}`), { isUnread: true });
   }
   const text = bytes.toString('utf8');
   if (bytes.includes(0) || !Buffer.from(text, 'utf8').equals(bytes)) throw Object.assign(new LeaveAlone(file, 'it is not a text file in UTF-8'), { isOtherText: true });
@@ -8773,6 +9050,7 @@ const RELEASED_HOOKS = {
   '1.4.0': '0879b035cadb87efc6384233c47a2484a2c3144a09e8e0478f0dfde56679863f',
   '1.5.0': '99bb5a65ac0d50f4f14a7c1468a8f10961c54b5fffb36ff72516f5597b4d6ddb',
   '1.5.1': '8ae0672ad9b4b0aba23a60cf5ff5dba796f9f688da000925a58b3d8d71cf2c72',
+  '1.5.2': 'c64a910950075c7e70d166b67770f7ee3933d0cd9a46d17b744f2246213d438b',
 };
 const HOOK_VERSION = / generated by guards-md (\d[\w.-]*)\. /;
 const hookSum = (text) => createHash('sha256').update(text.replace(/\r\n/g, '\n').replace(HOOK_VERSION, ' generated by guards-md. ')).digest('hex');
@@ -8781,6 +9059,25 @@ function versionOfHook(text) {
   const sum = hookSum(text);
   if (sum === hookSum(buildDenyPathsHookScript())) return CLI_VERSION;
   return Object.keys(RELEASED_HOOKS).reverse().find((v) => RELEASED_HOOKS[v] === sum) || '';
+}
+
+// The version in the head of a check that a newer program wrote, or ''. Counted as numbers: 1.10.0 is higher than 1.9.0.
+function newerCheck(text) {
+  const version = HOOK_VERSION.exec((text || '').slice(0, 600))?.[1] || '';
+  const [there, here] = [version, CLI_VERSION].map((v) => v.split('.').map((n) => Number.parseInt(n, 10) || 0));
+  const at = [0, 1, 2].find((i) => (there[i] || 0) !== (here[i] || 0));
+  return at !== undefined && there[at] > (here[at] || 0) ? version : '';
+}
+// An older program would put the older check in place of it, and the settings of its own day. So it ends here, before anything is written.
+function stopAtNewerCheck(dir, command, json = false) {
+  const hookVersion = newerCheck(textOrNone(path.join(dir, HOOK_FILE)));
+  if (!hookVersion) return;
+  const withDir = (line) => (dir === process.cwd() ? line : commandWithPath(line, dir));
+  const reason = `The check in this project is from guards-md ${hookVersion}, and this is ${CLI_VERSION}. Nothing was changed. Run: ${command === 'sync' ? withDir('npx guards-md@latest sync') : `npx guards-md@latest ${command}, with the same options`}`;
+  const text = `${reason}\nTo put the older check in its place instead: ${withDir(`npx guards-md@${CLI_VERSION} sync --downgrade`)}`;
+  if (json) console.log(JSON.stringify({ ok: false, hookVersion, programVersion: CLI_VERSION, reason: text }, null, 2));
+  else console.error(text);
+  process.exit(1);
 }
 
 const firstJson = (text) => {
@@ -8858,24 +9155,40 @@ const CLAUDE_START = "const d=process.env.CLAUDE_PROJECT_DIR||'.',i=p=>import(ur
   + `i('${HOOK_FILE}').catch(()=>i((''+child_process.execSync('git rev-parse --git-common-dir',{cwd:d,stdio:'pipe'})).trim()+'/guards/deny-paths-hook.mjs'))`
   + ".catch(()=>{console.error('GUARDS.md: no .guards in this branch. In a terminal, git switch to one that has it, or npx guards-md init --hooks');process.exitCode=2})";
 const CLAUDE_COMMAND = `node -e "${CLAUDE_START}"`;
-// Codex starts hooks from where it was started itself, so the file is found from the top of the repository.
+// Codex starts hooks from where it was started itself, so the file is found from the top of the repository. A person reads this line in Codex and
+// approves it, so it stays short and does without the copy in the git folder. On a branch without .guards Codex refuses every call.
 const codexCommand = (below) => `node "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/${below ? `${below.replace(/[\\"$`]/g, '\\$&')}/` : ''}${HOOK_FILE}" --agent codex --event pre`;
 // The same for PowerShell, where a backtick keeps a character from its special meaning.
 const codexWindowsCommand = (below, inGit) => (inGit ? `node "$(git rev-parse --show-toplevel)/${below ? `${below.replace(/[`"$]/g, '`$&')}/` : ''}${HOOK_FILE}" --agent codex --event pre` : `node ${HOOK_FILE} --agent codex --event pre`);
 const plainCommand = (agent, event = 'pre') => `node ${HOOK_FILE} --agent ${agent} --event ${event}`;
+// A session keeps its line when the branch changes, so this one goes on from the copy in the git folder as Claude Code's does. The file's name
+// in it is only the word Node puts in front of the arguments. Cursor, Copilot and Antigravity ask a person about a folder and not about the text
+// of a hook, so sync may change their lines. scripts/test-start-lines.mjs runs the lines in each shell.
+const startCommand = (agent, event) => plainCommand(agent, event).replace('node', () => CLAUDE_COMMAND);
+// Gemini CLI goes on after exit code 1, and Windsurf after every code but 2, so what follows the command makes a 2 of every failure, also when
+// there is no Node. bash and PowerShell have to read the same words, and Windows PowerShell 5.1 has no ||. In sh $? is the code, $true is empty
+// and ne is a name without a value, as long as nobody exports one. In PowerShell $? is true or false, and -ne compares. In cmd.exe the rest are words the check does not read.
+// The other agents need no such ending: Claude Code and Codex have onFailure, Cursor has failClosed, and Copilot refuses after every failure.
+const strictCommand = (agent, event) => `${startCommand(agent, event)} ; exit $((2*!!($?-ne$true)))`;
+const COULD_NOT_RUN = 'GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository.';
 // Antigravity starts hooks in the folder of its hooks.json. A hook that fails lets the call through there, so the line itself refuses then:
-// with printf in sh, and with echo in cmd.exe, which has no printf and leaves the quotes as they are.
-const ANTIGRAVITY_REFUSAL = '{"decision":"deny","reason":"GUARDS.md: the check could not run. It needs Node 18 or newer, and the folder .guards of this repository."}';
-const ANTIGRAVITY_COMMAND = `node ../${HOOK_FILE} --agent antigravity --event pre || printf '${ANTIGRAVITY_REFUSAL}' || echo ${ANTIGRAVITY_REFUSAL}`;
+// with printf in sh, and with echo in cmd.exe, which has no printf and leaves the quotes as they are. An echo there leaves the error code of the
+// command before it, and Antigravity takes no answer that ends with one, so an exit follows. The copy in the git folder is a part of its own,
+// because Antigravity's command line before 1.5.8 lost the quotes of a hook on Windows, and the first part has none. So the check does not hear
+// of the copy, and the agent may not leave the branch itself. That is right here: where the other branch has no .agents, no hook can start at all.
+const ANTIGRAVITY_REFUSAL = `{"decision":"deny","reason":"${COULD_NOT_RUN}"}`;
+const OLD_ANTIGRAVITY_COMMAND = `node ../${HOOK_FILE} --agent antigravity --event pre || printf '${ANTIGRAVITY_REFUSAL}' || echo ${ANTIGRAVITY_REFUSAL}`;
+const ANTIGRAVITY_COMMAND = `${OLD_ANTIGRAVITY_COMMAND.replace('||', () => `|| node -e "process.chdir('..');import(url.pathToFileURL(path.resolve((''+child_process.execSync('git rev-parse --git-common-dir')).trim(),'guards/deny-paths-hook.mjs')))" ${HOOK_FILE} --agent antigravity --event pre ||`)} && exit 0`;
 
 // Every line a version of this tool has written for an agent. Only an entry that is one of these, whole, is ours.
 const OLD_CLAUDE_COMMANDS = [`node -e "import(url.pathToFileURL((process.env.CLAUDE_PROJECT_DIR||'.')+'/${HOOK_FILE}'))"`, `node "\${CLAUDE_PROJECT_DIR:-.}/${HOOK_FILE}" --agent claude --event pre`];
 const ownCommands = (agent, below) => ({
   claude: [CLAUDE_COMMAND, ...OLD_CLAUDE_COMMANDS, `node ${HOOK_FILE}`],
   codex: [codexCommand(below), codexCommand(''), `node ${HOOK_FILE}`],
-  gemini: [plainCommand('gemini'), plainCommand('gemini', 'post')],
-  antigravity: [ANTIGRAVITY_COMMAND],
-})[agent] || [plainCommand(agent), `node ${HOOK_FILE}`];
+  gemini: [strictCommand('gemini'), strictCommand('gemini', 'post'), plainCommand('gemini'), plainCommand('gemini', 'post')],
+  windsurf: [strictCommand('windsurf'), plainCommand('windsurf'), `node ${HOOK_FILE}`],
+  antigravity: [ANTIGRAVITY_COMMAND, OLD_ANTIGRAVITY_COMMAND],
+})[agent] || [startCommand(agent), plainCommand(agent), `node ${HOOK_FILE}`];
 
 const CLAUDE_MATCHER = '^(Read|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Grep|Glob|Monitor|mcp__.*)$';
 // Codex names an MCP tool mcp__server__tool. A person's approval holds for one matcher, so an entry that is there keeps its own.
@@ -10061,7 +10374,7 @@ function check(tool, args) {
 }
 
 // OpenCode 1 (1.18.29 and newer) calls server(), OpenCode 2 calls setup().
-export default {
+const plugin = {
   id: 'guards-md',
   async server() {
     return { 'tool.execute.before': async (input, output) => check(input.tool, output.args) };
@@ -10070,6 +10383,7 @@ export default {
     await ctx.tool.hook('execute.before', (event) => check(event.tool, event.input));
   },
 };
+export default plugin;
 `;
 }
 
@@ -10079,11 +10393,22 @@ const CLINE_SCRIPT = [
   '# guards-md managed Cline PreToolUse hook',
   '# Found from where this file stands, so a second copy of the repository runs its own hook.',
   'ROOT="$(cd "$(dirname "$0")/../.." && pwd)"',
-  'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre',
+  '# Cline goes on when a hook fails, so this refuses where the check gave no answer.',
+  'SAID="$(node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre)"',
+  `case "$SAID" in *'"cancel":'*) ;; *) SAID='{"cancel":true,"errorMessage":"${COULD_NOT_RUN}"}' ;; esac`,
+  'printf "%s\\n" "$SAID"',
   '',
 ].join('\n');
-// The earlier Cline script named the check by its full path. An extra comment in either script belongs to the user.
+// Earlier scripts left it to Cline when Node was missing, and the first one named the check by its full path. An extra comment in any of them
+// belongs to the user.
 const ourClineScript = (dir, text) => sameLines(text, CLINE_SCRIPT) || sameLines(text, [
+  '#!/usr/bin/env sh',
+  '# guards-md managed Cline PreToolUse hook',
+  '# Found from where this file stands, so a second copy of the repository runs its own hook.',
+  'ROOT="$(cd "$(dirname "$0")/../.." && pwd)"',
+  'exec node "$ROOT/.guards/deny-paths-hook.mjs" --agent cline --event pre',
+  '',
+].join('\n')) || sameLines(text, [
   '#!/usr/bin/env sh',
   '# guards-md managed Cline PreToolUse hook',
   'ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"',
@@ -10093,13 +10418,19 @@ const ourClineScript = (dir, text) => sameLines(text, CLINE_SCRIPT) || sameLines
 
 const oldPlugin = '.opencode/plugins/guards-md-deny-paths.mjs';
 const pluginFor = (dir) => openCodePlugin(path.relative(realPlace(path.join(dir, '.opencode/plugins')), realPlace(path.join(dir, HOOK_FILE))).split(path.sep).join('/'));
-// Through 1.3.2 the OpenCode plugin was the same in every repository.
+// Through 1.5.2 the plugin had no name, and through 1.3.2 it was the same in every repository.
 const ourPlugin = (dir, text) => sameLines(text, pluginFor(dir))
+  || sameLines(text, pluginFor(dir).replace('\nconst plugin = {\n', '\nexport default {\n').replace('\nexport default plugin;\n', '\n'))
   || createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex') === '47bfb68df49360f6e99ddce7c90a7c6a9ba0d9be0f82d702bc3deba75c402498';
 
 const AIDER_COMMAND = `node ${HOOK_FILE} --agent aider-lint`;
-const AIDER_BLOCK = `${IGNORE_START}\nread:\n  - GUARDS.md\nlint-cmd: "${AIDER_COMMAND}"\n${IGNORE_END}\n`;
-const AIDER_LINES = AIDER_BLOCK.split('\n');
+// The two keys we set there, how each one is known to hold what is ours, and what to say and to do where it does not.
+const AIDER_KEYS = [
+  { key: 'read', lines: 'read:\n  - GUARDS.md\n', has: /(?:^|[\s"'[,:])(?:\.\/)?GUARDS\.md(?=$|[\s"',\]])/, lack: 'no GUARDS.md under read', todo: 'put GUARDS.md under read' },
+  { key: 'lint-cmd', lines: `lint-cmd: "${AIDER_COMMAND}"\n`, has: /deny-paths-hook\.mjs\W+agent\W+aider-lint/, lack: 'no lint-cmd that starts the check', todo: `set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command` },
+];
+const aiderBlock = (keys) => `${IGNORE_START}\n${keys.map((k) => k.lines).join('')}${IGNORE_END}\n`;
+const AIDER_LINES = aiderBlock(AIDER_KEYS).split('\n');
 // What a person put between our marks there. An own entry belongs under our read:, since a second read: would replace the first.
 const isOwnAiderLine = (line) => line.trim() !== '' && !AIDER_LINES.some((l) => l.trim() === line.trim().replaceAll("'", '"'));
 const aiderLines = (text, at) => (at ? text.slice(at.from, at.to).split(/(?<=\n)/) : []);
@@ -10109,22 +10440,39 @@ function withoutAiderBlock(text, at) {
   const entryFollows = (i) => /^\s*- /.test(lines.slice(i + 1).find((l) => isOwnAiderLine(l) && !l.trim().startsWith('#')) || '');
   return text.slice(0, at.from) + lines.filter((l, i) => isOwnAiderLine(l) || (l.trim() === 'read:' && entryFollows(i))).join('') + text.slice(at.to);
 }
-// A second `read:` or `lint-cmd:` key would replace the user's own when Aider reads the file.
-const setsAiderKeys = (text) => /^["']?(?:read|lint-cmd)["']?\s*:/m.test(text);
-// What is gone from the Aider settings of what we put there, and what to do: null where nothing is, and where the person was told at the start what
-// to add to settings of their own.
-function aiderLacks(text) {
+const withoutComments = (text) => text.replace(/(^|\s)#.*$/gm, '$1');
+// What a key says at the top level of a text, with the lines that belong to it, or null. Of two the last one counts.
+const aiderValue = (text, key) => [...text.matchAll(new RegExp(`^\uFEFF?["']?${key}["']?[ \\t]*:(?:[ \\t]*\\[[^\\]]*\\])?.*(?:\\r?\\n(?:[ \\t#-].*)?)*`, 'gm'))].map((m) => withoutComments(m[0])).pop() ?? null;
+// Whether a line of ours at the end would break the file: behind the closing brace of settings in braces, as JSON has them, or behind a "..." line.
+const isShutAider = (text, at, theirs) => /^\s*(?:(?:%.*|---)\s+)*\{/.test(withoutComments(theirs)) || /^\.{3}(?:\s|$)/m.test(withoutComments(at ? text.slice(0, at.from) : text));
+// Which of our keys a person sets. A second one would replace the first when Aider reads the file, so that key is theirs, and the other one stays
+// ours. Where lines of their own stand in the block it is left as it is, and of a key that is there twice the last one counts. One in the block
+// that has lost what is ours is no key of theirs, so then only what stands below the block counts.
+function aiderKeys(text) {
   const at = findBlock(text, IGNORE_START, IGNORE_END);
-  const block = aiderLines(text, at);
+  const block = withoutComments(aiderLines(text, at).join(''));
+  const hasOwn = aiderLines(text, at).some(isOwnAiderLine);
   const theirs = withoutAddedLines(text, at);
-  const hasOwn = block.some(isOwnAiderLine);
-  if (!hasOwn && (theirs.includes('deny-paths-hook.mjs') || setsAiderKeys(theirs))) return null;
-  const lacks = [['GUARDS.md', 'no GUARDS.md under read', 'put GUARDS.md under read'], [AIDER_COMMAND, 'no lint-cmd that starts the check', `set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command`]]
-    .filter(([entry]) => !block.some((l) => !l.trim().startsWith('#') && l.includes(entry)));
+  const isShut = isShutAider(text, at, theirs);
+  const said = ({ key, has }) => (isShut ? withoutComments(theirs) : aiderValue(hasOwn ? text.slice(has.test(block) || aiderValue(block, key) === null ? 0 : at.to) : theirs, key));
+  const ours = AIDER_KEYS.filter((k) => said(k) === null);
+  return { at, block, hasOwn, theirs, isShut, ours, open: AIDER_KEYS.filter((k) => !ours.includes(k) && !k.has.test(said(k))) };
+}
+// What a person has to add by hand to a key of their own, or ''. It is no fault, since they decided it, and it is said each time.
+function aiderByHand(text) {
+  const { isShut, open } = aiderKeys(text);
+  if (open.length === 0) return '';
+  const why = isShut ? `A line added at the end of ${AGENT_FILES.aider[0]} would break it, so it is left as it is` : `${AGENT_FILES.aider[0]} already sets ${inWords(open.map((k) => k.key))}, so that is left as it is`;
+  return `${why}. To add the check by hand: ${open.map((k) => k.todo).join(', and ')}.`;
+}
+// What is gone from the Aider settings of what we put there, and what to do: null where nothing is.
+function aiderLacks(text) {
+  const { block, hasOwn, ours } = aiderKeys(text);
+  const lacks = ours.filter((k) => !k.has.test(block));
   if (lacks.length === 0) return null;
   return {
-    reason: `${AGENT_FILES.aider[0]} has ${lacks.map(([, what]) => what).join(' and ')}`,
-    todo: hasOwn ? `There are lines of your own between the marks of guards-md, so do this by hand: ${lacks.map(([, , todo]) => todo).join(', and ')}` : PUT_BACK,
+    reason: `${AGENT_FILES.aider[0]} has ${lacks.map((k) => k.lack).join(' and ')}`,
+    todo: hasOwn ? `There are lines of your own between the marks of guards-md, so do this by hand: ${lacks.map((k) => k.todo).join(', and ')}` : PUT_BACK,
   };
 }
 const GOOSE_LINE = '<!-- guards-md:managed --> Follow deterministic policy rules in GUARDS.md.';
@@ -10225,7 +10573,7 @@ const PLANS = {
       const command = codexCommand(ctx.below);
       // A person's approval in Codex holds for exactly this entry. While what 1.3.2 wrote still works, sync leaves it alone.
       if (ctx.refresh && groups.some((g) => Array.isArray(g?.hooks) && g.hooks.some((h) => h?.command === command))) return settings;
-      // onFailure: a hook that cannot start refuses the call too (Codex 0.175; older ones skip the key).
+      // onFailure: a hook that cannot start refuses the call too (Codex 0.173; older ones skip the key).
       const hook = { type: 'command', command, commandWindows: codexWindowsCommand(ctx.below, ctx.inGit), onFailure: 'block' };
       return { ...settings, hooks: { ...hooks, PreToolUse: withOurHook(groups, whose, { matcher: CODEX_MATCHER, hook }) } };
     });
@@ -10264,28 +10612,29 @@ const PLANS = {
         else delete hooks.beforeFileEdit;
       }
       // failClosed: a hook that cannot start or runs out of time refuses the call too.
-      const ours = HOOK_EVENTS.cursor.map((event) => [event, withOurEntry(at(hooks, event, 'list'), whose, { command: plainCommand('cursor'), failClosed: true })]);
+      const ours = HOOK_EVENTS.cursor.map((event) => [event, withOurEntry(at(hooks, event, 'list'), whose, { command: startCommand('cursor'), failClosed: true })]);
       return { ...settings, hooks: { ...hooks, ...Object.fromEntries(ours) } };
     }, { version: 1 });
   },
   windsurf(ctx) {
     return planSettings(ctx, 'windsurf', (settings, at, whose) => {
       const hooks = at(settings, 'hooks', 'object');
-      const ours = HOOK_EVENTS.windsurf.map((event) => [event, withOurEntry(at(hooks, event, 'list'), whose, { command: plainCommand('windsurf'), show_output: true })]);
+      const ours = HOOK_EVENTS.windsurf.map((event) => [event, withOurEntry(at(hooks, event, 'list'), whose, { command: strictCommand('windsurf'), show_output: true })]);
       return { ...settings, hooks: { ...hooks, ...Object.fromEntries(ours) } };
     });
   },
   gemini(ctx) {
     return planSettings(ctx, 'gemini', (settings, at, whose) => {
       const hooks = at(settings, 'hooks', 'object');
-      const group = (event, when) => withOurHook(at(hooks, event, 'list'), whose, { matcher: '.*', hook: { name: `guards-md-${when}`, type: 'command', command: plainCommand('gemini', when) } });
+      // Gemini CLI names a project's hook once when its line is new to it, and runs it all the same, so sync may change the line.
+      const group = (event, when) => withOurHook(at(hooks, event, 'list'), whose, { matcher: '.*', hook: { name: `guards-md-${when}`, type: 'command', command: strictCommand('gemini', when) } });
       return { ...settings, hooks: { ...hooks, BeforeTool: group('BeforeTool', 'pre'), AfterTool: group('AfterTool', 'post') } };
     });
   },
   copilot(ctx) {
     return planSettings(ctx, 'copilot', (settings, at, whose) => {
       const hooks = at(settings, 'hooks', 'object');
-      const command = plainCommand('copilot');
+      const command = startCommand('copilot');
       return { ...settings, hooks: { ...hooks, preToolUse: withOurEntry(at(hooks, 'preToolUse', 'list'), whose, { type: 'command', bash: command, powershell: command, timeoutSec: 30 }) } };
     }, { version: 1 });
   },
@@ -10308,16 +10657,13 @@ const PLANS = {
   aider(ctx) {
     const file = path.join(ctx.dir, AGENT_FILES.aider[0]);
     const text = readOwnText(file) || '';
-    const at = findBlock(text, IGNORE_START, IGNORE_END);
-    if (aiderLines(text, at).some(isOwnAiderLine)) return { writes: [], lacks: aiderLacks(text) };
-    const theirs = withoutAddedLines(text, at);
-    if (theirs.includes('deny-paths-hook.mjs')) return { writes: at ? [[file, theirs]] : [] };
-    if (setsAiderKeys(theirs)) {
-      return { writes: at ? [[file, theirs]] : [], byHand: [`${ctx.here(file)} already sets read or lint-cmd, so it is left as it is. To add the check by hand: put GUARDS.md under read, and set lint-cmd to "${AIDER_COMMAND}" or call that from your own lint command.`] };
-    }
-    const ours = withLineEndsOf(text, AIDER_BLOCK);
-    const next = at && at.to < text.length ? text.slice(0, at.from) + ours + text.slice(at.to) : appendLines(theirs, ours);
-    return { writes: [[file, next]] };
+    const { at, hasOwn, theirs, ours } = aiderKeys(text);
+    const byHand = [aiderByHand(text)].filter(Boolean);
+    if (hasOwn) return { writes: [], lacks: aiderLacks(text), byHand };
+    if (ours.length === 0) return { writes: at ? [[file, theirs]] : [], byHand };
+    const block = withLineEndsOf(text, aiderBlock(ours));
+    const next = at && at.to < text.length ? text.slice(0, at.from) + block + text.slice(at.to) : appendLines(theirs, block);
+    return { writes: [[file, next]], byHand };
   },
   goose(ctx) {
     const file = path.join(ctx.dir, AGENT_FILES.goose[0]);
@@ -10358,6 +10704,7 @@ const KNOWN_INSTALL_FLAGS = new Set([
   '--subfolder',
   '--dry-run',
   '--force',
+  '--downgrade',
   ...ALL_CODING_AGENTS.map((a) => `--${a}`),
 ]);
 
@@ -10492,6 +10839,7 @@ const KNOWN_INIT_FLAGS = new Set([
   '--agents',
   '--tool',
   '--force',
+  '--downgrade',
   '--dry-run',
   '--json',
   ...ALL_CODING_AGENTS.map((a) => `--${a}`),
@@ -10560,7 +10908,7 @@ function cmdInit(args) {
     } else if (a === '--hooks' || a === '--all') {
       linkAgentsMd = true;
       installHooks = true;
-    } else if (a === '--subfolder') {
+    } else if (a === '--subfolder' || a === '--downgrade') {
       hookForwardArgs.push(a);
     } else if (a === '--all-agents' || a === '--git' || (a.startsWith('--') && ALL_CODING_AGENTS.includes(a.slice(2)))) {
       linkAgentsMd = true;
@@ -10588,6 +10936,7 @@ function cmdInit(args) {
   if (installHooks) parseRequestedAgents(hookForwardArgs); // a misspelt agent ends it here, before anything is written
   if (installHooks) refuseHomeFolder(dir);
   if (installHooks) refuseSubfolder(dir, args);
+  if (installHooks && !args.includes('--downgrade')) stopAtNewerCheck(dir, 'init', jsonOut);
   if (installHooks) ownHookOrExit(dir);
 
   if (explicitLinkAgents && noLinkAgents) {
@@ -10811,6 +11160,7 @@ function applyHooksInstallation(args, opts = {}) {
 
   refuseHomeFolder(dir);
   if (!opts.explicitAgents) refuseSubfolder(dir, args);
+  if (!opts.explicitAgents && !args.includes('--downgrade')) stopAtNewerCheck(dir, 'install-hooks');
 
   const policy = opts.policy || readEffectiveRootPolicyOrExit(dir);
   const { denyPaths } = policy.piiRedaction;
@@ -10883,8 +11233,10 @@ function applyHooksInstallation(args, opts = {}) {
         byHand.push(`${here(prettier)} is left as it is: ${err.reason || err.message}. To keep Prettier off the files that guards-md writes, add this line to it by hand: .guards/`);
       }
     } else if (usesPrettier(dir)) byHand.push('This project uses Prettier and has no .prettierignore. Make one with the line .guards/ in it. Otherwise Prettier writes the check anew, and sync writes it back.');
+    const newer = newerCheck(hookNow); // only --downgrade comes this far with one
+    if (newer) warn(`The older check of guards-md ${CLI_VERSION} ${dryRun ? 'would be' : 'is'} in place of the one from ${newer}.`);
     // A check that differs only in the version that wrote it is the same check.
-    if (hookNow === null || hookSum(hookNow) !== hookSum(hookText)) put(hookPath, hookText, 0o755);
+    if (hookNow === null || newer || hookSum(hookNow) !== hookSum(hookText)) put(hookPath, hookText, 0o755);
   }
 
   for (const agent of agents) {
@@ -11021,7 +11373,7 @@ function applyHooksInstallation(args, opts = {}) {
   if (off) inPart.push({ agent: 'claude', file: off, reason: `"disableAllHooks" is true in ${off}, so it runs no hook here` });
   if (skipped.length > 0 || gitSkipped.length > 0 || inPart.length > 0) process.exitCode = 1;
 
-  return { touched, done, hooked, inPart, skipped: [...skipped, ...gitSkipped.map((reason) => ({ agent: 'git', file: '', reason }))], gitDone, gone, guessed: note.guessed };
+  return { touched, done, hooked, inPart, skipped: [...skipped, ...gitSkipped.map((reason) => ({ agent: 'git', file: '', reason }))], gitDone, gone, byHand, guessed: note.guessed };
 }
 
 // A checkout that has the settings and not the check they start, or the other way round, comes about when git keeps only one of them.
@@ -11031,7 +11383,7 @@ function oneSideIgnored(ctx, agents) {
   const kept = settings.filter((f) => !ignored.includes(f));
   const out = settings.filter((f) => ignored.includes(f));
   if (ignored.includes(HOOK_FILE)) return kept.length > 0 ? [`Git ignores .guards and not ${inWords(kept)}. A clone gets those settings without the check they start, and its agents then refuse every call. Take .guards out of the ignore list.`] : [];
-  return out.length > 0 ? [`Git ignores ${inWords(out)} and not .guards. On a branch without .guards the agent then refuses every call. Commit both, or ignore both.`] : [];
+  return out.length > 0 ? [`Git ignores ${inWords(out)} and not .guards. A clone gets the check without the settings that start it, so its agents are not checked. Commit both, or ignore both.`] : [];
 }
 
 function cmdInstallHooks(args) {
@@ -11053,11 +11405,13 @@ function cmdSync(args) {
   let checkOnly = false;
   let dryRun = false;
   let jsonOut = false;
+  let downgrade = false;
 
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
     if (a === '--dir' && args[i + 1]) { dir = path.resolve(args[i + 1]); i += 1; }
     else if (a === '--check') checkOnly = true;
+    else if (a === '--downgrade') downgrade = true;
     else if (a === '--dry-run') dryRun = true;
     else if (a === '--json') jsonOut = true;
     else if (a.startsWith('-')) {
@@ -11074,14 +11428,22 @@ function cmdSync(args) {
     console.error(`No GUARDS.md found at ${guardsPath}`);
     process.exit(1);
   }
+  if (!downgrade) stopAtNewerCheck(dir, 'sync', jsonOut);
   const effectiveDry = dryRun || checkOnly;
   const below = gitFolderBelowTop(dir) || '';
   const note = readManagedManifest(dir);
   const git = gitCheckOf(dir, below);
   const standing = (agent) => checkOfAgent(agent, dir, below) !== '';
   // An agent in the note that has lost its hook gets it back, and one that could not be set up gets another try. Only where its settings are not
-  // there, and git keeps them out of every checkout, is there nothing to compare.
-  const isLeftOut = (a) => !fs.existsSync(path.join(dir, AGENT_FILES[a][0])) && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0;
+  // there, and git keeps them out of every checkout, is there nothing to compare. A folder that may not be opened is not the same as no file.
+  const isGone = (file) => {
+    try {
+      return !fs.statSync(file, { throwIfNoEntry: false });
+    } catch {
+      return false;
+    }
+  };
+  const isLeftOut = (a) => isGone(path.join(dir, AGENT_FILES[a][0])) && gitIgnored(dir, [AGENT_FILES[a][0]]).length > 0;
   const agents = ALL_CODING_AGENTS.filter((a) => standing(a) || ([...note.agents, ...note.notSetUp].includes(a) && !(checkOnly && isLeftOut(a))));
   const installGit = Boolean(git.at?.own) && (git.files.length > 0 || git.dead.length > 0);
 
@@ -11141,7 +11503,7 @@ function cmdSync(args) {
       ok: (checkOnly ? inSync : isWhole) && lockFollows,
       inSync: inSync && lockFollows,
       dryRun: effectiveDry,
-      warnings,
+      warnings: [...warnings, ...result.byHand],
       syncedAgents: result.done,
       skipped: result.skipped,
       unchecked: unchecked.map(({ agent, file, reason }) => ({ agent, file, reason })),
@@ -11765,11 +12127,18 @@ function cmdDoctor(args) {
   const hookInstalled = fs.existsSync(hookPath);
   let hookVersion = '';
   let hookUnread = '';
+  let newer = '';
   try {
-    hookVersion = hookInstalled ? versionOfHook(readOwnText(hookPath)) : '';
+    const text = hookInstalled ? readOwnText(hookPath) : '';
+    newer = newerCheck(text);
+    hookVersion = hookInstalled && !newer ? versionOfHook(text) : '';
   } catch (err) {
     if (err.isUnread) hookUnread = err.reason; // any other file is not one of ours
   }
+
+  // Beside a newer check every step that is named is one for the newest program.
+  const latest = (text) => (newer ? text.replaceAll('npx guards-md ', 'npx guards-md@latest ') : text);
+  const saidOfNewer = newer && `${HOOK_FILE} is from guards-md ${newer}, which is newer than this ${CLI_VERSION}, and doctor starts only a check it knows. Run: npx guards-md@latest doctor`;
 
   const below = gitFolderBelowTop(dir) || '';
   const here = hereIn(dir);
@@ -11780,7 +12149,8 @@ function cmdDoctor(args) {
     const present = relFiles.filter((f) => fs.existsSync(path.join(dir, f)));
     let configured = checkOfAgent(agent, dir, below) !== '';
     let note = '';
-    const lost = configured || [...noted.agents, ...noted.notSetUp].includes(agent) ? lostCheck(agent, dir, below) : null;
+    const isWanted = configured || [...noted.agents, ...noted.notSetUp].includes(agent);
+    const lost = isWanted ? lostCheck(agent, dir, below) : null;
     if (agent === 'claude' && off) configured = false;
     if (AGENTS_WITHOUT_HOOK.includes(agent)) configured = configured && !lost && present.length === relFiles.length;
     if (agent === 'aider' && configured) configured = fs.readFileSync(path.join(dir, relFiles[0]), 'utf8').includes('deny-paths-hook.mjs');
@@ -11792,6 +12162,7 @@ function cmdDoctor(args) {
           : approval === 'changed' ? 'NOT APPROVED any more on this computer: the hook has changed since, and Codex skips it. Open /hooks in codex and approve it again.'
             : `NOT APPROVED yet on this computer, so nothing is checked in Codex. ${CODEX_APPROVAL}`;
     }
+    if (agent === 'aider' && isWanted && !lost) note = aiderByHand(readOwnText(path.join(dir, relFiles[0])));
     if (lost) note = `${lost.inPart ? 'CHECKED IN PART ONLY' : 'NO CHECK'}: ${inFull(lost)}`;
     // Nobody asked for this agent here as far as the note knows, and a person who works with it should know all the same.
     else if (!configured && hookVersion && (HOOK_EVENTS[agent] || agent === 'antigravity') && present.includes(relFiles[0])) {
@@ -11802,7 +12173,7 @@ function cmdDoctor(args) {
         note = `has no check here, and ${relFiles[0]} cannot be used: ${err.reason.replace(/run this again$/, 'run npx guards-md init --hooks')}.`;
       }
     }
-    return { agent, configured, files: present, ...(approval ? { approval } : {}), ...(lost ? { lost: { file: lost.file, reason: lost.reason } } : {}), ...(note ? { note } : {}) };
+    return { agent, configured, files: present, ...(approval ? { approval } : {}), ...(lost ? { lost: { file: lost.file, reason: lost.reason } } : {}), ...(note ? { note: latest(note) } : {}) };
   });
 
   const git = gitCheckOf(dir, below);
@@ -11852,7 +12223,7 @@ function cmdDoctor(args) {
 
   const gitHalf = git.files.length > 0 && git.missing.length > 0;
   const lock = lockState(dir);
-  const saidOfLock = jsonOut ? '' : tellLock(dir, lock);
+  const saidOfLock = jsonOut ? '' : latest(tellLock(dir, lock));
   const starts = agents.filter((a) => a.configured && a.agent !== 'git-hooks' && !AGENTS_WITHOUT_HOOK.includes(a.agent)).map((a) => AGENT_NAMES[a.agent]);
   const isMissing = !hookInstalled && starts.length > 0;
   const ok = tree.ok && !unknown && !isMissing && !agents.some((a) => a.lost) && (!hookInstalled || selfTest.passed) && !gitHalf && lock.left.every((l) => l.policy) && !/^NOT /.test(saidOfLock);
@@ -11862,12 +12233,12 @@ function cmdDoctor(args) {
     policyValid: tree.ok,
     filesChecked: tree.filesChecked,
     errors: tree.errors,
-    warnings: unknown ? [...tree.warnings, unknown] : tree.warnings,
+    warnings: [...tree.warnings, unknown, saidOfNewer].filter(Boolean),
     hookInstalled,
-    ...(hookInstalled ? { hookVersion: hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
+    ...(hookInstalled ? { hookVersion: newer || hookVersion || 'unknown', programVersion: CLI_VERSION } : {}),
     selfTest,
     agents,
-    lock: (({ agents: on, behind, left, openings = [] }) => ({ on, behind: behind.map((f) => here(f).replace(/\\/g, '/')), left, openings }))(lock),
+    lock: (({ agents: on, behind, left, openings = [] }) => ({ on, behind: behind.map((f) => here(f).replace(/\\/g, '/')), left: left.map((l) => ({ ...l, reason: latest(l.reason) })), openings }))(lock),
   };
 
   if (jsonOut) {
@@ -11882,7 +12253,7 @@ function cmdDoctor(args) {
     if (selfTest.ran) {
       console.log(`  Check:    ${selfTest.passed ? 'works' : 'DOES NOT WORK'}, written by ${hookVersion}. ${selfTest.asked[0]} was ${selfTest.denyEnvExitCode === 2 ? 'refused' : 'not refused'}${selfTest.asked[1] ? `, ${selfTest.asked[1]} was ${selfTest.allowSrcExitCode === 0 ? 'let through' : 'not let through'}.` : '. The list closes every file that doctor knows to ask for, so it did not try an open one.'}`);
     } else {
-      console.log(`  Check:    ${isMissing ? `not installed, and ${inWords(starts)} would start it from ${HOOK_FILE}. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : hookUnread ? `NOT TRIED. ${here(hookPath)} is left as it is: ${hookUnread}. Once you may read it, run this again.`
+      console.log(`  Check:    ${isMissing ? `not installed, and ${inWords(starts)} would start it from ${HOOK_FILE}. ${PUT_BACK}` : !hookInstalled ? 'not installed' : hookVersion ? 'installed, not tried' : hookUnread ? `NOT TRIED. ${here(hookPath)} is left as it is: ${hookUnread}. Once you may read it, run this again.` : newer ? `NOT TRIED. ${saidOfNewer}`
         : `NOT TRIED. ${here(hookPath)} is not what guards-md ${CLI_VERSION} or an earlier version writes, and doctor starts no other file. ${isOwnFile(dir, 'deny-paths-hook.mjs') ? 'To have it written again' : 'Move it away. To have the check written again'}: npx guards-md sync`}`);
     }
     if (unknown) console.log(`  Note:     ${unknown}`);
@@ -11894,7 +12265,7 @@ function cmdDoctor(args) {
     if (told.length > 0) console.log(`  Told:     ${inWords(told.map((a) => AGENT_NAMES[a]))}. No hook could refuse a call there; ${told.length > 1 ? 'they have' : 'it has'} an ignore file and a line of instructions.`);
     for (const a of agents) if (a.note) console.log(`  ${AGENT_NAMES[a.agent] || 'Git commits'}: ${a.note}`);
     tellStrayGitLines(dir, git);
-    if (checked.length === 0 && !agents.some((a) => a.lost)) console.log('  Nothing is refused yet: no agent has the check. Run npx guards-md init --hooks');
+    if (checked.length === 0 && !agents.some((a) => a.lost)) console.log(latest('  Nothing is refused yet: no agent has the check. Run npx guards-md init --hooks'));
     if (gitFolderBelowTop(dir) && wired.length > 0) console.log(`  This folder is inside the repository at ${gitTopLevel(dir)}. An agent started there is not covered by what is installed here.`);
   }
   process.exitCode = ok ? 0 : 1;
@@ -15939,6 +16310,7 @@ function cmdLock(args, off = false) {
     process.exit(1);
   }
   refuseSubfolder(dir, args);
+  stopAtNewerCheck(dir, 'lock', json);
   const orStop = (work) => {
     try {
       return work();
@@ -16224,16 +16596,16 @@ Usage:
   console.log(`guards-md v${CLI_VERSION} (GUARDS.md 1.0 CLI)
 
 Usage:
-  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--git] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force]
+  guards-md init [dir] [--dir <path>] [--from-repo] [--link-agents-md] [--no-link-agents-md] [--link-llms-txt] [--hooks] [--git] [--all-agents] [--agent <csv|auto|all>] [--dry-run] [--json] [--force] [--downgrade]
   guards-md discover [--dir <path>] [--json]
-  guards-md sync [--dir <path>] [--check] [--dry-run] [--json]
+  guards-md sync [--dir <path>] [--check] [--dry-run] [--json] [--downgrade]
   guards-md uninstall [--dir <path>] [--dry-run]
   guards-md check [dir] [--json]
   guards-md doctor [--dir <path>] [--json]
   guards-md names [dir]
   guards-md lock [dir] [--except "<command>"]... [--no-except] [--agent <claude,codex>] [--free] [--no-free] [--off] [--dry-run] [--json]
   guards-md unlock [dir] [--agent <claude,codex>] [--dry-run] [--json]
-  guards-md install-hooks [dir] [--agent <csv|auto|all>] [--all-agents] [--git] [--dry-run] [--dir <path>]
+  guards-md install-hooks [dir] [--agent <csv|auto|all>] [--all-agents] [--git] [--dry-run] [--downgrade] [--dir <path>]
   guards-md gate [--json|--jsonl] [--dir <path>]
   guards-md pipe [--dir <path>] [--only-secrets] [--block] [--keep-ansi] [--idle-flush-ms <n>]
   guards-md pre-commit [--dir <path>] [--include-pii] [--files <paths...>]

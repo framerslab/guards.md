@@ -167,9 +167,9 @@
         <h2 id="which-file-title">Which file do you have?</h2>
         <p>Two projects use the name GUARDRAILS.md. Look at the first lines of yours:</p>
         <ul class="plain-list">
-          <li>It starts with <code>guardrails: "0.1"</code> between two <code class="nb">---</code> lines. That is the format of <a href="https://guardrails.md/">guardrails.md</a> by Nico Lumma, NMA.vc, and this page compares it with ours.</li>
-          <li>It has headings and plain sentences such as "The agent MUST NOT". That can be <a href="https://github.com/berget-ai/guardrails-md">guardrails-md from Berget AI</a>, which says that it is not related to guardrails.md. A small decision model reads your sentences and scores every shell command before it runs.</li>
-          <li>It starts with <code>guards_spec: "1.0"</code>. That is a GUARDS.md, and the file should have that name.</li>
+          <li>It starts with <code class="nb">guardrails: "0.1"</code> between two <code class="nb">---</code> lines. That is the format of <a href="https://guardrails.md/">guardrails.md</a> by Nico Lumma, NMA.vc, and this page compares it with ours.</li>
+          <li>It has headings and plain sentences such as "The agent MUST NOT". That can be <a href="https://github.com/berget-ai/guardrails-md">guardrails-md from Berget AI</a>, which says that it is not related to guardrails.md. Once it has a key or a login, a small decision model scores shell commands against your sentences before they run. Its page names exceptions, such as PowerShell in pi and in Claude Code.</li>
+          <li>It starts with <code class="nb">guards_spec: "1.0"</code>. That is a GUARDS.md, and the file should have that name.</li>
         </ul>
       </div>
     </section>
@@ -183,7 +183,7 @@
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#bg-guards" aria-label="Copy: GUARDS.md">Copy</button>
           </div>
-          <pre role="group" id="bg-guards" class="code-body" tabindex="0" aria-label="GUARDS.md">---
+          <pre role="group" id="bg-guards" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
 pii_redaction:
@@ -197,7 +197,7 @@ pii_redaction:
             <span>GUARDRAILS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#bg-rails" aria-label="Copy: GUARDRAILS.md">Copy</button>
           </div>
-          <pre role="group" id="bg-rails" class="code-body" tabindex="0" aria-label="GUARDRAILS.md">---
+          <pre role="group" id="bg-rails" class="code-body keeps-lines" tabindex="0" aria-label="GUARDRAILS.md">---
 guardrails: "0.1"
 name: Closed files
 default: ask
@@ -208,7 +208,7 @@ rules:
     resources: ["**/.env"]
 ---</pre>
         </div>
-        <p>The difference shows when nothing matches. With GUARDS.md, every other call runs. With GUARDRAILS.md the <code class="nb">default</code> decides, and <a href="https://guardrails.md/SPEC.md">it has to be ask or deny</a>.</p>
+        <p>The difference shows when nothing matches. With GUARDS.md, a call that opens no closed file passes the check. The check still refuses changes to <code class="nb">GUARDS.md</code> and to its own setup, and the agent's own permissions still apply. With GUARDRAILS.md the <code class="nb">default</code> decides, and <a href="https://guardrails.md/SPEC.md">it has to be ask or deny</a>.</p>
       </div>
     </section>
 
@@ -247,7 +247,7 @@ rules:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Shell commands</th>
-                <td role="cell" data-label="GUARDS.md 1.3.7">Each command is read for closed files. The others run</td>
+                <td role="cell" data-label="GUARDS.md 1.3.7">Each command is read for closed files. The others pass the check</td>
                 <td role="cell" data-label="GUARDRAILS.md 1.1.0">One rule for the shell as a whole. The starter file denies it</td>
               </tr>
               <tr role="row">
@@ -281,7 +281,7 @@ rules:
       <div class="wrap">
         <h2 id="open-title">What each one leaves open</h2>
         <p>With GUARDS.md the agent can use its shell, and the check reads the command. It doesn't look into a script that the agent writes and then runs. Of 85 commands that print a closed file, 11 still printed it in Claude Code 2.1.358 and in Codex 0.180.0 on a Mac. <a href="/evals/#ways">Those commands</a></p>
-        <p>GUARDRAILS.md has <a href="https://guardrails.md/threat-model/">a page on its limits</a>. If you allow the shell and only the read rule is left in Claude Code, a variable or a script gets past it. That is why its starter denies the shell. In Codex its permission profile blocked existing <code class="nb">.env</code> files for scripts and Python as well, on macOS and Linux. That is something our check doesn't do. On Linux, a command could still read a new <code class="nb">.env</code> that it had made itself.</p>
+        <p>GUARDRAILS.md has <a href="https://guardrails.md/threat-model/">a page on its limits</a>. If you allow the shell and only the read rule is left in Claude Code, a variable or a script gets past it. Its starter file denies the shell. In Codex its permission profile blocked existing <code class="nb">.env</code> files for scripts and Python as well, on macOS and Linux. That is something our check doesn't do. On Linux, a command could still read a new <code class="nb">.env</code> that it had made itself.</p>
         <p>You can use such a Codex profile without either project. <a href="/ignore-files/#codex">We show one to paste</a>.</p>
       </div>
     </section>
@@ -294,9 +294,9 @@ rules:
           <li><strong>You work mainly in Codex</strong> and want the operating system to hold the file shut: take GUARDRAILS.md, or write the profile yourself.</li>
           <li><strong>Your agent should keep its shell</strong>, and a short list of files should stay closed: take GUARDS.md.</li>
           <li><strong>You use Gemini CLI, Copilot or Antigravity, or work on Windows:</strong> take GUARDS.md.</li>
-          <li><strong>You also have an app</strong> that shows a model's replies, or MCP servers that return secrets: GUARDS.md covers <a href="/redaction/">both</a>.</li>
+          <li><strong>You also have an app</strong> that shows a model's replies, or MCP servers that return secrets: take GUARDS.md. It has <a href="/redaction/">a filter for replies</a> and <a href="/agents/#mcp">a check for MCP servers</a>.</li>
         </ul>
-        <p>We have not run the two together. Both write <code>.codex/hooks.json</code>, and the installer of GUARDRAILS.md <a href="https://github.com/NMA-vc/guardrails-md">stops when it finds a file that conflicts</a>.</p>
+        <p>We have not run the two together. Both write <code>.codex/<wbr>hooks.json</code>, and the installer of GUARDRAILS.md <a href="https://github.com/NMA-vc/guardrails-md">stops when it finds a file that conflicts</a>.</p>
       </div>
     </section>
 
@@ -309,7 +309,7 @@ rules:
             <span>Set up GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#bg-cmd" aria-label="Copy: Set up GUARDS.md">Copy</button>
           </div>
-          <pre role="group" id="bg-cmd" class="code-body" tabindex="0" aria-label="Set up GUARDS.md">npx guards-md init <span class="nb">--hooks</span></pre>
+          <pre role="group" id="bg-cmd" class="code-body" tabindex="0" aria-label="Set up GUARDS.md">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
         <p>For GUARDRAILS.md, follow <a href="https://guardrails.md/guide/">its guide</a>, which starts with an empty test project.</p>
         <p>A file that a program checks is one kind of limit among several. <a href="/guardrails/">What AI agent guardrails are</a> has the others. What belongs in AGENTS.md is in <a href="/blog/guards-md-vs-agents-md-vs-llms-txt/">a note of its own</a>.</p>

@@ -190,7 +190,7 @@
                 <th role="rowheader" scope="row">A sandbox or a container</th>
                 <td role="cell" data-label="Who decides">The operating system</td>
                 <td role="cell" data-label="Example"><span class="cell"><a href="https://learn.chatgpt.com/docs/agent-approvals-security">The sandbox of Codex</a>, a Docker container</span></td>
-                <td role="cell" data-label="What it leaves open">Everything you put inside it, and that includes your project</td>
+                <td role="cell" data-label="What it leaves open"><span class="cell">What you put inside it and its rules allow. With default rules your project's <code class="nb">.env</code> can still be readable. A rule that denies it <a href="/ignore-files/#codex">closes it to scripts too</a></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">A filter on text</th>
@@ -243,7 +243,7 @@
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#gr-rule" aria-label="Copy: GUARDS.md">Copy</button>
           </div>
-          <pre role="group" id="gr-rule" class="code-body" tabindex="0" aria-label="GUARDS.md">---
+          <pre role="group" id="gr-rule" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
 pii_redaction:
@@ -259,7 +259,7 @@ pii_redaction:
             <span>Set up the check</span>
             <button type="button" class="bar-btn" data-copy-target="#gr-cmd" aria-label="Copy: Set up the check">Copy</button>
           </div>
-          <pre role="group" id="gr-cmd" class="code-body" tabindex="0" aria-label="Set up the check">npx guards-md init <span class="nb">--hooks</span></pre>
+          <pre role="group" id="gr-cmd" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
         <p>From now on, the agent gets this back when it tries <code class="nb">cat .env</code>:</p>
         <div class="code-frame">
@@ -267,7 +267,7 @@ pii_redaction:
             <span>The answer</span>
             <button type="button" class="bar-btn" data-copy-target="#gr-answer" aria-label="Copy: The answer">Copy</button>
           </div>
-          <pre role="group" id="gr-answer" class="code-body" tabindex="0" aria-label="The answer">GUARDS.md deny_paths blocked Bash on ".env" (matched "**/.env")</pre>
+          <pre role="group" id="gr-answer" class="code-body" tabindex="0" aria-label="The answer">GUARDS.md deny_paths blocked Bash on ".env" (matched <span class="nb">"**/.env")</span></pre>
         </div>
         <p><code class="nb">.env.example</code> stays open. In Codex you have to approve the check once in <code class="nb">/hooks</code>, and <a href="/agents/">the page on agents</a> says what the others need.</p>
       </div>
@@ -305,7 +305,7 @@ pii_redaction:
             </tbody>
           </table>
         </div>
-        <p>Codex ran with <code>codex exec <span class="nb">--sandbox</span> workspace-write</code> and without a permission profile that denies the file. Such a profile closes more, and <a href="/ignore-files/#codex">we show one that we tried</a>. In Claude Code the last row has the deny rules as well, because our installer writes them.</p>
+        <p>Codex ran with <code>codex exec <span class="nb">--sandbox</span> <span class="nb">workspace-write</span></code> and without a permission profile that denies the file. Such a profile closes more, and <a href="/ignore-files/#codex">we show one that we tried</a>. In Claude Code the last row has the deny rules as well, because our installer writes them.</p>
         <p>On Linux the numbers were 83, 54 and 11 for Claude Code, and 83, 80 and 11 for Codex. We have worked on the check since the first run, which let 13 through, so this is a regression test by now. The 11 are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. <a href="/evals/#ways">All results</a></p>
       </div>
     </section>

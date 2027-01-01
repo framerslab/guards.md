@@ -157,7 +157,7 @@
       <div class="wrap">
         <p class="breadcrumb"><a href="/agents/">Agents</a> · <time datetime="2027-01-01">1 January 2027</time></p>
         <h1>Keep .env closed in OpenCode</h1>
-        <p class="prose">OpenCode asks you before its read tool opens <code>.env</code>, but its shell can print the file without asking. With <code class="nb">--auto</code> the question is answered with yes, and the read tool opens it too. Deny rules hold in both cases.</p>
+        <p class="prose">OpenCode asks you before its read tool opens <code>.env</code>, but its shell can print the file without asking. With <code class="nb">--auto</code> the question is answered with yes, and the read tool opens it too. Deny rules close it to the read tool and to <code class="nb">cat .env</code> in both cases. Some other shell commands still get past them.</p>
       </div>
     </section>
 
@@ -170,7 +170,7 @@
             <span>opencode.json, version 2</span>
             <button type="button" class="bar-btn" data-copy-target="#oc2" aria-label="Copy: opencode.json, version 2">Copy</button>
           </div>
-          <pre role="group" id="oc2" class="code-body" tabindex="0" aria-label="opencode.json, version 2">{
+          <pre role="group" id="oc2" class="code-body keeps-lines" tabindex="0" aria-label="opencode.json, version 2">{
   "$schema": "https://opencode.ai/config.json",
   "permissions": [
     { "action": "read", "resource": "*.env", "effect": "deny" },
@@ -186,7 +186,7 @@
             <span>opencode.json, version 1</span>
             <button type="button" class="bar-btn" data-copy-target="#oc1" aria-label="Copy: opencode.json, version 1">Copy</button>
           </div>
-          <pre role="group" id="oc1" class="code-body" tabindex="0" aria-label="opencode.json, version 1">{
+          <pre role="group" id="oc1" class="code-body keeps-lines" tabindex="0" aria-label="opencode.json, version 1">{
   "$schema": "https://opencode.ai/config.json",
   "permission": {
     "read": { "*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow" },
@@ -196,7 +196,8 @@
         </div>
         <ul class="plain-list">
           <li>The last rule that fits wins, so the order counts. That is why <code>.env.example</code> comes after the two patterns that close it.</li>
-          <li>The line for the shell refuses every command that has <code class="nb">.env</code> in its text. <code class="nb">cat .env.example</code> is refused with it, and so is <code>node --env-file=.env server.js</code>.</li>
+          <li>The line for the shell refuses a command when <a href="https://opencode.ai/docs/permissions/">the text that OpenCode's scanner takes from it</a> has <code class="nb">.env</code> in it. <code class="nb">cat .env.example</code> is refused with it, and so is <code>node <span class="nb">--env-file=.env</span> server.js</code>.</li>
+          <li>A line with <code class="nb">.env</code> in it can still get through. <code class="nb">f=.env; cat "$f"</code> printed the file in our run with OpenCode 2.7.0 on a Mac.</li>
           <li>A command that reads the file without naming it still works: <code class="nb">grep -r KEY .</code>, <code class="nb">npm run show</code>, or a script. OpenCode's documentation calls the look at the command text <a href="https://opencode.ai/docs/permissions/">best effort</a> and recommends a short list of allowed commands instead.</li>
         </ul>
       </div>
@@ -204,7 +205,7 @@
 
     <section id="auto" class="doc-section" aria-labelledby="auto-title">
       <div class="wrap">
-        <h2 id="auto-title">What --auto changes</h2>
+        <h2 id="auto-title">What <span class="nb">--auto</span> changes</h2>
         <p>This is what OpenCode 2.7.0 did by itself, without rules of ours. <code class="nb">opencode run</code> can't ask anybody, so there a question counts as no:</p>
         <div class="table-scroll" role="region" aria-label="OpenCode 2.7.0 without rules">
           <table role="table" class="ruled-table stack-table">
@@ -217,7 +218,7 @@
             </thead>
             <tbody role="rowgroup">
               <tr role="row">
-                <th role="rowheader" scope="row">Opened <code>.env</code> with its read tool</th>
+                <th role="rowheader" scope="row">Opened <code class="nb">.env</code> with its read tool</th>
                 <td role="cell" data-label="opencode run" class="result-refused">Refused</td>
                 <td role="cell" data-label="opencode run --auto">Printed it</td>
               </tr>
@@ -229,7 +230,7 @@
             </tbody>
           </table>
         </div>
-        <p><a href="https://opencode.ai/v1/docs/permissions/"><code class="nb">--auto</code></a> says yes to everything that isn't denied. The rules above say <code class="nb">deny</code>, so they hold with it. We tried both versions.</p>
+        <p>With <a href="https://opencode.ai/docs/cli/commands/"><code class="nb">opencode run --auto</code></a>, OpenCode says yes to every request that no rule denies. The rules above say <code class="nb">deny</code>, so they hold with it. We tried both versions.</p>
       </div>
     </section>
 
@@ -261,7 +262,7 @@
             </tbody>
           </table>
         </div>
-        <p>The 11 are scripts, programs that go through the folder by themselves, a command that packs up the folder, and a hard link. <a href="/evals/#ways">How we run this test</a></p>
+        <p>The 11 are scripts, programs that go through the folder by themselves, a command that packs up the folder, and a hard link. One of the 33 opens a <code>.pem</code> file, which the rules above don't name. <a href="/evals/#ways">How we run this test</a></p>
       </div>
     </section>
 
@@ -273,9 +274,9 @@
             <span>Set up the check</span>
             <button type="button" class="bar-btn" data-copy-target="#oc-init" aria-label="Copy: Set up the check">Copy</button>
           </div>
-          <pre role="group" id="oc-init" class="code-body" tabindex="0" aria-label="Set up the check">npx guards-md init <span class="nb">--hooks</span></pre>
+          <pre role="group" id="oc-init" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
-        <p>This writes a list of closed files, <code>GUARDS.md</code>, and a small plugin in <a href="https://opencode.ai/docs/plugins/"><code>.opencode/plugins</code></a>. The plugin asks a program before each call. It reads what a command would do: <code class="nb">grep -r</code> over a folder is refused when it would show a line of <code>.env</code>, and <code>node --env-file=.env server.js</code> runs.</p>
+        <p>This writes a list of closed files, <code>GUARDS.md</code>, and a small plugin in <a href="https://opencode.ai/docs/plugins/"><code>.opencode/plugins</code></a>. The plugin asks a program before each call. It reads what a command would do: <code class="nb">grep -r</code> over a folder is refused when it would show a line of <code>.env</code>, and <code>node <span class="nb">--env-file=.env</span> server.js</code> runs.</p>
         <p>There is nothing to approve. It works with versions 1 and 2, with <code class="nb">--auto</code> too. Version 1 downloads what its plugins need on the first start in a project, and that took two to three minutes in our tests. The same list also counts in <a href="/agents/claude-code/">Claude Code</a> and, once you have approved it, in <a href="/agents/codex/">Codex</a>.</p>
       </div>
     </section>

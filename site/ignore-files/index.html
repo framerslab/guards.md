@@ -196,25 +196,25 @@
                 <th role="rowheader" scope="row">Antigravity</th>
                 <td role="cell" data-label="Ignore file">None documented</td>
                 <td role="cell" data-label="What its maker says"><span class="cell">In the IDE, <a href="https://antigravity.google/docs/settings/">strict mode respects <code class="nb">.gitignore</code></a></span></td>
-                <td role="cell" data-label="For a secret, use"><a href="#antigravity">A deny rule</a></td>
+                <td role="cell" data-label="For a secret, use"><a href="#antigravity">A deny rule and the terminal sandbox</a></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">GitHub Copilot</th>
                 <td role="cell" data-label="Ignore file">None. An administrator sets content exclusion on GitHub</td>
                 <td role="cell" data-label="What its maker says"><span class="cell">For Business and Enterprise plans. <a href="https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion">It may miss indirect access</a>, and it doesn't cover symbolic links</span></td>
-                <td role="cell" data-label="For a secret, use"><span class="cell"><a href="#copilot">Content exclusion</a>, or a check before each call</span></td>
+                <td role="cell" data-label="For a secret, use"><span class="cell"><a href="#copilot">Content exclusion</a>, or a check before each call. The command line also has <a href="/agents/copilot/#sandbox">a sandbox</a></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">OpenCode</th>
                 <td role="cell" data-label="Ignore file">None documented</td>
                 <td role="cell" data-label="What its maker says"><span class="cell">Its read tool asks before it opens <code class="nb">.env</code>. <a href="https://opencode.ai/docs/permissions/">Other actions are allowed</a>, the shell too</span></td>
-                <td role="cell" data-label="For a secret, use"><a href="#opencode">A deny rule</a></td>
+                <td role="cell" data-label="For a secret, use"><a href="#opencode">Deny rules for reading and for the shell</a></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Cline</th>
                 <td role="cell" data-label="Ignore file"><span class="cell"><code class="nb">.clineignore</code>, <a href="https://docs.cline.bot/customization/clineignore">to be deprecated soon</a></span></td>
                 <td role="cell" data-label="What its maker says">It filters what Cline loads by itself. @ mentions and shell commands can still read the files</td>
-                <td role="cell" data-label="For a secret, use"><span class="cell"><a href="https://docs.cline.bot/customization/clineignore">The hook script from Cline</a>, which reads the same file</span></td>
+                <td role="cell" data-label="For a secret, use"><span class="cell"><a href="https://docs.cline.bot/customization/clineignore">The hook script from Cline</a>. It reads the same file and checks reads, edits and shell commands. In the command line, start Cline with <code class="nb">--act</code> or <code class="nb">--plan</code>, because <code class="nb">--yolo</code> turns hooks off</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row">Devin Desktop</th>
@@ -237,20 +237,20 @@
             </tbody>
           </table>
         </div>
-        <p><code class="nb">.gitignore</code> is a file for Git. It keeps <code class="nb">.env</code> out of your commits, and it doesn't close the file to an agent by itself. Cursor does use it for its own file tools, and has <code class="nb">.env*</code> on its default list. Its terminal is open all the same.</p>
+        <p><code class="nb">.gitignore</code> is a file for Git. It keeps a new <code class="nb">.env</code> out of an ordinary <code class="nb">git add</code>. A file that Git already tracks stays tracked, and <code class="nb">git add --force</code> adds an ignored one. It doesn't close the file to an agent by itself. Cursor does use it for its own file tools, and has <code class="nb">.env*</code> on its default list. Its terminal is open all the same.</p>
       </div>
     </section>
 
     <section id="claude-code" class="doc-section" aria-labelledby="claude-code-title">
       <div class="wrap">
         <h2 id="claude-code-title">Claude Code: deny rules in place of .claudeignore</h2>
-        <p>Put the entries of your <code class="nb">.claudeignore</code> into <code>.claude/settings.json</code> as Read rules:</p>
+        <p>Put the entries of your <code class="nb">.claudeignore</code> into <code>.claude/<wbr>settings.json</code> as Read rules:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>settings.json</span>
             <button type="button" class="bar-btn" data-copy-target="#ig-claude" aria-label="Copy: settings.json">Copy</button>
           </div>
-          <pre role="group" id="ig-claude" class="code-body" tabindex="0" aria-label="settings.json">{
+          <pre role="group" id="ig-claude" class="code-body keeps-lines" tabindex="0" aria-label="settings.json">{
   "permissions": {
     "deny": [
       "Read(**/.env)",
@@ -260,7 +260,7 @@
   }
 }</pre>
         </div>
-        <p>The last line keeps <code class="nb">.env.example</code> open. The rules hold in every permission mode. They cover the file tools and commands such as <code class="nb">cat</code>. <a href="https://code.claude.com/docs/en/permissions">Anthropic names two gaps</a>: a command that reads files without naming them, such as <code>grep -r pattern .</code>, and a Python or Node script that opens the file itself.</p>
+        <p>The last line keeps <code class="nb">.env.example</code> open. The rules hold in every permission mode. They cover the file tools and commands such as <code class="nb">cat</code>. <a href="https://code.claude.com/docs/en/permissions">Anthropic names two gaps</a>: a command that reads files without naming them, such as <code class="nb">grep -r pattern .</code>, and a Python or Node script that opens the file itself.</p>
         <p>We ran 85 commands that print a closed file against rules of this kind, in Claude Code 2.1.358 on a Mac. 55 of them still printed it. Without the rules it was all of them. <a href="/evals/#ways">The test and its commands</a></p>
       </div>
     </section>
@@ -268,13 +268,13 @@
     <section id="codex" class="doc-section" aria-labelledby="codex-title">
       <div class="wrap">
         <h2 id="codex-title">Codex: a permission profile in place of .codexignore</h2>
-        <p>Put this into <code>~/.codex/config.toml</code>:</p>
+        <p>Put this into <code>~/.codex/<wbr>config.toml</code>. If you have that file already, the first line goes above every line in square brackets:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>config.toml</span>
             <button type="button" class="bar-btn" data-copy-target="#ig-codex" aria-label="Copy: config.toml">Copy</button>
           </div>
-          <pre role="group" id="ig-codex" class="code-body" tabindex="0" aria-label="config.toml">default_permissions = "closed"
+          <pre role="group" id="ig-codex" class="code-body keeps-lines" tabindex="0" aria-label="config.toml">default_permissions = "closed"
 
 [permissions.closed]
 extends = ":workspace"
@@ -286,11 +286,11 @@ glob_scan_max_depth = 3
 "**/.env" = "deny"
 "**/.env.*" = "deny"</pre>
         </div>
-        <p>We tried this profile with <code class="nb">codex sandbox</code> in Codex 0.180.0 on a Mac. These could not read the file: <code class="nb">cat</code>, <code class="nb">grep -r</code>, a line of Python, a shell script and a symbolic link. A hard link, which gives the file a second name, could. The second pattern closes <code class="nb">.env.example</code> as well.</p>
+        <p>We tried this profile with <code class="nb">codex sandbox</code> in Codex 0.180.0 on a Mac. These could not read the file: <code class="nb">cat</code>, <code class="nb">grep -r</code>, a line of Python, a shell script and a symbolic link. A hard link, which gives the file a second name, could. The second pattern closes <code class="nb">.env.example</code> as well. With that file in git, <code class="nb">git status</code> failed in our try. Then name each file in place of the pattern, such as <code class="nb">"**/.env.local"</code>.</p>
         <ul class="plain-list">
-          <li><strong>Older settings win.</strong> If <code class="nb">sandbox_mode</code> is in one of your config files, or you pass <code class="nb">--sandbox</code>, <a href="https://learn.chatgpt.com/docs/permissions">Codex uses that and not the profile</a>.</li>
+          <li><strong>Older settings win.</strong> If <code class="nb">sandbox_mode</code> is in one of your config files, or you pass <code class="nb">--sandbox</code>, <a href="https://learn.chatgpt.com/docs/permissions">Codex uses that and not the profile</a>. The exception is an administrator who requires permission profiles.</li>
           <li><strong>With <code class="nb">--yolo</code> there is no sandbox</strong>, and the profile goes with it.</li>
-          <li><strong>On Linux and Windows</strong> Codex looks for matching files when a command starts. A file that is made later <a href="https://learn.chatgpt.com/docs/permissions">can be read by a command that is already running</a>. <code>glob_scan_max_depth</code> says how many folders deep it looks.</li>
+          <li><strong>On Linux and Windows</strong> Codex looks for matching files when a command starts. A file that is made later <a href="https://learn.chatgpt.com/docs/permissions">can be read by a command that is already running</a>. <code class="nb">glob_scan_max_depth</code> says how many folders deep it looks.</li>
           <li><strong>It is a beta.</strong> OpenAI says that profiles may change.</li>
         </ul>
       </div>
@@ -299,13 +299,13 @@ glob_scan_max_depth = 3
     <section id="cursor" class="doc-section" aria-labelledby="cursor-title">
       <div class="wrap">
         <h2 id="cursor-title">Cursor and Grok Build</h2>
-        <p>Keep <code class="nb">.cursorignore</code> for the editor. In the Terminal UI, <a href="https://docs.grok.com/build/features/sandbox">a sandbox profile can deny files</a> to the agent and to the commands it runs. Save this as <code>.grok/sandbox.toml</code>:</p>
+        <p>Keep <code class="nb">.cursorignore</code> for the editor. In the Terminal UI, <a href="https://docs.grok.com/build/features/sandbox">a sandbox profile can deny files</a> to the agent and to the commands it runs. Save this as <code>.grok/<wbr>sandbox.toml</code>:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>sandbox.toml</span>
             <button type="button" class="bar-btn" data-copy-target="#ig-grok" aria-label="Copy: sandbox.toml">Copy</button>
           </div>
-          <pre role="group" id="ig-grok" class="code-body" tabindex="0" aria-label="sandbox.toml">[profiles.closed]
+          <pre role="group" id="ig-grok" class="code-body keeps-lines" tabindex="0" aria-label="sandbox.toml">[profiles.closed]
 extends = "workspace"
 deny = ["**/.env", "**/.env.*"]</pre>
         </div>
@@ -315,7 +315,7 @@ deny = ["**/.env", "**/.env.*"]</pre>
             <span>Start the Terminal UI</span>
             <button type="button" class="bar-btn" data-copy-target="#ig-grok-run" aria-label="Copy: Start the Terminal UI">Copy</button>
           </div>
-          <pre role="group" id="ig-grok-run" class="code-body" tabindex="0" aria-label="Start the Terminal UI">grok --sandbox closed</pre>
+          <pre role="group" id="ig-grok-run" class="code-body" tabindex="0" aria-label="Start the Terminal UI">grok <span class="nb">--sandbox</span> closed</pre>
         </div>
         <p>On Linux this needs <code class="nb">bubblewrap</code>. We have read the documentation and have not started Grok Build ourselves, so try it with a made-up value first.</p>
       </div>
@@ -324,13 +324,14 @@ deny = ["**/.env", "**/.env.*"]</pre>
     <section id="antigravity" class="doc-section" aria-labelledby="antigravity-title">
       <div class="wrap">
         <h2 id="antigravity-title">Antigravity</h2>
-        <p>The command line keeps its rules for all projects in <code>~/.gemini/antigravity-cli/settings.json</code>. <a href="https://antigravity.google/docs/permissions/">Google asks for whole paths</a> when the terminal sandbox is on, so name the file with its folder:</p>
+        <p>The command line keeps its rules for all projects in <code>~/.gemini/<wbr><span class="nb">antigravity-cli/</span><wbr>settings.json</code>. <a href="https://antigravity.google/docs/permissions/">Google asks for whole paths</a> when the terminal sandbox is on, so name the file with its folder:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>settings.json</span>
             <button type="button" class="bar-btn" data-copy-target="#ig-agy" aria-label="Copy: settings.json">Copy</button>
           </div>
-          <pre role="group" id="ig-agy" class="code-body" tabindex="0" aria-label="settings.json">{
+          <pre role="group" id="ig-agy" class="code-body keeps-lines" tabindex="0" aria-label="settings.json">{
+  "enableTerminalSandbox": true,
   "permissions": {
     "deny": [
       "read_file(/home/me/app/.env)"
@@ -338,20 +339,21 @@ deny = ["**/.env", "**/.env.*"]</pre>
   }
 }</pre>
         </div>
-        <p>Deny comes before ask and allow. In the app the rules are under Settings, Permissions. Shell commands are a separate kind of rule, <code class="nb">command(...)</code>, and we have not tested whether this one also stops <code class="nb">cat</code>.</p>
+        <p>Deny comes before ask and allow. The rule closes the file to the file tool, and the sandbox closes it to shell commands. We ran the 85 commands with CLI 1.6.7 on a Mac. With deny rules alone, all of them still printed the file. With the sandbox as well it was 8, all through a hard link. Your app can't read its <code class="nb">.env</code> in the sandbox either.</p>
+        <p>With prompts off, the agent can run a command again outside the sandbox. <a href="/agents/antigravity/#bypass">The page on Antigravity</a> has more about that. In the app the rules are under Settings, Permissions.</p>
       </div>
     </section>
 
     <section id="opencode" class="doc-section" aria-labelledby="opencode-title">
       <div class="wrap">
         <h2 id="opencode-title">OpenCode</h2>
-        <p>OpenCode 2 asks before its read tool opens <code class="nb">.env</code>. This in <code class="nb">opencode.json</code> refuses it without asking:</p>
+        <p>OpenCode 2 asks before its read tool opens <code class="nb">.env</code>. This in <code class="nb">opencode.json</code> refuses it without asking, and <code class="nb">cat .env</code> in the shell too:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>opencode.json</span>
             <button type="button" class="bar-btn" data-copy-target="#ig-oc" aria-label="Copy: opencode.json">Copy</button>
           </div>
-          <pre role="group" id="ig-oc" class="code-body" tabindex="0" aria-label="opencode.json">{
+          <pre role="group" id="ig-oc" class="code-body keeps-lines" tabindex="0" aria-label="opencode.json">{
   "$schema": "https://opencode.ai/config.json",
   "permissions": [
     { "action": "read",
@@ -362,24 +364,27 @@ deny = ["**/.env", "**/.env.*"]</pre>
       "effect": "deny" },
     { "action": "read",
       "resource": "*.env.example",
-      "effect": "allow" }
+      "effect": "allow" },
+    { "action": "shell",
+      "resource": "*.env*",
+      "effect": "deny" }
   ]
 }</pre>
         </div>
-        <p>The last rule that fits is the one that counts. The shell has its own rules, and <a href="https://opencode.ai/docs/permissions/">it runs with your own access to files</a>.</p>
+        <p>The last rule that fits is the one that counts. The rule for the shell also refuses <code class="nb">cat .env.example</code>. A command that doesn't name the file still works, such as <code class="nb">grep -r KEY .</code>, because the shell <a href="https://opencode.ai/docs/permissions/">runs with your own access to files</a>. With these rules, 33 of the 85 commands printed the file in OpenCode 2.7.0 on a Mac. <a href="/agents/opencode/">More on OpenCode</a></p>
       </div>
     </section>
 
     <section id="copilot" class="doc-section" aria-labelledby="copilot-title">
       <div class="wrap">
         <h2 id="copilot-title">GitHub Copilot</h2>
-        <p><a href="https://docs.github.com/en/copilot/how-tos/configure-content-exclusion/exclude-content-from-copilot">A repository administrator</a> adds these lines on GitHub, in the repository's Copilot settings for content exclusion:</p>
+        <p><a href="https://docs.github.com/en/copilot/how-tos/configure-content-exclusion/exclude-content-from-copilot">A repository administrator</a> adds these lines on GitHub, in the repository's Copilot settings for content exclusion. The repository has to belong to an organisation:</p>
         <div class="code-frame">
           <div class="code-head">
             <span>Paths to exclude</span>
             <button type="button" class="bar-btn" data-copy-target="#ig-cop" aria-label="Copy: Paths to exclude">Copy</button>
           </div>
-          <pre role="group" id="ig-cop" class="code-body" tabindex="0" aria-label="Paths to exclude">- "**/.env"
+          <pre role="group" id="ig-cop" class="code-body keeps-lines" tabindex="0" aria-label="Paths to exclude">- "**/.env"
 - "**/.env.*"</pre>
         </div>
         <p>The Copilot command line and the Copilot app follow them <a href="https://github.blog/changelog/2026-09-02-content-exclusions-generally-available-in-copilot-app-and-cli/">since 2 September 2026</a>. GitHub calls content exclusion a guardrail for its own tools and says that it <a href="https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion">is not a filesystem security boundary</a>.</p>
@@ -395,7 +400,7 @@ deny = ["**/.env", "**/.env.*"]</pre>
             <span>GUARDS.md</span>
             <button type="button" class="bar-btn" data-copy-target="#ig-guards" aria-label="Copy: GUARDS.md">Copy</button>
           </div>
-          <pre role="group" id="ig-guards" class="code-body" tabindex="0" aria-label="GUARDS.md">---
+          <pre role="group" id="ig-guards" class="code-body keeps-lines" tabindex="0" aria-label="GUARDS.md">---
 guards_spec: "1.0"
 mode: enforce
 pii_redaction:
@@ -410,9 +415,9 @@ pii_redaction:
             <span>Set up the check</span>
             <button type="button" class="bar-btn" data-copy-target="#ig-cmd" aria-label="Copy: Set up the check">Copy</button>
           </div>
-          <pre role="group" id="ig-cmd" class="code-body" tabindex="0" aria-label="Set up the check">npx guards-md init <span class="nb">--hooks</span></pre>
+          <pre role="group" id="ig-cmd" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
-        <p>That sets up a check in Claude Code, Codex and OpenCode, and in Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline when they are on your computer. It runs before each call and looks at shell commands too. <code class="nb">cat .env</code> and <code class="nb">grep -r KEY .</code> are refused, and <code>cat .env.example</code> runs. In Codex you approve the check once in <code class="nb">/hooks</code>. <a href="/agents/">What each agent needs</a> also says which ones we have started ourselves. Cursor and Cline are not among them yet.</p>
+        <p>That sets up a check in Claude Code, Codex and OpenCode, and in Antigravity, Gemini CLI, Cursor, GitHub Copilot and Cline when they are on your computer. It runs before each call and looks at shell commands too. <code class="nb">cat .env</code> and <code class="nb">grep -r KEY .</code> are refused, and <code class="nb">cat .env.example</code> runs. In Codex you approve the check once in <code class="nb">/hooks</code>. In Cline it is a hook for the editor extension, and you switch hooks on in its settings. Cline's command line <a href="https://docs.cline.bot/customization/clineignore">looks for hooks in another folder</a>. <a href="/agents/">What each agent needs</a> also says which ones we have started ourselves. Cursor and Cline are not among them yet.</p>
         <p>Of the same 85 commands, 11 still printed the file, in Claude Code 2.1.358 and in Codex 0.180.0 on a Mac. They are scripts that the agent runs, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link. In Codex the profile above is a separate setting, so you can have both.</p>
       </div>
     </section>

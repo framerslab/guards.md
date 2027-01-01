@@ -239,7 +239,7 @@
             <span>~/.copilot/settings.json</span>
             <button type="button" class="bar-btn" data-copy-target="#cop-settings" aria-label="Copy: ~/.copilot/settings.json">Copy</button>
           </div>
-          <pre role="group" id="cop-settings" class="code-body" tabindex="0" aria-label="~/.copilot/settings.json">{
+          <pre role="group" id="cop-settings" class="code-body keeps-lines" tabindex="0" aria-label="~/.copilot/settings.json">{
   "sandbox": {
     "enabled": true,
     "allowBypass": false,
@@ -273,7 +273,7 @@
             <span>Set up the check</span>
             <button type="button" class="bar-btn" data-copy-target="#cop-init" aria-label="Copy: Set up the check">Copy</button>
           </div>
-          <pre role="group" id="cop-init" class="code-body" tabindex="0" aria-label="Set up the check">npx guards-md init <span class="nb">--hooks</span></pre>
+          <pre role="group" id="cop-init" class="code-body" tabindex="0" aria-label="Set up the check">npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></pre>
         </div>
         <p>If it doesn't name GitHub Copilot among the agents it has set up, add it:</p>
         <div class="code-frame">
@@ -281,9 +281,10 @@
             <span>Add GitHub Copilot</span>
             <button type="button" class="bar-btn" data-copy-target="#cop-add" aria-label="Copy: Add GitHub Copilot">Copy</button>
           </div>
-          <pre role="group" id="cop-add" class="code-body" tabindex="0" aria-label="Add GitHub Copilot">npx guards-md install-hooks <span class="nb">--agent copilot</span></pre>
+          <pre role="group" id="cop-add" class="code-body" tabindex="0" aria-label="Add GitHub Copilot">npx <span class="nb">guards-md</span> <span class="nb">install-hooks</span> <span class="nb">--agent copilot</span></pre>
         </div>
         <p><strong>Trust the folder</strong> when Copilot asks. In a folder that isn't trusted it prints a warning, skips the check, and <code>.env</code> can be read. For a script, <code class="nb">--trust-folder</code> trusts the folder for one run with <code class="nb">-p</code>.</p>
+        <p>If the check fails with an error, Copilot refuses the call. If a check takes longer than its limit, 30 seconds here, Copilot <a href="https://docs.github.com/en/copilot/reference/hooks-reference#exit-codes-for-command-hooks">warns you and goes on without it</a>. Ours gives its answer within ten seconds, and refuses what it can't judge by then.</p>
         <p>We start it every week on Linux, macOS and Windows with <code class="nb">--yolo</code>, and <code>.env</code> is refused by shell command and by file tool. <a href="/evals/#agents">The results</a></p>
       </div>
     </section>
@@ -296,7 +297,7 @@
             <span>Start Copilot with a rule</span>
             <button type="button" class="bar-btn" data-copy-target="#cop-rule" aria-label="Copy: Start Copilot with a rule">Copy</button>
           </div>
-          <pre role="group" id="cop-rule" class="code-body" tabindex="0" aria-label="Start Copilot with a rule">copilot --deny-tool='read(.env)'</pre>
+          <pre role="group" id="cop-rule" class="code-body" tabindex="0" aria-label="Start Copilot with a rule">copilot <span class="nb">--deny-tool='read(.env)'</span></pre>
         </div>
         <p><a href="https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/configure-copilot-cli">A rule like this</a> also wins over <code class="nb">--yolo</code>. It matches <code>.env</code> in every folder, but only for the file tool. <code class="nb">cat .env</code> printed the file in our run, so this rule alone is not enough.</p>
       </div>
@@ -311,13 +312,13 @@
             <span>Repositories and paths to exclude</span>
             <button type="button" class="bar-btn" data-copy-target="#cop-ex" aria-label="Copy: Repositories and paths to exclude">Copy</button>
           </div>
-          <pre role="group" id="cop-ex" class="code-body" tabindex="0" aria-label="Repositories and paths to exclude">"*":
+          <pre role="group" id="cop-ex" class="code-body keeps-lines" tabindex="0" aria-label="Repositories and paths to exclude">"*":
   - "**/.env"</pre>
         </div>
         <ul class="plain-list">
           <li>It counts in Copilot CLI and the Copilot app <a href="https://github.blog/changelog/2026-09-02-content-exclusions-generally-available-in-copilot-app-and-cli/">since 2 September 2026</a>, and in VS Code, Visual Studio and JetBrains too.</li>
           <li>GitHub says it <a href="https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/content-exclusion">checks the file paths it can identify in commands</a> and might miss indirect access. Symbolic links are not covered.</li>
-          <li>A repository of your own, outside an organisation, can't have it.</li>
+          <li>A personal repository <a href="https://docs.github.com/en/copilot/how-tos/configure-content-exclusion/exclude-content-from-copilot">has no exclusion settings of its own</a>.</li>
         </ul>
       </div>
     </section>

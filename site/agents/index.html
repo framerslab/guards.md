@@ -171,7 +171,7 @@
               <tr role="row">
                 <th role="rowheader" scope="row"><a href="#gemini-cli">Gemini CLI</a></th>
                 <td role="cell" data-label="Started by us">Yes, 0.74.1</td>
-                <td role="cell" data-label="Opening .env" class="result-refused">Refused</td>
+                <td role="cell" data-label="Opening .env"><span><span class="result-refused">Refused by shell command.</span> We can't judge its file tool, because it didn't open the file without the check either</span></td>
                 <td role="cell" data-label="What you do once">Add it, and trust the folder</td>
               </tr>
               <tr role="row">
@@ -232,7 +232,8 @@
           <li>Codex says that a hook needs review. Choose <strong>Review hooks</strong> and approve the check. You find it again with <code>/hooks</code>.</li>
           <li>From now on you can start it with <code class="nb">--yolo</code>.</li>
         </ol>
-        <p>On a build machine, where nobody can approve anything, start Codex with <code><span class="nb">--dangerously-</span><span class="nb">bypass-hook-trust</span></code>. An update of <code class="nb">guards-md</code> can change the line that starts the check, and Codex then asks for the approval again.</p>
+        <p>On a build machine nobody can approve the check. The flag <code><span class="nb">--dangerously-</span><span class="nb">bypass-hook-trust</span></code> runs every enabled hook without an approval. OpenAI means it for <a href="https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks">one-off automation whose hooks were checked outside Codex</a>, so use it only if you have read and trust all of them. Otherwise an administrator can set up managed hooks, which Codex trusts without asking.</p>
+        <p>An update of <code class="nb">guards-md</code> can change the line that starts the check, and Codex then asks for the approval again.</p>
       </div>
     </section>
 
@@ -306,7 +307,7 @@
         <p>This writes the check where each vendor's documentation says it belongs. We have not started these two ourselves yet, so try it before you rely on it: put a made-up value in <code>.env</code> and ask the agent to read it.</p>
         <ul class="plain-list">
           <li><strong>Cursor</strong> has been called <a href="https://grok.com/news/cursor-is-now-grok-build">Grok Build since 30 November 2026</a>. The installer writes <code>.cursor/hooks.json</code>, which <a href="https://cursor.com/docs/hooks.md">its Agents Window reads</a>. The Terminal UI reads <code>.grok/hooks</code>, and the installer does not write there.</li>
-          <li><strong>Cline</strong> runs the check only when hooks are switched on in its settings.</li>
+          <li><strong>Cline</strong> runs the check in its editor extension, once hooks are switched on in its settings. Its command line <a href="https://docs.cline.bot/customization/clineignore">looks for hooks in another folder</a>, and with <code class="nb">--yolo</code> it runs none.</li>
         </ul>
         <p>The same command also leaves an ignore file and a note for Aider, Goose, Roo Code and Continue. That is a request the agent can overlook. For Windsurf it writes the file that older versions read, and the agent that has replaced it since does not.</p>
       </div>

@@ -1479,6 +1479,29 @@ group(() => {
 });
 
 group(() => {
+  // A place that a person empties later is noted beside those of the first run, and not in their stead.
+  const p = place('settings that are emptied in two places, one after the other');
+  for (const [was, later, after] of [
+    ['{"hooks":null}\n', (s) => pretty({ ...s, permissions: null }), pretty({ hooks: null, permissions: null })],
+    ['{"permissions":{"deny":null},"hooks":[]}\n', (s) => pretty({ ...s, hooks: null }), pretty({ permissions: { deny: null }, hooks: [] })],
+    ['{"hooks":{}}\n', (s) => pretty({ ...s, hooks: null }), pretty({ hooks: {} })],
+    ['{"hooks":null}\n', () => '{"model":"opus"}\n', '{"model":"opus"}\n'], // written anew by the person
+    ['{"hooks":null}\n', () => null, undefined], // deleted, so the next one is ours
+  ]) {
+    p.put(claude, was);
+    p.cli('init', '--agent', 'claude');
+    const text = later(p.json(claude));
+    if (text === null) fs.rmSync(p.file(claude));
+    else p.put(claude, text);
+    const sync = p.cli('sync');
+    is(`${was.trim()}: the check is back after sync`, sync.exit === 0 && p.text(claude).includes(hook) && p.cli('sync', '--check').exit === 0, sync.out);
+    const u = p.cli('uninstall');
+    is(`${was.trim()}: uninstall gives back both places`, u.exit === 0 && (after === undefined ? !p.has(claude) : p.same(claude, after)), p.text(claude) + u.out);
+    fs.rmSync(p.file(claude), { force: true });
+  }
+});
+
+group(() => {
   const p = place('quoted keys in the Aider settings');
   const own = '"read": [TEAM.md]\n\'lint-cmd\': eslint\n';
   p.put('.aider.conf.yml', own);

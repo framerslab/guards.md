@@ -9108,8 +9108,17 @@ function planSettings(ctx, agent, change, made = {}) {
   const were = emptyParts(opened.value);
   const filled = opened.text !== null && !opened.root ? [''] : were.filter((p) => !emptyParts(wanted).includes(p));
   const rel = AGENT_FILES[agent][0];
-  const shapes = shapesIn(opened, wanted, filled);
-  return { writes: [[file, settingsText(opened, wanted)]], settings: wanted, wereEmpty: filled.length > 0 ? { [rel]: filled } : {}, asWritten: Object.keys(shapes).length > 0 ? { [rel]: shapes } : {} };
+  // What an earlier run noted of a place stays, since that is how the person had it, until the place itself is taken out of the file.
+  const stands = (name) => Boolean(opened.root && partAt(opened.root, name));
+  const had = (ctx.note.wereEmpty[rel] || []).filter(stands);
+  const written = Object.entries(ctx.note.asWritten[rel] || {}).filter(([name]) => stands(name));
+  const shapes = Object.entries(shapesIn(opened, wanted, filled)).filter(([name]) => !had.includes(name));
+  return {
+    writes: [[file, settingsText(opened, wanted)]],
+    settings: wanted,
+    wereEmpty: { [rel]: [...new Set([...had, ...filled])] },
+    asWritten: { [rel]: Object.fromEntries([...shapes, ...written]) },
+  };
 }
 
 // How the empty places that we fill were written, where that was not the plain {} or [] that stays when our part goes: null, { }, a blank file.
@@ -9847,8 +9856,10 @@ function applyHooksInstallation(args, opts = {}) {
       for (const [file, text, mode] of writes) put(file, text, mode);
       for (const plan of plans) {
         Object.assign(next, plan.note);
-        Object.assign(next.wereEmpty, plan.wereEmpty);
-        Object.assign(next.asWritten, plan.asWritten);
+        for (const key of ['wereEmpty', 'asWritten']) for (const [rel, found] of Object.entries(plan[key] || {})) {
+          if (Object.keys(found).length > 0) next[key][rel] = found;
+          else delete next[key][rel];
+        }
         byHand.push(...(plan.byHand || []));
         gone.push(...(plan.gone || []));
         const part = plan.settings && callsNotAsked(agent, plan.settings, (h) => whoseHook(h, agent, dir, ctx.below), AGENT_FILES[agent][0]);

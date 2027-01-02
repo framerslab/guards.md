@@ -6204,6 +6204,8 @@ function followCommand(written, to, handed, run, { level = 0, depth = 0, vars = 
   if (words.length === 0) return;
   if (level > ACTION_STARTS_MAX) throw { tooMuch: 'commands that start one another' };
   if (run.found.length >= 5000) throw { tooMuch: 'too many commands in one call' };
+  // $DRY npm publish: in a normal run the variable in front is empty.
+  if (words.length > 1 && !words[0].quoted && /^\uE001\d+\uE002$/.test(words[0].text)) followCommand(words.slice(1), to, handed, run, { level: level + 1, depth, vars, dir, via, isAway, from, fed });
   const program = actionProgram(words[0]);
   const it = {
     program,

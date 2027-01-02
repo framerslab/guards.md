@@ -6,6 +6,8 @@
 
 **A repository inside the project is asked itself.** `cd tool && git reset --hard` was judged by the changes of the repository around `tool`. It is judged by those in `tool` now.
 
+**A variable in front of a command doesn't hide it.** `$DRY npm publish` went through in 1.6.2, and ran when `$DRY` was empty.
+
 ## 1.6.2, 1 January 2027
 
 **Ordinary work goes through again.** With `delete_files` in the file, 1.6.0 and 1.6.1 stopped commands that lose nothing: `find . -name "*.log" -exec rm {} \;`, a loop with `rm -r "$d"` over `dist` and `build`, `rm -rf "$ROOT/dist"` in a build script, a script that removes its own temporary folder, `rm -f .git/index.lock`, `rm -rf notes.txt`, `git clean -X`, and `git clean -fd -e notes` where only `notes` would be lost. `bash -n release.sh` only reads the script, and goes through too. So does `gh pr edit`. And `psql -c "COPY (SELECT * FROM users) TO STDOUT"` was stopped in every version until now, with or without rules for actions.

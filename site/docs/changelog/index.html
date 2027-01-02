@@ -161,6 +161,7 @@
         <li><a href="/faq/">Questions and answers</a></li>
         <li><a href="/docs/changelog/" aria-current="page">Changelog</a>
           <ul class="docs-here" aria-label="On this page">
+            <li><a href="#v1-6-3">1.6.3, not released yet</a></li>
             <li><a href="#v1-6-2">1.6.2, 1 January 2027</a></li>
             <li><a href="#v1-6-1">1.6.1, 1 January 2027</a></li>
             <li><a href="#v1-6-0">1.6.0, 1 January 2027</a></li>
@@ -191,6 +192,14 @@
       </div>
     </section>
 
+    <section id="v1-6-3" class="doc-section" aria-labelledby="v1-6-3-title">
+      <div class="wrap">
+        <h2 id="v1-6-3-title">1.6.3, not released yet</h2>
+        <p><strong><code class="nb">delete_files</code> covers files that git ignores.</strong> A local database, uploads or notes that <code class="nb">.gitignore</code> names were open to <code class="nb">rm</code> until now, although nothing brings them back. They are asked about, by their own name too. What a build, an installer, a test or an editor makes again goes through as before: <code class="nb">node_modules</code>, <code class="nb">vendor</code>, <code class="nb">.terraform</code>, caches, logs and the like.</p>
+        <p><strong>A repository inside the project is asked itself.</strong> <code>cd tool &amp;&amp; git reset <span class="nb">--hard</span></code> was judged by the changes of the repository around <code class="nb">tool</code>. It is judged by those in <code class="nb">tool</code> now.</p>
+      </div>
+    </section>
+
     <section id="v1-6-2" class="doc-section" aria-labelledby="v1-6-2-title">
       <div class="wrap">
         <h2 id="v1-6-2-title">1.6.2, 1 January 2027</h2>
@@ -205,7 +214,7 @@
           <li><strong>GitLab and Gitea:</strong> <code class="nb">glab mr rebase</code>, <code class="nb">tea pr merge</code>, and the web addresses of GitLab for merges, commits, issues and comments.</li>
         </ul>
         <p><strong><code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span> <span class="nb">--actions</span></code></strong> writes a file with six rules that ask first: <code class="nb">publish_package</code>, <code class="nb">push_code</code>, <code class="nb">deploy</code>, <code class="nb">delete_data</code>, <code class="nb">delete_files</code> and <code class="nb">spend_money</code>. <code>npx <span class="nb">guards-md</span> doctor</code> says which rules your file has, and in which of your agents a question becomes a refusal. <code>npx <span class="nb">guards-md</span> check</code> names them too.</p>
-        <p><strong>A list of 5,690 calls is a test of the repository.</strong> Each stands there with the answer it has to get, and more than half of them have to go through. 1.6.1 answered 126 of them wrongly. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/action-calls.json"><code>scripts/<wbr><span class="nb">action-calls.</span><wbr>json</code></a></p>
+        <p><strong>A list of 5,712 calls is a test of the repository.</strong> Each stands there with the answer it has to get, and more than half of them have to go through. 1.6.1 answered 126 of them wrongly. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/action-calls.json"><code>scripts/<wbr><span class="nb">action-calls.</span><wbr>json</code></a></p>
         <p><a href="/docs/actions/">docs/actions.md</a> says for every name what counts, and what the check still doesn't see.</p>
       </div>
     </section>

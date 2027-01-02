@@ -5566,7 +5566,7 @@ function runHookRuntime(deps) {
         }
       };
 
-      // A POSIX shell opens the file of a redirect under the very name that stands there, and so do cat, touch and mv with theirs: 'icon.key@2x.png'
+      // A POSIX shell opens the file of a redirect under the very name that stands there, and so do cat, touch and mv with theirs: 'icon.key' at double size
       // is one file and no part of it another. Not where the line sets IFS, which cuts $F at characters of its own, nor in PowerShell, whose own
       // commands take a,b for two names; and on Windows more than a name can stand behind a colon.
       let plainShell; // asked once, when all the line's assignments have been read
@@ -8460,19 +8460,22 @@ function runHookRuntime(deps) {
   // What git can't bring back. In the project a new file that is deleted by its own name goes through; a changed one, a folder, a pattern and
   // everything outside the project is looked at.
   const AGAIN_RE = /(?:^|[\\/])(?:node_modules|dist|build|out|target|coverage|\.next|\.nuxt|\.output|\.svelte-kit|\.turbo|\.cache|\.parcel-cache|\.vite|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.tox|\.gradle|\.?venv|tmp|temp|\.DS_Store)(?:[\\/]|$)|\.(?:log|pyc|pyo|tsbuildinfo)$/i;
+  // Of the files that git ignores, these are made again too, by a build, an installer, a test or an editor. Everything else there is somebody's: a local
+  // database, uploads, notes.
+  const MADE_RE = /(?:^|[\\/])(?:bin|obj|vendor|pods|carthage|deriveddata|testresults|test-results|playwright-report|storybook-static|bower_components|logs?|caches?|\.?tmp|htmlcov|wheels|cmakefiles|cmake-build-[^\\/]*|cdk\.out|\.(?:angular|astro|aws-sam|build|contentlayer|dart_tool|docusaurus|eggs|expo|hypothesis|ipynb_checkpoints|kotlin|netlify|nox|nyc_output|pnpm-store|pub-cache|sass-cache|serverless|sst|terraform|vercel|webpack|wrangler|yarn))(?:[\\/]|$)|\.(?:egg-info|o|a|so|dylib|dll|exe|obj|class|pdb|map|tmp|temp|swp|swo|bak|pid|lock|cache|eslintcache|stylelintcache)[\\/]?$|(?:^|[\\/])(?:\.coverage|thumbs\.db|next-env\.d\.ts)$/i;
   const homeFolder = process.env.HOME || process.env.USERPROFILE || '';
   const tempFolders = [process.env.TMPDIR, process.env.TEMP, process.env.TMP, ...(windows ? [] : ['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp', '/var/folders', '/private/var/folders', '/dev/shm'])].filter(Boolean).map((dir) => hPath.resolve(dir));
-  const gitAnswers = (args) => {
+  const gitAnswers = (args, top = repoRootReal) => {
     try {
-      return String(hExecFileSync('git', ['-C', repoRootReal, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000, maxBuffer: 1 << 26 }));
+      return String(hExecFileSync('git', ['-C', top, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000, maxBuffer: 1 << 26 }));
     } catch {
       return null;
     }
   };
   // The files of a place that git has no copy of: changed ones and untracked ones. null where there is no git.
-  const unsavedIn = (rel, { isIgnored = false, isTracked = true, isNew = true } = {}) => {
-    const said = gitAnswers(['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', ...(isIgnored ? ['--ignored=matching'] : []), '--', rel || '.']);
-    return said === null ? null : said.split('\0').filter((line) => line.length > 3 && !/^.D|^D /.test(line)).filter((line) => (line.startsWith('!!') ? isIgnored : line.startsWith('??') ? isNew : isTracked)).map((line) => line.slice(3)).filter((file) => !AGAIN_RE.test(file) && !/^\.guards\/(?:receipts\.jsonl|managed\.json|\.gitignore)$/.test(file));
+  const unsavedIn = (rel, { isIgnored = false, isTracked = true, isNew = true, top } = {}) => {
+    const said = gitAnswers(['status', '--porcelain=v1', '-z', '--no-renames', `--untracked-files=${isNew || isIgnored ? 'all' : 'no'}`, ...(isIgnored ? ['--ignored=matching'] : []), '--', rel || '.'], top);
+    return said === null ? null : said.split('\0').filter((line) => line.length > 3 && !/^.D|^D /.test(line)).filter((line) => (line.startsWith('!!') ? isIgnored : line.startsWith('??') ? isNew : isTracked)).filter((line) => !(line.startsWith('!!') && MADE_RE.test(line.slice(3)))).map((line) => line.slice(3)).filter((file) => !AGAIN_RE.test(file) && !/^\.guards\/(?:receipts\.jsonl|managed\.json|\.gitignore)$/.test(file));
   };
   const lostFiles = (files, what = 'git has no copy of') => (files === null ? 'there is no git here that could bring it back' : files.length > 0 ? `${what} ${files[0]}${files.length > 1 ? ` and ${files.length - 1} more` : ''}` : '');
   const CHANGES = 'changes are not committed in';
@@ -8492,9 +8495,12 @@ function runHookRuntime(deps) {
     if (/^\.git\/(?:.*\/)?[\w.-]+\.lock$/.test(rel)) return ''; // what a git that was stopped leaves behind
     if (/^\.git(?:\/|$)/.test(rel)) return 'that is where git keeps its copies';
     if (AGAIN_RE.test(rel)) return '';
-    if (!isWhole) return lostFiles(unsavedIn(rel, { isNew: false }) || [], CHANGES); // by its own name: a changed file counts, a new one goes
+    if (!isWhole) { // by its own name: a changed file counts and one that git ignores, a new one goes
+      const changed = lostFiles(unsavedIn(rel, { isNew: false }) || [], CHANGES);
+      return changed || lostFiles(unsavedIn(rel, { isNew: false, isTracked: false, isIgnored: true }) || []);
+    }
     if (rel === '' && names.length === 0 && !first && !checkFile) return 'that is the whole project';
-    const files = unsavedIn(rel);
+    const files = unsavedIn(rel, { isIgnored: true });
     const fits = (file) => (checkFile ? checkFile(rel ? file.slice(rel.length + 1) : file) : (names.length === 0 || (isFolderName ? file.split('/').slice(0, -1) : [file.split('/').pop()]).some((part) => names.some((name) => name.test(part))))) && (!first || nameTest(first).test(file.slice(rel ? rel.length + 1 : 0).split('/')[0]));
     return lostFiles(files && files.filter(fits));
   };
@@ -8615,17 +8621,20 @@ function runHookRuntime(deps) {
     }
     if (it.program !== 'git') return '';
     const home = values(flags, '-C').reduce((at, one) => hPath.resolve(at, one), dir);
-    if (!under(repoRootReal, resolveRealPathBestEffort(home))) return '';
-    const rels = (list) => (list.some((text) => !/^:[!^(]/.test(text)) ? list.filter((text) => !/^:[!^]/.test(text)) : ['.']).filter((text) => !isOpen(text)).map((text) => hPath.relative(repoRootReal, resolveRealPathBestEffort(hPath.resolve(/^:(?:\/|\(top\))/.test(text) ? repoRootReal : home, text.replace(/^:(?:\(top\)|\/)?/, '')))) || '.');
+    const at = resolveRealPathBestEffort(home);
+    if (!under(repoRootReal, at)) return '';
+    let top = at; // a repository inside the project has its own copies
+    while (!samePath(top, repoRootReal) && !hFs.existsSync(hPath.join(top, '.git')) && hPath.dirname(top) !== top) top = hPath.dirname(top);
+    const rels = (list) => (list.some((text) => !/^:[!^(]/.test(text)) ? list.filter((text) => !/^:[!^]/.test(text)) : ['.']).filter((text) => !isOpen(text)).map((text) => hPath.relative(top, resolveRealPathBestEffort(hPath.resolve(/^:(?:\/|\(top\))/.test(text) ? top : home, text.replace(/^:(?:\(top\)|\/)?/, '')))) || '.');
     // These work on the whole tree, whatever folder they are started in.
-    const everywhere = () => lostFiles(unsavedIn('.', { isNew: false }) || [], CHANGES);
-    const among = (list, how, spared = []) => lostFiles(rels(list).flatMap((rel) => unsavedIn(rel, how) || []).filter((file) => !spared.some((name) => `${file}/`.startsWith(`${name}/`) || file.split('/').some((part) => nameTest(name).test(part)))), how.isNew === false && how.isTracked !== false ? CHANGES : undefined);
+    const everywhere = () => lostFiles(unsavedIn('.', { isNew: false, top }) || [], CHANGES);
+    const among = (list, how, spared = []) => lostFiles(rels(list).flatMap((rel) => unsavedIn(rel, { ...how, top }) || []).filter((file) => !spared.some((name) => `${file}/`.startsWith(`${name}/`) || file.split('/').some((part) => nameTest(name).test(part)))), how.isNew === false && how.isTracked !== false ? CHANGES : undefined);
     const behind = it.words.slice(it.words.findIndex((w) => w.text === plain[0]) + 1).map((w) => w.text).filter((text, i, all) => !/^(?:-e|--exclude)$/.test(text) && !(plain[0] === 'clean' && /^(?:-e|--exclude)$/.test(all[i - 1])));
     const dashes = behind.indexOf('--');
     const paths = dashes === -1 ? [] : behind.slice(dashes + 1);
     if (plain[0] === 'clean') {
       if (has('-n', '--dry-run') || !has('-f', '--force')) return '';
-      return has('-X') ? '' : among(behind.filter((text) => !/^-/.test(text)), { isTracked: false, isIgnored: has('-x') }, it.words.flatMap(({ text }, i, all) => (/^(?:-\w*e|--exclude)$/.test(all[i - 1]?.text || '') ? [text] : /^--exclude=/.test(text) ? [text.slice(10)] : [])).map((text) => text.replace(/^\/|\/$/g, ''))); // without -x it leaves alone what git ignores
+      return among(behind.filter((text) => !/^-/.test(text)), { isTracked: false, isIgnored: has('-x', '-X'), isNew: !has('-X') }, it.words.flatMap(({ text }, i, all) => (/^(?:-\w*e|--exclude)$/.test(all[i - 1]?.text || '') ? [text] : /^--exclude=/.test(text) ? [text.slice(10)] : [])).map((text) => text.replace(/^\/|\/$/g, ''))); // without -x it leaves alone what git ignores
     }
     if (plain[0] === 'reset') return has('--hard') ? everywhere() : '';
     if (plain[0] === 'switch') return has('-f', '--force', '--discard-changes') ? everywhere() : '';
@@ -8640,7 +8649,7 @@ function runHookRuntime(deps) {
     if (plain[0] === 'restore') return has('--staged', '-S') && !has('--worktree', '-W') ? '' : among(plain.slice(1), { isNew: false });
     if (plain[0] === 'stash') {
       if (!/^(?:drop|clear)$/.test(plain[1] || '')) return '';
-      if (gitAnswers(['stash', 'list'])) return 'git drops what was put aside there';
+      if (gitAnswers(['stash', 'list'], top)) return 'git drops what was put aside there';
       const isPutAside = actionFound.some((one) => one.program === 'git' && one.args().plain[0] === 'stash' && /^(?:push|save|)$/.test(one.args().plain[1] || '')); // git stash && git stash drop
       return isPutAside ? everywhere() : '';
     }

@@ -726,13 +726,13 @@ actions:
           <li>anything outside the project, except in a temporary folder such as <code class="nb">/tmp</code></li>
           <li>the project's own folder, and its <code class="nb">.git</code></li>
           <li>a folder or a pattern in the project that holds a file git has no copy of, such as <code class="nb">rm -rf notes</code> and <code class="nb">rm *.csv</code></li>
+          <li>a file that git ignores and that no build makes again, such as a local database or uploads, also by its own name</li>
           <li>changes that are not committed, such as <code class="nb">git reset --hard</code> while there are some, and <code class="nb">rm src/app.js</code> while that file has some</li>
         </ul>
         <p>These aren't covered:</p>
         <ul class="plain-list">
           <li>a new file that is deleted by its own name, such as <code class="nb">rm notes.txt</code></li>
-          <li>what a build makes again, such as <code class="nb">dist</code>, <code class="nb">node_modules</code> and <code class="nb">*.log</code>, also where git has it</li>
-          <li>files that git ignores, except with <code class="nb">git clean -x</code></li>
+          <li>what a build or an installer makes again, such as <code class="nb">dist</code>, <code class="nb">node_modules</code> and <code class="nb">*.log</code>, whether git ignores it or has it</li>
         </ul>
         <p>In a project without git every folder and every pattern counts, apart from what a build makes again.</p>
         <p>The list of commands, web addresses and tools that count for each name is in <a href="https://github.com/framerslab/guards.md/blob/master/docs/actions.md">docs/actions.md</a>. It can grow. A program that applies these names <strong>SHOULD</strong> cover what the list holds, and <strong>MUST</strong> say what it leaves out.</p>

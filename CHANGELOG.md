@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.3, not released yet
+
+**`delete_files` covers files that git ignores.** A local database, uploads or notes that `.gitignore` names were open to `rm` until now, although nothing brings them back. They are asked about, by their own name too. What a build, an installer, a test or an editor makes again goes through as before: `node_modules`, `vendor`, `.terraform`, caches, logs and the like.
+
+**A repository inside the project is asked itself.** `cd tool && git reset --hard` was judged by the changes of the repository around `tool`. It is judged by those in `tool` now.
+
 ## 1.6.2, 1 January 2027
 
 **Ordinary work goes through again.** With `delete_files` in the file, 1.6.0 and 1.6.1 stopped commands that lose nothing: `find . -name "*.log" -exec rm {} \;`, a loop with `rm -r "$d"` over `dist` and `build`, `rm -rf "$ROOT/dist"` in a build script, a script that removes its own temporary folder, `rm -f .git/index.lock`, `rm -rf notes.txt`, `git clean -X`, and `git clean -fd -e notes` where only `notes` would be lost. `bash -n release.sh` only reads the script, and goes through too. So does `gh pr edit`. And `psql -c "COPY (SELECT * FROM users) TO STDOUT"` was stopped in every version until now, with or without rules for actions.
@@ -15,7 +21,7 @@
 
 **`npx guards-md init --hooks --actions`** writes a file with six rules that ask first: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files` and `spend_money`. `npx guards-md doctor` says which rules your file has, and in which of your agents a question becomes a refusal. `npx guards-md check` names them too.
 
-**A list of 5,690 calls is a test of the repository.** Each stands there with the answer it has to get, and more than half of them have to go through. 1.6.1 answered 126 of them wrongly. [`scripts/action-calls.json`](./scripts/action-calls.json)
+**A list of 5,712 calls is a test of the repository.** Each stands there with the answer it has to get, and more than half of them have to go through. 1.6.1 answered 126 of them wrongly. [`scripts/action-calls.json`](./scripts/action-calls.json)
 
 [docs/actions.md](./docs/actions.md) says for every name what counts, and what the check still doesn't see.
 

@@ -1806,8 +1806,12 @@ actions:
                 <td role="cell" data-label="For example"><span class="cell"><code class="nb">rm -rf .</code>, <code class="nb">rm -rf .git</code></span></td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><span class="cell">A folder or a pattern in the project, when it holds a file that git neither has nor ignores</span></th>
+                <th role="rowheader" scope="row"><span class="cell">A folder or a pattern in the project, when it holds a file that git has no copy of</span></th>
                 <td role="cell" data-label="For example"><span class="cell"><code class="nb">rm -rf notes</code>, <code class="nb">rm *.csv</code>, <code>find . <span class="nb">-name</span> &quot;*.<wbr>csv&quot; <span class="nb">-delete</span></code>, <code class="nb">git clean -fd</code></span></td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row"><span class="cell">A file that git ignores and no build makes again</span></th>
+                <td role="cell" data-label="For example"><span class="cell"><code class="nb">rm data/app.db</code>, <code class="nb">rm -rf uploads</code>, <code class="nb">git clean -fdx</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell">Changes that are not committed</span></th>
@@ -1825,11 +1829,12 @@ actions:
         <ul class="plain-list">
           <li>files that are committed and unchanged</li>
           <li>a file in the project that git has never had and that is deleted by its own name, such as <code class="nb">rm notes.txt</code></li>
-          <li>what a build makes again, such as <code class="nb">node_modules</code>, <code class="nb">dist</code>, <code class="nb">build</code>, <code class="nb">coverage</code>, <code class="nb">.next</code> and <code class="nb">*.log</code></li>
+          <li>what a build or an installer makes again, such as <code class="nb">node_modules</code>, <code class="nb">dist</code>, <code class="nb">build</code>, <code class="nb">coverage</code>, <code class="nb">.next</code> and <code class="nb">*.log</code></li>
           <li>a temporary folder, such as <code class="nb">/tmp/example</code></li>
           <li>what other commands take away: <code class="nb">&gt; notes.txt</code> and <code class="nb">truncate</code> empty a file, <code class="nb">mv</code> moves it, <code class="nb">rsync --delete</code> and <code class="nb">git branch -D</code> delete</li>
         </ul>
-        <p><strong>Files that git ignores count as build output and go through.</strong> So does <code class="nb">data/app.db</code> when <code class="nb">.gitignore</code> names it: put it into <code class="nb">deny_paths</code> if no agent may delete it. Only <code class="nb">git clean -x</code> is asked about ignored files too. <code class="nb">git clean -X</code> takes nothing but ignored files, and goes through.</p>
+        <p><strong>Files that git ignores count too, unless a build, an installer, a test or an editor makes them again.</strong> A local database, uploads and notes that <code class="nb">.gitignore</code> names are asked about, with <code class="nb">rm</code>, <code class="nb">find -delete</code>, <code class="nb">git clean -x</code> and <code class="nb">git clean -X</code>. <code class="nb">node_modules</code>, <code class="nb">vendor</code>, <code class="nb">bin</code>, <code class="nb">obj</code>, <code class="nb">.terraform</code>, <code class="nb">.next</code>, caches, logs and the like go through. To close one file to every agent, put it into <code class="nb">deny_paths</code>.</p>
+        <p>A repository of its own inside the project is asked itself: <code>cd tool &amp;&amp; git reset <span class="nb">--hard</span></code> is looked at with the changes in <code class="nb">tool</code>.</p>
         <p>Tools. In a project the check looks at the file that the tool names, as it does for <code class="nb">rm</code>. A tool that names none counts always. In the library, which has no project to look at, it counts for every file:</p>
         <div class="table-scroll">
           <table role="table" class="ruled-table stack-table labels-above">

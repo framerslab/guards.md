@@ -1691,12 +1691,12 @@ One call can belong to two names. `gh release create` is a release, and somethin
 - anything outside the project, except in a temporary folder such as `/tmp`
 - the project's own folder, and its `.git`
 - a folder or a pattern in the project that holds a file git has no copy of, such as `rm -rf notes` and `rm *.csv`
+- a file that git ignores and that no build makes again, such as a local database or uploads, also by its own name
 - changes that are not committed, such as `git reset --hard` while there are some, and `rm src/app.js` while that file has some
 These aren't covered:
 
 - a new file that is deleted by its own name, such as `rm notes.txt`
-- what a build makes again, such as `dist`, `node_modules` and `*.log`, also where git has it
-- files that git ignores, except with `git clean -x`
+- what a build or an installer makes again, such as `dist`, `node_modules` and `*.log`, whether git ignores it or has it
 In a project without git every folder and every pattern counts, apart from what a build makes again.
 
 The list of commands, web addresses and tools that count for each name is in [docs/actions.md](https://github.com/framerslab/guards.md/blob/master/docs/actions.md). It can grow. A program that applies these names **SHOULD** cover what the list holds, and **MUST** say what it leaves out.
@@ -3192,7 +3192,8 @@ Agents delete files all day, and git can bring most of them back. So this name c
 | What is deleted | For example |
 | Anything outside the project, except in a temporary folder | `rm -rf ~/Documents`, `rm ../other/a.txt` |
 | The project's own folder, or its `.git` | `rm -rf .`, `rm -rf .git` |
-| A folder or a pattern in the project, when it holds a file that git neither has nor ignores | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
+| A folder or a pattern in the project, when it holds a file that git has no copy of | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
+| A file that git ignores and no build makes again | `rm data/app.db`, `rm -rf uploads`, `git clean -fdx` |
 | Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git switch -f main`, `git stash drop`, and `rm src/app.js` while that file has some |
 | A folder that the line does not name | `rm -rf $DIR`, `rm -rf "$DIR"` |
 
@@ -3202,10 +3203,12 @@ These go through:
 
 - files that are committed and unchanged
 - a file in the project that git has never had and that is deleted by its own name, such as `rm notes.txt`
-- what a build makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
+- what a build or an installer makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
 - a temporary folder, such as `/tmp/example`
 - what other commands take away: `> notes.txt` and `truncate` empty a file, `mv` moves it, `rsync --delete` and `git branch -D` delete
-**Files that git ignores count as build output and go through.** So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it. Only `git clean -x` is asked about ignored files too. `git clean -X` takes nothing but ignored files, and goes through.
+**Files that git ignores count too, unless a build, an installer, a test or an editor makes them again.** A local database, uploads and notes that `.gitignore` names are asked about, with `rm`, `find -delete`, `git clean -x` and `git clean -X`. `node_modules`, `vendor`, `bin`, `obj`, `.terraform`, `.next`, caches, logs and the like go through. To close one file to every agent, put it into `deny_paths`.
+
+A repository of its own inside the project is asked itself: `cd tool && git reset --hard` is looked at with the changes in `tool`.
 
 Tools. In a project the check looks at the file that the tool names, as it does for `rm`. A tool that names none counts always. In the library, which has no project to look at, it counts for every file:
 
@@ -3472,6 +3475,12 @@ Page: https://www.guards.md/docs/changelog/
 
 What changed in each version, newest first. To bring a project up to date, run `npx guards-md@latest sync` and commit the change.
 
+### 1.6.3, not released yet
+
+**`delete_files` covers files that git ignores.** A local database, uploads or notes that `.gitignore` names were open to `rm` until now, although nothing brings them back. They are asked about, by their own name too. What a build, an installer, a test or an editor makes again goes through as before: `node_modules`, `vendor`, `.terraform`, caches, logs and the like.
+
+**A repository inside the project is asked itself.** `cd tool && git reset --hard` was judged by the changes of the repository around `tool`. It is judged by those in `tool` now.
+
 ### 1.6.2, 1 January 2027
 
 **Ordinary work goes through again.** With `delete_files` in the file, 1.6.0 and 1.6.1 stopped commands that lose nothing: `find . -name "*.log" -exec rm {} \;`, a loop with `rm -r "$d"` over `dist` and `build`, `rm -rf "$ROOT/dist"` in a build script, a script that removes its own temporary folder, `rm -f .git/index.lock`, `rm -rf notes.txt`, `git clean -X`, and `git clean -fd -e notes` where only `notes` would be lost. `bash -n release.sh` only reads the script, and goes through too. So does `gh pr edit`. And `psql -c "COPY (SELECT * FROM users) TO STDOUT"` was stopped in every version until now, with or without rules for actions.
@@ -3486,7 +3495,7 @@ What changed in each version, newest first. To bring a project up to date, run `
 - **GitLab and Gitea:** `glab mr rebase`, `tea pr merge`, and the web addresses of GitLab for merges, commits, issues and comments.
 **`npx guards-md init --hooks --actions`** writes a file with six rules that ask first: `publish_package`, `push_code`, `deploy`, `delete_data`, `delete_files` and `spend_money`. `npx guards-md doctor` says which rules your file has, and in which of your agents a question becomes a refusal. `npx guards-md check` names them too.
 
-**A list of 5,690 calls is a test of the repository.** Each stands there with the answer it has to get, and more than half of them have to go through. 1.6.1 answered 126 of them wrongly. [`scripts/action-calls.json`](https://github.com/framerslab/guards.md/blob/master/scripts/action-calls.json)
+**A list of 5,712 calls is a test of the repository.** Each stands there with the answer it has to get, and more than half of them have to go through. 1.6.1 answered 126 of them wrongly. [`scripts/action-calls.json`](https://github.com/framerslab/guards.md/blob/master/scripts/action-calls.json)
 
 [docs/actions.md](https://www.guards.md/docs/actions/) says for every name what counts, and what the check still doesn't see.
 

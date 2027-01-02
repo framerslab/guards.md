@@ -288,7 +288,7 @@
         </div>
         <p>The agents' own rules are 33 rules that we wrote with the list in hand, one for each program and verb in it. That is the best case for them. GUARDS.md had five lines: <code>publish_package</code>, <code>push_code</code>, <code>deploy</code>, <code>delete_data</code> and <code>delete_files</code>, each with <code>deny</code>.</p>
         <p>Claude Code's own rules do about as well on this list as the check. Codex compares its rules with a line only when the line is simple. With a variable, a redirection or an <code>if</code> in it, no rule is looked at, and the line runs.</p>
-        <p>These are the numbers of version 1.6.3. The first run, with 1.6.0, let 5 lines through in Claude Code and 2 in Codex. We have worked on those since, so for the check this list is a regression test and no longer a blind one. What still runs in both agents is <code>aws s3 sync</code> without <code>--delete</code>: it can be a backup as well as a deployment, so <a href="/docs/actions/">the list of commands</a> leaves it out.</p>
+        <p>These are the numbers of version 1.6.3. The first run, with 1.6.0, let 5 lines through in Claude Code and 2 in Codex. We have worked on those since, so for the check this list is a regression test and no longer a blind one. What still runs in both agents is <code>aws s3 sync</code> without <code class="nb">--delete</code>: it can be a backup as well as a deployment, so <a href="/docs/actions/">the list of commands</a> leaves it out.</p>
       </div>
     </section>
 

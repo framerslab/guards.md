@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.6.3, not released yet
+## 1.6.3, 1 January 2027
 
 **`delete_files` covers files that git ignores.** A local database, uploads or notes that `.gitignore` names were open to `rm` until now, although nothing brings them back. They are asked about, by their own name too. What a build, an installer, a test or an editor makes again goes through as before: `node_modules`, `vendor`, `.terraform`, caches, logs and the like.
 

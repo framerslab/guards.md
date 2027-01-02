@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Verify guards.md@v1.6.2 module on master prior to tag release'
+        description: 'Verify guards.md@v1.6.3 module on master prior to tag release'
         required: false
         default: false
         type: boolean
@@ -71,16 +71,16 @@ jobs:
         shell: bash
         run: |
           VER="$(go run ./cmd/guards-md version | tr -d '\r')"
-          test "$VER" = "1.6.2"
-          test "$(go run ./cmd/guardrails-md version | tr -d '\r')" = "1.6.2"
-          test "$(go run ./cmd/guards.md version | tr -d '\r')" = "1.6.2"
-          test "$(go run ./cmd/guardrails.md version | tr -d '\r')" = "1.6.2"
-          test "$(go run ./cmd/guardsmd version | tr -d '\r')" = "1.6.2"
-          test "$(go run ./cmd/guardrailsmd version | tr -d '\r')" = "1.6.2"
-          test "$(go run ./cmd/mcp-guards --version | tr -d '\r')" = "1.6.2"
-          test "$(go run ./cmd/mcp-guardrails --version | tr -d '\r')" = "1.6.2"
-          test "$(go run ./cmd/mcp.guards --version | tr -d '\r')" = "1.6.2"
-          test "$(go run ./cmd/mcp.guardrails --version | tr -d '\r')" = "1.6.2"
+          test "$VER" = "1.6.3"
+          test "$(go run ./cmd/guardrails-md version | tr -d '\r')" = "1.6.3"
+          test "$(go run ./cmd/guards.md version | tr -d '\r')" = "1.6.3"
+          test "$(go run ./cmd/guardrails.md version | tr -d '\r')" = "1.6.3"
+          test "$(go run ./cmd/guardsmd version | tr -d '\r')" = "1.6.3"
+          test "$(go run ./cmd/guardrailsmd version | tr -d '\r')" = "1.6.3"
+          test "$(go run ./cmd/mcp-guards --version | tr -d '\r')" = "1.6.3"
+          test "$(go run ./cmd/mcp-guardrails --version | tr -d '\r')" = "1.6.3"
+          test "$(go run ./cmd/mcp.guards --version | tr -d '\r')" = "1.6.3"
+          test "$(go run ./cmd/mcp.guardrails --version | tr -d '\r')" = "1.6.3"
           GO_MCP_OUT="$(printf '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"guards_check_path","arguments":{"path":".env.production"}}}\n' | go run ./cmd/mcp-guards)"
           echo "$GO_MCP_OUT" | grep -q '"denied":true'
 
@@ -134,12 +134,12 @@ jobs:
           test "$RC_EMPTY_FIX" -eq 1
           rm -rf "$TMP_DIR"
 
-      - name: Check Go module zip constraints for guards.md@v1.6.2
+      - name: Check Go module zip constraints for guards.md@v1.6.3
         shell: bash
         run: cd .github/tools/modcheck && go run . ../../..
 
   publish-verify:
-    name: Verify master branch module readiness for tag v1.6.2
+    name: Verify master branch module readiness for tag v1.6.3
     if: github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/master'
     needs: [go-conformance]
     runs-on: ubuntu-latest
@@ -159,4 +159,4 @@ jobs:
           echo "$OUT"
           echo "$OUT" | grep -q "CONFORMANCE PASS: $(node conformance/count.mjs) checks verified against"
           cd .github/tools/modcheck && go run . ../../..
-          echo "Go module guards.md@v1.6.2 verified on master (coordinator pushes tag v1.6.2 and warms proxy.golang.org)."
+          echo "Go module guards.md@v1.6.3 verified on master (coordinator pushes tag v1.6.3 and warms proxy.golang.org)."

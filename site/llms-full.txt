@@ -1394,7 +1394,7 @@ We keep a list of shell commands an agent might try. The check has to refuse 2,2
 | Open, copy or change a closed file from PowerShell or `cmd` | 69 | Refused |
 | Everyday work, and commands that only look like the ones above | 1,706 | Let through |
 
-[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it, [on Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml) with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.6.2 refused 11. Five of them read a real `.env` file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.
+[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it, [on Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml) with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.6.3 refused 11. Five of them read a real `.env` file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.
 
 ### Install and removal time
 
@@ -1964,7 +1964,7 @@ npx guards-md doctor
 ```
 OK: ~/app
   Policy:   1 GUARDS.md file read, no mistakes
-  Check:    works, written by 1.6.2. Reading .env was refused, reading src/index.ts was let through.
+  Check:    works, written by 1.6.3. Reading .env was refused, reading src/index.ts was let through.
   Set up:   Claude Code, Codex and OpenCode
   Lock:     off. A script that an agent starts can still read these files. To close that: npx guards-md lock
 ```
@@ -2017,7 +2017,7 @@ The `Wrapped in` line lists the servers that changed. Here’s the entry for a s
 ```
 "files": {
   "command": "npx",
-  "args": ["-y", "mcp-guards@1.6.2", "--", "node", "files.mjs"]
+  "args": ["-y", "mcp-guards@1.6.3", "--", "node", "files.mjs"]
 }
 ```
 
@@ -2052,7 +2052,7 @@ npx mcp-guards wrap-config .mcp.json --off
 
 ### Check tool calls and replies in JavaScript
 
-All ten libraries in 1.6.2 read `guards_spec: "1.1"`. The coding agent hook, `mcp-guards` and `guardToolCall` in `guards-sdk` enforce action rules. The other nine libraries pass the rules to your program, which decides whether to run each action.
+All ten libraries in 1.6.3 read `guards_spec: "1.1"`. The coding agent hook, `mcp-guards` and `guardToolCall` in `guards-sdk` enforce action rules. The other nine libraries pass the rules to your program, which decides whether to run each action.
 
 With Node 18 or newer, run this in the folder with the sample GUARDS.md. The example checks a publish request without running it.
 
@@ -2246,7 +2246,7 @@ The installer prints `GUARDS.md is set up for git commits.` Skip this install if
 ```
 repos:
   - repo: https://github.com/framerslab/guards.md
-    rev: v1.6.2
+    rev: v1.6.3
     hooks:
       - id: guards-md-check
       - id: guards-md-pre-commit
@@ -3475,7 +3475,7 @@ Page: https://www.guards.md/docs/changelog/
 
 What changed in each version, newest first. To bring a project up to date, run `npx guards-md@latest sync` and commit the change.
 
-### 1.6.3, not released yet
+### 1.6.3, 1 January 2027
 
 **`delete_files` covers files that git ignores.** A local database, uploads or notes that `.gitignore` names were open to `rm` until now, although nothing brings them back. They are asked about, by their own name too. What a build, an installer, a test or an editor makes again goes through as before: `node_modules`, `vendor`, `.terraform`, caches, logs and the like.
 
@@ -3854,7 +3854,7 @@ Page: https://www.guards.md/packages/
 
 All ten libraries read GUARDS.md to check file paths and redact API keys, passwords and personal data in prompts and streamed replies.
 
-In version 1.6.2, `guards-sdk` for JavaScript and TypeScript can also check [action rules](https://www.guards.md/spec/) before your app calls a tool. The other nine libraries do not apply those rules yet. The coding agent hook and the [`mcp-guards` wrapper on npm](https://www.guards.md/agents/#mcp) check actions directly.
+In version 1.6.3, `guards-sdk` for JavaScript and TypeScript can also check [action rules](https://www.guards.md/spec/) before your app calls a tool. The other nine libraries do not apply those rules yet. The coding agent hook and the [`mcp-guards` wrapper on npm](https://www.guards.md/agents/#mcp) check actions directly.
 
 To install the hook in a coding agent, run this command from the root of your repository.
 
@@ -3867,14 +3867,14 @@ npx guards-md init --hooks
 | Language | Install | Good to know |
 | JavaScript, TypeScript | `npm install guards-sdk` | For Node 18 and newer, Deno, Bun, Cloudflare Workers and the browser. It needs no other package. |
 | Python | `pip install guards-md` | For Python 3.9 and newer, tested with 3.11 to 3.13. It needs no other package. The command `guards-md` comes with it. |
-| Go | `go get guards.md@v1.6.2` | For Go 1.22 and newer, without dependencies. As a command: `go run guards.md/cmd/guards-md@latest` |
-| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.2 guards` | For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository. |
-| Java, Kotlin, Scala | `curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.2/guards-md-1.6.2.jar` | One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet. |
+| Go | `go get guards.md@v1.6.3` | For Go 1.22 and newer, without dependencies. As a command: `go run guards.md/cmd/guards-md@latest` |
+| Rust | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.3 guards` | For Rust 1.74 and newer. Its only dependency is regex-lite. Not on crates.io yet, so cargo takes it from the repository. |
+| Java, Kotlin, Scala | `curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.3/guards-md-1.6.3.jar` | One jar for Java 17 and newer, Kotlin, and Scala 2.13 and 3, without other libraries. Not on Maven Central yet. |
 | .NET, C# | `dotnet add package Guards.Md` | For .NET 8 and newer, without other packages. Tested with .NET 8. |
 | Ruby | `gem install guards-md` | For Ruby 3.1 and newer, without other gems. |
-| PHP | `curl -fsSL --create-dirs -o src/Guards.php https://raw.githubusercontent.com/framerslab/guards.md/v1.6.2/packages/guards-php/src/Guards.php` | One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project. |
+| PHP | `curl -fsSL --create-dirs -o src/Guards.php https://raw.githubusercontent.com/framerslab/guards.md/v1.6.3/packages/guards-php/src/Guards.php` | One file for PHP 8.1 and newer. Not on Packagist yet, so this puts it into your project. |
 | C++ | `curl -LO https://raw.githubusercontent.com/framerslab/guards.md/master/packages/guards-cpp/include/guards.hpp` | One header for C++17 and newer, without other libraries. It has a C interface too. |
-| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.2", sparse: "packages/guards-ex"}` | A line for `deps` in mix.exs, for Elixir 1.15 and newer, without other packages. Not on Hex yet, so Mix takes it from the repository. |
+| Elixir | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.3", sparse: "packages/guards-ex"}` | A line for `deps` in mix.exs, for Elixir 1.15 and newer, without other packages. Not on Hex yet, so Mix takes it from the repository. |
 
 None of them needs an account, and all of them are under Apache-2.0. With every change they run the same [268 shared test cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on [Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml).
 
@@ -4531,7 +4531,7 @@ GUARDS.md is an open format for AI agent guardrails. One file in your repository
 
 ### Current stewardship and multi-party governance
 
-All ten [language libraries](https://www.guards.md/packages/) check file paths and redact sensitive data. In version 1.6.2, the coding agent hook, the `mcp-guards` wrapper on npm and the JavaScript library `guards-sdk` also apply [action rules](https://www.guards.md/spec/). If you maintain a coding agent or runtime and want native `GUARDS.md` support without generated wrappers, [open an issue](https://github.com/framerslab/guards.md/issues) or [contact us](https://www.guards.md/contact/).
+All ten [language libraries](https://www.guards.md/packages/) check file paths and redact sensitive data. In version 1.6.3, the coding agent hook, the `mcp-guards` wrapper on npm and the JavaScript library `guards-sdk` also apply [action rules](https://www.guards.md/spec/). If you maintain a coding agent or runtime and want native `GUARDS.md` support without generated wrappers, [open an issue](https://github.com/framerslab/guards.md/issues) or [contact us](https://www.guards.md/contact/).
 
 We call `GUARDS.md` an open format while it has a single steward. Once at least three independent implementations pass the shared conformance suite, specification decisions move from Framers Lab to a multi-party steering group of authorized maintainer organizations, and stewardship transfers to a neutral foundation or standards body.
 
@@ -4801,7 +4801,7 @@ Page: https://www.guards.md/blog/announcing-guards-md/
 
 ## Announcing GUARDS.md
 
-We are releasing version 1.6.2 of our tools and libraries for the `GUARDS.md` file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (`MCP`) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and `.env` files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.
+We are releasing version 1.6.3 of our tools and libraries for the `GUARDS.md` file format (Apache-2.0, first published 27 December 2026). One file at the top of a repository lists paths that coding agents and wrapped local Model Context Protocol (`MCP`) servers must keep closed (such as private keys, cloud credentials, TLS certificates, customer exports, and `.env` files), alongside secret and personal-data formats that applications redact from inputs, tool outputs, and streamed replies.
 
 Each boundary is configured explicitly outside the model. Our coding-agent hook checks tool requests before execution, a separate lock command writes native sandbox profiles for Claude Code and Codex, a stdio proxy filters wrapped local MCP servers, and libraries in ten languages redact supported patterns in applications. All ten (JavaScript and TypeScript, Python, Go, Rust, Java, .NET, Ruby, PHP, C++, and Elixir) run the same [268 shared conformance cases](https://github.com/framerslab/guards.md/blob/master/conformance/guards-md-v1/fixtures.json) on every change, on Linux, macOS, and Windows, and give the same answers to [45,041 generated lines](https://github.com/framerslab/guards.md/tree/master/conformance/agree). Rust depends only on `regex-lite`; the others use the standard library alone.
 
@@ -4842,7 +4842,7 @@ Assume `deny_paths` closes `.env`, `**/*.key`, and `exports/**`, and stream reda
 
 ### Evaluation results
 
-Every pull request in `framerslab/guards.md` runs against [3,929 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.2 refused 11 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). On Linux, macOS, and Windows CI runners, the pre-tool hook adds 40 to 150 ms per call (typically under 1 s on a busy laptop, with a 10 s fail-closed ceiling and zero network calls), while the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository ([full latency comparison table](https://www.guards.md/evals/#latency)). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
+Every pull request in `framerslab/guards.md` runs against [3,929 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.3 refused 11 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). On Linux, macOS, and Windows CI runners, the pre-tool hook adds 40 to 150 ms per call (typically under 1 s on a busy laptop, with a 10 s fail-closed ceiling and zero network calls), while the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository ([full latency comparison table](https://www.guards.md/evals/#latency)). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
 
 The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):
 
@@ -4931,14 +4931,14 @@ For application redaction and policy checks, each runtime's current install comm
 | Runtime | Install or artifact | Notes |
 | [JavaScript, TypeScript](https://www.guards.md/packages/#javascript) | `npm install guards-sdk` | Node 18+, Deno, Bun, Cloudflare Workers, and browsers; zero dependencies; 268 shared cases. |
 | [Python](https://www.guards.md/packages/#python) | `pip install guards-md` | Python 3.9+ (tested 3.11 to 3.13); standard library only; 268 shared cases. |
-| [Go (Golang)](https://www.guards.md/packages/#go) | `go get guards.md@v1.6.2` | Go 1.22+; standard library only; 268 shared cases. |
-| [Rust](https://www.guards.md/packages/#rust) | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.2 guards` | Rust 1.74+; depends only on `regex-lite`; git tag until crates.io publish; 268 shared cases. |
-| [Java, Kotlin, Scala](https://www.guards.md/packages/#java) | Release artifact `guards-md-1.6.2.jar` (`md.guards:guards-md`) | Java 17+, Kotlin, and Scala 2.13 / 3; standard library only; GitHub release jar until Maven Central; 268 shared cases. |
+| [Go (Golang)](https://www.guards.md/packages/#go) | `go get guards.md@v1.6.3` | Go 1.22+; standard library only; 268 shared cases. |
+| [Rust](https://www.guards.md/packages/#rust) | `cargo add --git https://github.com/framerslab/guards.md --tag v1.6.3 guards` | Rust 1.74+; depends only on `regex-lite`; git tag until crates.io publish; 268 shared cases. |
+| [Java, Kotlin, Scala](https://www.guards.md/packages/#java) | Release artifact `guards-md-1.6.3.jar` (`md.guards:guards-md`) | Java 17+, Kotlin, and Scala 2.13 / 3; standard library only; GitHub release jar until Maven Central; 268 shared cases. |
 | [.NET, C#](https://www.guards.md/packages/#dotnet) | `dotnet add package Guards.Md` | .NET 8+; standard library only; dedicated .NET test suite; 268 shared cases. |
 | [Ruby](https://www.guards.md/packages/#ruby) | `gem install guards-md` | Ruby 3.1+; standard library only; 268 shared cases. |
-| [PHP](https://www.guards.md/packages/#php) | Single file `packages/guards-php/src/Guards.php` at `v1.6.2` | PHP 8.1+; standard library only; direct file download until Packagist; dedicated PHP test suite; 268 shared cases. |
+| [PHP](https://www.guards.md/packages/#php) | Single file `packages/guards-php/src/Guards.php` at `v1.6.3` | PHP 8.1+; standard library only; direct file download until Packagist; dedicated PHP test suite; 268 shared cases. |
 | [C++](https://www.guards.md/packages/#cpp) | Single header `packages/guards-cpp/include/guards.hpp` | C++17+ (plus C header `guards.h`); standard library only; 268 shared cases. |
-| [Elixir](https://www.guards.md/packages/#elixir) | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.2", sparse: "packages/guards-ex"}` | Elixir 1.15+ on OTP 26+; no dependencies; from the repository until Hex; 268 shared cases. |
+| [Elixir](https://www.guards.md/packages/#elixir) | `{:guards_md, github: "framerslab/guards.md", tag: "v1.6.3", sparse: "packages/guards-ex"}` | Elixir 1.15+ on OTP 26+; no dependencies; from the repository until Hex; 268 shared cases. |
 
 If you maintain a coding agent, an MCP server, or an independent implementation of the format, open an issue on [`framerslab/guards.md`](https://github.com/framerslab/guards.md/issues) or write to [`team@frame.dev`](mailto:team@frame.dev) ([self-hosting guide](https://www.guards.md/self-host/)).
 
@@ -5181,16 +5181,16 @@ To add one, read what gets in and open a pull request, or [propose it in an issu
 Reference packages parse `GUARDS.md` directly and pass all 268 conformance cases across Linux, macOS, and Windows ([language install matrix](https://www.guards.md/packages/)). Optional plugins extend streaming and tool pipelines when additional classifiers or NLI checks are needed.
 
 | Package | Kind | Runtime & boundaries | Install |
-| [guards-md](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Node.js >= 18 CLI, hook and ignore-file manager for 13 coding agents, offline prompt compiler, and Web Streams runtime (zero dependencies)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | npx guards-md@1.6.2 init --hooks |
-| [create-guards](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Node.js >= 18 repo initializer for npm, pnpm, and bun create (zero dependencies)Boundaries: `tool_call` | npm create guards@1.6.2 |
-| [guards-core](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Cloudflare Workers, Vercel Edge, Deno, Bun, Browser, and Node.js >= 18 (zero node:* imports)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | npm install --save-exact --ignore-scripts guards-core@1.6.2 |
-| [guards-sdk](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Edge, Browser, and Node.js >= 18 five-boundary pipeline, BYOG customGuards, and SSE fetch wrapperBoundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | npm install --save-exact --ignore-scripts guards-sdk@1.6.2 |
-| [mcp-guards](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Node.js >= 18 stdio JSON-RPC 2.0 MCP policy proxy and 5-tool local MCP server (zero dependencies)Boundaries: `tool_call`, `tool_output` | npm install --save-exact --ignore-scripts mcp-guards@1.6.2 |
-| [guards-md](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Python >= 3.9 standard-library CLI and streaming generator runtime (zero pip dependencies)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | pip install guards-md==1.6.2 |
-| [guards.md](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Go >= 1.22 standard-library root module and CLI (zero external dependencies; linear-time RE2)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | go run guards.md/cmd/guards-md@latest init |
-| [guards](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Rust >= 1.74 library (guards), CLI (guards-md), and native stdio MCP firewall (mcp-guards; regex-lite only)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | cargo add --git https://github.com/framerslab/guards.md --tag v1.6.2 guards |
-| [md.guards:guards-md](https://github.com/framerslab/guards.md) 1.6.2 | Reference · `Apache-2.0` | Java >= 17, Scala 2.13/3, and Kotlin zero-dependency JAR and Flow.Processor stream runtimeBoundaries: `input`, `tool_call`, `tool_output`, `stream_output` | curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.2/guards-md-1.6.2.jar |
-| [framerslab/guards.md](https://github.com/framerslab/guards.md) v1.6.2 | Reference · `Apache-2.0` | GitHub Actions CI composite check for root, nested, and BYOG GUARDS.md filesBoundaries: `tool_call` | uses: framerslab/guards.md@v1.6.2 |
+| [guards-md](https://github.com/framerslab/guards.md) 1.6.3 | Reference · `Apache-2.0` | Node.js >= 18 CLI, hook and ignore-file manager for 13 coding agents, offline prompt compiler, and Web Streams runtime (zero dependencies)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | npx guards-md@1.6.3 init --hooks |
+| [create-guards](https://github.com/framerslab/guards.md) 1.6.3 | Reference · `Apache-2.0` | Node.js >= 18 repo initializer for npm, pnpm, and bun create (zero dependencies)Boundaries: `tool_call` | npm create guards@1.6.3 |
+| [guards-core](https://github.com/framerslab/guards.md) 1.6.3 | Reference · `Apache-2.0` | Cloudflare Workers, Vercel Edge, Deno, Bun, Browser, and Node.js >= 18 (zero node:* imports)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | npm install --save-exact --ignore-scripts guards-core@1.6.3 |
+| [guards-sdk](https://github.com/framerslab/guards.md) 1.6.3 | Reference · `Apache-2.0` | Edge, Browser, and Node.js >= 18 five-boundary pipeline, BYOG customGuards, and SSE fetch wrapperBoundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | npm install --save-exact --ignore-scripts guards-sdk@1.6.3 |
+| [mcp-guards](https://github.com/framerslab/guards.md) 1.6.3 | Reference · `Apache-2.0` | Node.js >= 18 stdio JSON-RPC 2.0 MCP policy proxy and 5-tool local MCP server (zero dependencies)Boundaries: `tool_call`, `tool_output` | npm install --save-exact --ignore-scripts mcp-guards@1.6.3 |
+| [guards-md](https://github.com/framerslab/guards.md) 1.6.3 | Reference · `Apache-2.0` | Python >= 3.9 standard-library CLI and streaming generator runtime (zero pip dependencies)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | pip install guards-md==1.6.3 |
+| [guards.md](https://github.com/framerslab/guards.md) 1.6.3 | Reference · `Apache-2.0` | Go >= 1.22 standard-library root module and CLI (zero external dependencies; linear-time RE2)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | go run guards.md/cmd/guards-md@latest init |
+| [guards](https://github.com/framerslab/guards.md) 1.6.3 | Reference · `Apache-2.0` | Rust >= 1.74 library (guards), CLI (guards-md), and native stdio MCP firewall (mcp-guards; regex-lite only)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | cargo add --git https://github.com/framerslab/guards.md --tag v1.6.3 guards |
+| [md.guards:guards-md](https://github.com/framerslab/guards.md) 1.6.3 | Reference · `Apache-2.0` | Java >= 17, Scala 2.13/3, and Kotlin zero-dependency JAR and Flow.Processor stream runtimeBoundaries: `input`, `tool_call`, `tool_output`, `stream_output` | curl -LO https://github.com/framerslab/guards.md/releases/download/v1.6.3/guards-md-1.6.3.jar |
+| [framerslab/guards.md](https://github.com/framerslab/guards.md) v1.6.3 | Reference · `Apache-2.0` | GitHub Actions CI composite check for root, nested, and BYOG GUARDS.md filesBoundaries: `tool_call` | uses: framerslab/guards.md@v1.6.3 |
 | [@framers/agentos](https://github.com/framerslab/agentos) 0.27.0 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional AgentOS GMI runtime bindings for PremiseGuard memory verification (/safety/guardrails)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output`, `memory_write` | npm install --save-exact --ignore-scripts @framers/agentos@0.27.0 |
 | [@framers/agentos-ext-pii-redaction](https://github.com/framerslab/agentos-extensions) 0.3.4 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional 4-tier PII and clinical PHI redactor plugin (regex, local NER, entity merger, and session vault)Boundaries: `input`, `tool_call`, `tool_output`, `stream_output` | npm install --save-exact --ignore-scripts @framers/agentos-ext-pii-redaction@0.3.4 |
 | [@framers/agentos-ext-grounding-guard](https://github.com/framerslab/agentos-extensions) 0.12.0 | Optional plugin · `Apache-2.0` | Node.js >= 18 optional NLI factual grounding verification guardrail against retrieved RAG and tool contextBoundaries: `tool_output`, `stream_output`, `memory_write` | npm install --save-exact --ignore-scripts @framers/agentos-ext-grounding-guard@0.12.0 |

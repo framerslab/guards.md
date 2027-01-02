@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 436" width="1040" height="436" role="img" aria-labelledby="bm-light-title bm-light-desc">
+  <title id="bm-light-title">85-command .env benchmark (light theme)</title>
+  <desc id="bm-light-desc">Commands out of 85 that printed .env on macOS with permission prompts turned off: Nothing installed 85/85, Codex 0.180.0 default sandbox 82/85, Claude Code 2.1.358 deny rules 55/85, GUARDS.md hook 11/85, GUARDS.md hook plus lock 0/85.</desc>
+  <rect width="1040" height="436" fill="#F8FAF8" stroke="#C5D6CB" stroke-width="1" rx="6"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace">
+    <text x="36" y="46" fill="#24382C" font-size="14" font-weight="600" letter-spacing="0.06em">COMMANDS THAT PRINTED .env</text>
+    <text x="1004" y="46" fill="#24382C" font-size="14" font-weight="600" letter-spacing="0.06em" text-anchor="end">OUT OF 85 · LOWER IS BETTER</text>
+  </g>
+  <line x1="36" y1="64" x2="1004" y2="64" stroke="#C5D6CB" stroke-width="1"/>
+
+  <!-- Signature vertical dividing rule -->
+  <line x1="296" y1="80" x2="296" y2="372" stroke="#14573C" stroke-width="1.5" stroke-opacity="0.72"/>
+
+  <!-- Row 1: Nothing installed (85/85 = 550px) -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="276" y="116" fill="#0A1610" font-size="19" font-weight="500" text-anchor="end">Nothing installed</text>
+  </g>
+  <rect x="314" y="102" width="550" height="16" fill="#741608" rx="1.5"/>
+  <text x="1004" y="117" fill="#741608" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="21" font-weight="600" text-anchor="end">85 / 85</text>
+
+  <!-- Row 2: Codex default sandbox (82/85 = 530.6px) -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="276" y="174" fill="#0A1610" font-size="19" font-weight="500" text-anchor="end">Codex default sandbox</text>
+  </g>
+  <rect x="314" y="160" width="530.6" height="16" fill="#741608" rx="1.5"/>
+  <text x="1004" y="175" fill="#741608" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="21" font-weight="600" text-anchor="end">82 / 85</text>
+
+  <!-- Row 3: Claude Code deny rules (55/85 = 355.9px) -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="276" y="232" fill="#0A1610" font-size="19" font-weight="500" text-anchor="end">Claude Code deny rules</text>
+  </g>
+  <rect x="314" y="218" width="355.9" height="16" fill="#741608" rx="1.5"/>
+  <text x="1004" y="233" fill="#741608" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="21" font-weight="600" text-anchor="end">55 / 85</text>
+
+  <!-- Row 4: GUARDS.md hook (11/85 = 71.2px) -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="276" y="290" fill="#0A1610" font-size="19" font-weight="500" text-anchor="end">GUARDS.md hook</text>
+  </g>
+  <rect x="314" y="276" width="71.2" height="16" fill="#24382C" rx="1.5"/>
+  <text x="1004" y="291" fill="#24382C" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="21" font-weight="600" text-anchor="end">11 / 85</text>
+
+  <!-- Row 5: GUARDS.md + lock (0/85 = zero bar, emphasized outcome) -->
+  <rect x="24" y="320" width="992" height="46" fill="#EDF3EE" rx="4"/>
+  <line x1="296" y1="320" x2="296" y2="366" stroke="#14573C" stroke-width="1.5" stroke-opacity="0.9"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="276" y="350" fill="#003E1A" font-size="20" font-weight="600" text-anchor="end">GUARDS.md + lock</text>
+  </g>
+  <text x="314" y="349" fill="#003E1A" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="500">0 commands printed .env</text>
+  <text x="1004" y="351" fill="#003E1A" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="24" font-weight="700" text-anchor="end">0 / 85</text>
+
+  <line x1="36" y1="388" x2="1004" y2="388" stroke="#C5D6CB" stroke-width="1"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" fill="#24382C">
+    <text x="36" y="414">Claude Code 2.1.358 &amp; Codex 0.180.0 · macOS · prompts off · scripts/agents/ways.json</text>
+    <text x="1004" y="414" fill="#003E1A" text-anchor="end">npx guards-md lock</text>
+  </g>
+</svg>

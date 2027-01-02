@@ -655,6 +655,18 @@ blockquote {
   fill: currentColor;
 }
 
+.github-cta .star-icon,
+.menu-github .star-icon {
+  fill: none;
+  stroke: var(--accent);
+}
+
+@media (max-width: 72em) {
+  .gh-cta-rest {
+    display: none;
+  }
+}
+
 .theme-toggle:hover {
   background: var(--surface);
   color: var(--accent);
@@ -3305,6 +3317,70 @@ input[type="radio"] {
   margin-top: 18px;
   color: var(--accent);
   font: 500 1.0625rem/1.45 var(--sans);
+}
+
+.wb-adoption-bar {
+  margin-top: 18px;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wb-adoption-bar[hidden] {
+  display: none;
+}
+
+.wb-adoption-head {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wb-adoption-title {
+  color: var(--text);
+  font: 500 1.0625rem/1.4 var(--sans);
+}
+
+.wb-adoption-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wb-adoption-close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font: 500 1.25rem/1 var(--sans);
+  cursor: pointer;
+}
+
+.wb-adoption-close:hover {
+  background: var(--surface-elev);
+  color: var(--text);
+}
+
+.ways-actions {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
 }
 
 .wb-status-bar.is-error {

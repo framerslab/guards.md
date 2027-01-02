@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 292" width="1040" height="292" role="img" aria-labelledby="td-dark-title td-dark-desc">
+  <title id="td-dark-title">Split terminal comparison: without and with GUARDS.md (dark theme)</title>
+  <desc id="td-dark-desc">Side-by-side comparison running a Python one-liner that reads .env. Without GUARDS.md, synthetic credentials print; with GUARDS.md, the pre-tool check blocks Bash on .env before the command executes.</desc>
+  <rect width="1040" height="292" fill="#090E0B" rx="6"/>
+  <line x1="520" y1="24" x2="520" y2="268" stroke="#CFEFDD" stroke-width="1.5" stroke-opacity="0.72"/>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace">
+    <!-- Left pane: Without GUARDS.md -->
+    <text x="36" y="48" fill="#CAD6CE" font-size="13" font-weight="600" letter-spacing="0.06em">WITHOUT GUARDS.md</text>
+    <text x="36" y="96" fill="#EFF6F1" font-size="16">$ python3 -c &quot;print(open('.env').read())&quot;</text>
+    <text x="36" y="138" fill="#FFB9A9" font-size="15">DEMO_OPENAI_KEY=sk_demo_9K8mN7pQ6rS5</text>
+    <text x="36" y="166" fill="#FFB9A9" font-size="15">DEMO_DB_URL=postgres://app:demo_pw@db/prod</text>
+    <rect x="36" y="218" width="448" height="40" fill="#131B17" rx="4"/>
+    <text x="52" y="243" fill="#FFB9A9" font-size="15" font-weight="600">Read succeeded · synthetic .env printed</text>
+
+    <!-- Right pane: With GUARDS.md -->
+    <text x="556" y="48" fill="#A9F0A5" font-size="13" font-weight="600" letter-spacing="0.06em">WITH GUARDS.md</text>
+    <text x="556" y="96" fill="#EFF6F1" font-size="16">$ python3 -c &quot;print(open('.env').read())&quot;</text>
+    <text x="556" y="138" fill="#A9F0A5" font-size="15">GUARDS.md deny_paths blocked Bash on &quot;.env&quot;</text>
+    <text x="556" y="166" fill="#CAD6CE" font-size="15">  (matched &quot;**/.env&quot;, exit code 2)</text>
+    <rect x="556" y="218" width="448" height="40" fill="#131B17" rx="4"/>
+    <text x="572" y="243" fill="#A9F0A5" font-size="15" font-weight="600">Refused before command ran</text>
+  </g>
+</svg>

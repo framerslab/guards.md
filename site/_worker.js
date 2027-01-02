@@ -25,7 +25,7 @@ import {
   runRandomCutEquivalence,
   validateCustomDetectorsConfig,
 } from './tier0-engine.js';
-import { createDefaultGuardsPolicy, GuardsPolicyParseError, parseSubfolderPolicy } from './editor/reader.js?v=20270101o';
+import { createDefaultGuardsPolicy, GuardsPolicyParseError, parseSubfolderPolicy } from './editor/reader.js?v=20270102a';
 import { compilePolicyFromPrompt } from './guards-compiler.js';
 
 // Names of ours that show this site, other than www.guards.md. A page asked for on one of them is sent to www.guards.md, so that

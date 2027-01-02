@@ -460,6 +460,59 @@ jobs:
           grep -q "config/master.p12" "$TMP/disc/GUARDS.md"
           grep -q "guards-md:start" "$TMP/disc/llms.txt"
           node "$CLI" sync --dir "$TMP/disc" --check
+          TEST_JSON="$(node "$CLI" test --dir "$TMP/disc" --json)"
+          TEST_JSON="$TEST_JSON" node -e '
+            const r = JSON.parse(process.env.TEST_JSON);
+            if (!r.ok || !r.policyFound || !r.policyValid || !r.hookInstalled || !r.hookRecognized || !r.wiringOk || !r.isolatedChecks?.hookExecuted || !r.isolatedChecks?.hookBlockedSyntheticRead || !r.isolatedChecks?.splitStreamRedacted || !r.isolatedChecks?.tempFixtureCleaned) {
+              throw new Error("guards-md test --json failed: " + JSON.stringify(r));
+            }
+          '
+          mkdir -p "$TMP/unprotected"
+          set +e
+          UNPROT_JSON="$(node "$CLI" test --dir "$TMP/unprotected" --json 2>/dev/null)"
+          RC_UNPROTECTED=$?
+          set -e
+          test "$RC_UNPROTECTED" -eq 1
+          UNPROT_JSON="$UNPROT_JSON" node -e '
+            const r = JSON.parse(process.env.UNPROT_JSON);
+            if (r.ok !== false || r.policyFound !== false) {
+              throw new Error("Expected ok=false and policyFound=false: " + JSON.stringify(r));
+            }
+          '
+          mkdir -p "$TMP/unwired/.guards"
+          cp "$TMP/disc/GUARDS.md" "$TMP/unwired/GUARDS.md"
+          cp "$TMP/disc/.guards/deny-paths-hook.mjs" "$TMP/unwired/.guards/deny-paths-hook.mjs"
+          set +e
+          UNWIRED_JSON="$(node "$CLI" test --dir "$TMP/unwired" --json 2>/dev/null)"
+          RC_UNWIRED=$?
+          set -e
+          test "$RC_UNWIRED" -eq 1
+          UNWIRED_JSON="$UNWIRED_JSON" node -e '
+            const r = JSON.parse(process.env.UNWIRED_JSON);
+            if (r.ok !== false || r.wiringOk !== false) {
+              throw new Error("Expected ok=false and wiringOk=false for unwired hook: " + JSON.stringify(r));
+            }
+          '
+          mkdir -p "$TMP/disabled-claude/.claude"
+          node "$CLI" init --dir "$TMP/disabled-claude" --agent claude >/dev/null
+          node -e '
+            const fs = require("fs");
+            const p = process.argv[1];
+            const s = JSON.parse(fs.readFileSync(p, "utf8"));
+            s.disableAllHooks = true;
+            fs.writeFileSync(p, JSON.stringify(s, null, 2));
+          ' "$TMP/disabled-claude/.claude/settings.json"
+          set +e
+          DIS_JSON="$(node "$CLI" test --dir "$TMP/disabled-claude" --json 2>/dev/null)"
+          RC_DIS=$?
+          set -e
+          test "$RC_DIS" -eq 1
+          DIS_JSON="$DIS_JSON" node -e '
+            const r = JSON.parse(process.env.DIS_JSON);
+            if (r.ok !== false || r.wiringOk !== false) {
+              throw new Error("Expected ok=false and wiringOk=false when Claude disableAllHooks=true: " + JSON.stringify(r));
+            }
+          '
 
           # Build-generated llms.txt refusal check
           mkdir -p "$TMP/disc/app/llms.txt"

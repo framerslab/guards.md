@@ -5931,6 +5931,9 @@ function runHookRuntime(deps) {
           const replaces = isSure && !isAgain;
           sets.push(variable);
           setIn.delete(variable);
+          if (!values.every(Boolean)) {
+            for (const [id, name] of loopNames) if (name === variable) loopNames.delete(id);
+          }
           vars.set(variable, new Set([...(replaces ? [] : vars.get(variable) || ['']), ...values].slice(0, VALUES_MAX)));
         };
         const assign = (word) => {
@@ -8062,7 +8065,8 @@ function runHookRuntime(deps) {
           const handed = () => textsInto(u).join('\n') || null;
           // echo notes | xargs rm -rf: the names come from the pipe.
           const more = u.xargs && !u.own.some((w) => w.text.includes('{}')) ? (handed() || '').slice(0, 20000).split(/\s+/).filter(Boolean).slice(0, 200).map((text) => ({ text })) : [];
-          const words = [...u.own.map((w) => withTemp(w, cmdStr)).map((w) => (u.c.loops.length > 0 && (w.from?.refs || []).length > 0 ? { ...w, isFromLoop: true } : w)), ...more];
+          const inFn = within.size > 0 || (functions.size > 0 && (kinds.includes('{') || u.c.front.includes('function')));
+          const words = [...u.own.map((w) => withTemp(w, cmdStr, inFn)).map((w) => (u.c.loops.length > 0 && (w.from?.refs || []).length > 0 ? { ...w, isFromLoop: true } : w)), ...more];
           const fed = more.length === 0 && u.c.piped ? units.filter((v) => v.c.pipe === u.c.pipe && v.c.n < u.c.n && v.own.length > 0).map((v) => v.own.map((w) => w.text)) : null;
           readCommandWords(words, actionRun, { to: u.to, from: u.from.map((w) => w.text), fed, handed, dir: u.dirs[0], isAway: running.isAway });
         }
@@ -8283,11 +8287,11 @@ function runHookRuntime(deps) {
   let isPartOfList = false; // one word of a command that a tool takes as a list
   // $TMPDIR is a temporary folder also where nobody has set it, and so is what the line makes with mktemp, for a function that is written first:
   // cleanup() { rm -rf "$DIR"; }; DIR=$(mktemp -d); trap cleanup EXIT.
-  const withTemp = (w, line) => {
+  const withTemp = (w, line, inFn = false) => {
     const name = (w.from?.refs || []).length === 1 ? String(w.from.refs[0].name) : '';
     const value = w.text.includes(UNKNOWN) ? UNKNOWN : process.env[name] && w.text.includes(process.env[name]) ? process.env[name] : '';
     if (!value) return w;
-    if (/^[A-Za-z_]\w{0,99}$/.test(name) && new RegExp(`(?:^|[\\s;&({])${name}=["']?(?:\\$\\(|\\x60)\\s{0,9}mktemp\\b`).test(line)) return { ...w, text: w.text.replace(value, '/tmp/guards-md-not-made-yet') };
+    if (inFn && /^[A-Za-z_]\w{0,99}$/.test(name) && new RegExp(`(?:^|[\\s;&({])${name}=["']?(?:\\$\\(|\\x60)\\s{0,9}mktemp\\b`).test(line)) return { ...w, text: w.text.replace(value, '/tmp/guards-md-not-made-yet') };
     return value === UNKNOWN && /^(?:TMPDIR|TMP|TEMP|RUNNER_TEMP)$/.test(name) ? { ...w, text: w.text.replace(UNKNOWN, '/tmp/.') } : w;
   };
   const opened = new Set(); // each script is read once for a call
@@ -8422,13 +8426,13 @@ function runHookRuntime(deps) {
       if (isProgram) { // node scripts/release.mjs: what it hands to execSync and the like
         if (!name || !/\.(?:[cm]?[jt]sx?|py|rb|pl|php)$/.test(name) || /(?:^|[\\/])node_modules[\\/]/.test(name)) return found;
         const code = smallText(hPath.resolve(at, name));
-        if (code) give(hPath.resolve(at, name), commandsOfProgram(code), at);
+        if (code) give(hPath.resolve(at, name), commandsOfProgram(code, it.program || name), at);
         return found;
       }
       if (!name || (!isShell && !/[\\/]/.test(name)) || name.length > 1000) return found;
       const file = hPath.resolve(at, name);
       const text = smallText(file);
-      if (text && !isShell && /^#!.*\b(?:node|bun|deno|tsx|python[0-9.]*|ruby|perl|php)\b/.test(text.slice(0, 200))) give(file, commandsOfProgram(text), at); // ./release.mjs
+      if (text && !isShell && /^#!.*\b(?:node|bun|deno|tsx|python[0-9.]*|ruby|perl|php)\b/.test(text.slice(0, 200))) give(file, commandsOfProgram(text, file), at); // ./release.mjs
       else if (text && (isShell || /^#!.*\b(?:ba|z|da|k|a)?sh\b/.test(text.slice(0, 200)) || (/\.(?:sh|bash|zsh)$/.test(name) && !text.startsWith('#!')))) give(file, text, at);
     }
     return found;
@@ -8477,7 +8481,7 @@ function runHookRuntime(deps) {
   // Git Bash has folders of its own, which Node does not find: /etc, /usr/local.
   const ofGitBash = (text) => windows && /^\/(?!var\/tmp(?:\/|$))(?:etc|usr|bin|sbin|var|opt|home|root|lib(?:32|64)?|srv|boot|mnt|media|sys|proc|run|users|library|system|applications|private|volumes|mingw(?:32|64)|ucrt64|clang64)(?:\/|$)/i.test(text);
   // What is lost with one place. `names`: patterns of which a file in it has to fit one. `first`: of its first part below that place.
-  const lostWith = (abs, { isWhole, names = [], first = '', isFolderName = false }) => {
+  const lostWith = (abs, { isWhole, names = [], first = '', isFolderName = false, checkFile = null }) => {
     const target = resolveRealPathBestEffort(abs);
     if (/^(?:\/dev\/(?:null|stdin|stdout|stderr|fd\/|tty)|nul$)/i.test(abs)) return '';
     const isTempItself = !first && tempFolders.some((dir) => samePath(dir, target) || samePath(dir, abs)); // on macOS /tmp is a link
@@ -8489,19 +8493,54 @@ function runHookRuntime(deps) {
     if (/^\.git(?:\/|$)/.test(rel)) return 'that is where git keeps its copies';
     if (AGAIN_RE.test(rel)) return '';
     if (!isWhole) return lostFiles(unsavedIn(rel, { isNew: false }) || [], CHANGES); // by its own name: a changed file counts, a new one goes
-    if (rel === '' && names.length === 0 && !first) return 'that is the whole project';
+    if (rel === '' && names.length === 0 && !first && !checkFile) return 'that is the whole project';
     const files = unsavedIn(rel);
-    const fits = (file) => (names.length === 0 || (isFolderName ? file.split('/').slice(0, -1) : [file.split('/').pop()]).some((part) => names.some((name) => name.test(part)))) && (!first || nameTest(first).test(file.slice(rel ? rel.length + 1 : 0).split('/')[0]));
+    const fits = (file) => (checkFile ? checkFile(rel ? file.slice(rel.length + 1) : file) : (names.length === 0 || (isFolderName ? file.split('/').slice(0, -1) : [file.split('/').pop()]).some((part) => names.some((name) => name.test(part))))) && (!first || nameTest(first).test(file.slice(rel ? rel.length + 1 : 0).split('/')[0]));
     return lostFiles(files && files.filter(fits));
   };
-  const lostByFind = (words, place) => {
+  const isFindRemoverRun = (run) => {
+    const prog = run[0]?.text || '';
+    return /(?:^|\/)(?:rm|unlink|shred|trash)$/.test(prog)
+      || (/(?:^|\/)(?:ba|z|da|k|a)?sh$/.test(prog) && /^-\w*c$/.test(run[1]?.text || '') && /(?:^|[\s;&|(/])(?:rm|unlink|shred|trash)\s/.test(run[2]?.text || ''));
+  };
+  const isFindFolderRemoverRun = (run) => {
+    const prog = run[0]?.text || '';
+    const args = run.slice(1).map((w) => w.text || '');
+    if (/(?:^|\/)(?:rimraf|trash)$/.test(prog)) return true;
+    if (/(?:^|\/)rm$/.test(prog)) return args.some((a) => /^(?:-[a-zA-Z]{0,20}[rR]|--recursive$)/.test(a));
+    return /(?:^|\/)(?:ba|z|da|k|a)?sh$/.test(prog) && /^-\w{0,10}c$/.test(args[0] || '')
+      && /(?:^|[\s;&|(/])(?:rimraf|trash|rm\s{1,20}[^;&|\n]{0,200}(?:-[a-zA-Z]{0,20}[rR]|--recursive))\b/.test((args[1] || '').slice(0, 400));
+  };
+  const lostByFind = (words, place, hasAction = true) => {
     const end = words.findIndex((word) => /^[-(!]/.test(word));
     if (words.some((word, i) => /^-i?name$/.test(words[i - 1]) && word === '.git')) return 'that is where git keeps its copies';
-    if (words.includes('-empty')) return ''; // nothing is in them
-    const isNot = (i) => /^(?:!|-not)$/.test(words[i - 2] || '');
-    const names = words.flatMap((word, i) => (/^-i?name$/.test(words[i - 1]) && !isNot(i) ? [nameTest(word)] : []));
+    const exprWords = end === -1 ? [] : words.slice(end);
+    const tree = exprWords.length > 0 ? readFind(exprWords.map((text) => ({ text }))) : { op: '-true' };
+    const hasExplicitPrint = !hasAction && exprWords.some((w) => /^-(?:print0?|ls)$/.test(w));
+    const reachesRemoval = (file, forFolder = false) => {
+      const done = { runs: [], deletes: false, prints: false, pruned: false };
+      const res = askFind(tree, file, done);
+      if (!hasAction) return hasExplicitPrint ? done.prints : (res & 1) !== 0;
+      if (forFolder) return done.runs.some(isFindFolderRemoverRun);
+      return Boolean(done.deletes || done.runs.some(isFindRemoverRun));
+    };
     for (const text of end === 0 ? ['.'] : words.slice(0, end === -1 ? undefined : end)) {
-      const lost = /\uE001|__UNKNOWN__/.test(text) ? 'the line does not say which folder that is' : ofGitBash(text) ? 'it is outside the project' : lostWith(place(text), { isWhole: true, names, isFolderName: words.some((word, i) => word === 'd' && words[i - 1] === '-type') });
+      if (/\uE001|__UNKNOWN__/.test(text)) return 'the line does not say which folder that is';
+      if (ofGitBash(text)) return 'it is outside the project';
+      const prefix = text === '/' ? '/' : text.replace(/\/+$/, '') || '.';
+      const startName = prefix === '.' || prefix === '..' || prefix === '/' ? prefix : hPath.posix.basename(prefix);
+      const joinPrinted = (sub) => (!sub ? text : prefix === '/' ? `/${sub}` : `${prefix}/${sub}`);
+      const checkFile = exprWords.length > 0 ? (subFile) => {
+        if (!subFile) return reachesRemoval({ name: startName, printed: text, folder: false, link: false, size: () => 1 }, false);
+        if (reachesRemoval({ name: startName, printed: text, folder: true, link: false, size: () => 1 }, true)) return true;
+        const parts = subFile.split('/');
+        for (let idx = 0; idx < parts.length - 1; idx += 1) {
+          const subDir = parts.slice(0, idx + 1).join('/');
+          if (reachesRemoval({ name: parts[idx], printed: joinPrinted(subDir), folder: true, link: false, size: () => 1 }, true)) return true;
+        }
+        return reachesRemoval({ name: parts[parts.length - 1], printed: joinPrinted(subFile), folder: false, link: false, size: () => 1 }, false);
+      } : null;
+      const lost = lostWith(place(text), { isWhole: true, checkFile });
       if (lost) return lost;
     }
     return '';
@@ -8511,7 +8550,7 @@ function runHookRuntime(deps) {
     const place = (text) => hPath.resolve(dir, text.replace(/^~(?=[\\/]|$)/, () => homeFolder));
     for (const [program, ...words] of fed) {
       const named = words.filter((word) => !/^-/.test(word));
-      if (/(?:^|\/)g?find$/.test(program)) return lostByFind(words, place);
+      if (/(?:^|\/)g?find$/.test(program)) return lostByFind(words, place, false);
       if (/(?:^|\/)(?:ls|fd|fdfind|tree)$/.test(program)) {
         for (const text of named.length > 0 ? named : ['.']) {
           const cut = text.search(/[*?[]/);
@@ -8592,7 +8631,8 @@ function runHookRuntime(deps) {
     if (plain[0] === 'switch') return has('-f', '--force', '--discard-changes') ? everywhere() : '';
     if (plain[0] === 'checkout') {
       if (has('-f', '--force') && paths.length === 0) return everywhere();
-      const named = paths.length > 0 ? paths : dashes !== -1 && it.fed ? ['.'] : plain.slice(1).filter((text) => text === '.' || (!has('-b', '-B') && hFs.existsSync(hPath.resolve(home, text)) && /[./]/.test(text)));
+      const isRevision = (text) => Boolean(gitAnswers(['rev-parse', '--verify', '--quiet', `${text}^{commit}`]));
+      const named = paths.length > 0 ? paths : dashes !== -1 && it.fed ? ['.'] : plain.slice(1).filter((text) => text === '.' || (!has('-b', '-B') && hFs.existsSync(hPath.resolve(home, text)) && (/[./]/.test(text) || !isRevision(text))));
       return named.length > 0 ? among(named, { isNew: false }) : '';
     }
     if (plain[0] === 'rm') return has('-f', '--force') && !has('--cached') ? among(plain.slice(1), { isNew: false }) : '';
@@ -10884,7 +10924,7 @@ const withoutComments = (text) => text.replace(/(^|\s)#.*$/gm, '$1');
 // What a key says at the top level of a text, with the lines that belong to it, or null. Of two the last one counts.
 const aiderValue = (text, key) => [...text.matchAll(new RegExp(`^\uFEFF?["']?${key}["']?[ \\t]*:(?:[ \\t]*\\[[^\\]]*\\])?.*(?:\\r?\\n(?:[ \\t#-].*)?)*`, 'gm'))].map((m) => withoutComments(m[0])).pop() ?? null;
 // Whether a line of ours at the end would break the file: behind the closing brace of settings in braces, as JSON has them, or behind a "..." line.
-const isShutAider = (text, at, theirs) => /^\s*(?:(?:%.*|---)\s+)*\{/.test(withoutComments(theirs)) || /^\.{3}(?:\s|$)/m.test(withoutComments(at ? text.slice(0, at.from) : text));
+const isShutAider = (text, at, theirs) => /^[ \t\r\n]*(?:%[^\r\n]*\r?\n[ \t\r\n]*|---[ \t\r\n]+)*\{/.test(withoutComments(theirs)) || /^\.{3}(?:\s|$)/m.test(withoutComments(at ? text.slice(0, at.from) : text));
 // Which of our keys a person sets. A second one would replace the first when Aider reads the file, so that key is theirs, and the other one stays
 // ours. Where lines of their own stand in the block it is left as it is, and of a key that is there twice the last one counts. One in the block
 // that has lost what is ours is no key of theirs, so then only what stands below the block counts.
@@ -11498,10 +11538,26 @@ function cmdInit(args) {
   }
 
   else if (hasActions) {
-    const old = readOwnText(guardsPath);
+    let old = '';
+    try {
+      refuseElsewhere(dir, guardsPath);
+      refuseDeadLink(guardsPath);
+      old = readOwnText(guardsPath);
+    } catch (err) {
+      if (!(err instanceof LeaveAlone) && !err.code) throw err;
+      console.error(`${err instanceof LeaveAlone ? err.message : `${guardsPath} cannot be read (${err.code})`}. Nothing was written.`);
+      process.exit(1);
+    }
     const next = withActionRules(old);
     if (next === null) notes.push('GUARDS.md has rules for actions already, so they stay as they are.');
     else {
+      try {
+        refuseUnwritable(guardsPath);
+      } catch (err) {
+        if (!(err instanceof LeaveAlone)) throw err;
+        console.error(`${err.message}. Nothing was written.`);
+        process.exit(1);
+      }
       plannedWrites.push(guardsPath);
       policyText = next;
       if (!dryRun) fs.writeFileSync(guardsPath, next, 'utf8');

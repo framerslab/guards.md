@@ -208,7 +208,7 @@ const look = async () => {
       const name = `${page.replace(/\W+/g, '-').replace(/^-|-$/g, '') || 'home'}-${width}-${theme}`;
       if (shots) await tab.screenshot({ path: path.join(shots, `${name}.png`), fullPage: process.argv.includes('--full') });
       const narrow = await tab.evaluate(() => { const b = document.querySelector('.menu-button'); return Boolean(b && b.checkVisibility()); });
-      if (narrow !== width <= 760) say(where, narrow ? 'the menu button shows although the links fit' : 'no menu button');
+      if (narrow !== width <= 992) say(where, narrow ? 'the menu button shows although the links fit' : 'no menu button');
       if (!narrow || page !== pages[0]) continue;
       await tab.click('.menu-button');
       await new Promise((r) => { setTimeout(r, 320); });

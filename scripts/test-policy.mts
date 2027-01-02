@@ -13,10 +13,16 @@ import {
 } from '../packages/guards-sdk/index.mjs';
 
 const cli = fileURLToPath(new URL('../packages/guards-cli/guards-md.mjs', import.meta.url));
-const doc = (body = '') => `---\nguards_spec: "1.0"\n${body}\n---\n`;
-const paths = (policy) => policy.piiRedaction.denyPaths;
+interface PolicyRunResult {
+  code: number | null;
+  out: string;
+  stdout: string;
+}
 
-function project(t) {
+const doc = (body: string = ''): string => `---\nguards_spec: "1.0"\n${body}\n---\n`;
+const paths = (policy: { piiRedaction: { denyPaths: string[] } }): string[] => policy.piiRedaction.denyPaths;
+
+function project(t: any) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guards-policy-')));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const dir = path.join(home, 'shop');
@@ -25,7 +31,7 @@ function project(t) {
     fs.mkdirSync(path.dirname(file(name)), { recursive: true });
     fs.writeFileSync(file(name), value);
   };
-  const run = (args, input, cwd = dir, command = process.execPath) => {
+  const run = (args: string[], input?: string | Buffer, cwd: string = dir, command: string = process.execPath): PolicyRunResult => {
     const env = { ...process.env, HOME: home, USERPROFILE: home, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1' };
     for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GUARDS_REPO_ROOT', 'CLAUDE_PROJECT_DIR']) delete env[key];
     const result = spawnSync(command, args, { cwd, input, encoding: 'utf8', env, timeout: 20000 });
@@ -44,7 +50,7 @@ function project(t) {
   };
 }
 
-function ok(result) {
+function ok(result: PolicyRunResult): string {
   assert.equal(result.code, 0, result.out);
   return result.out;
 }
@@ -93,7 +99,7 @@ test('the version comes first, then the earliest bad line', () => {
     [doc('bad: 1\nmode:\tbad'), 3], [doc('redaction:\n  categories:\n    - EMAIL\n    - UNKNOWN'), 6],
     [doc(`redaction:\n  denylist:\n    - x\n    - ${'z'.repeat(65)}\n  max_token_chars: 64`), 6],
     [doc('deny_paths: ["a" "b"]'), 3], [doc('deny_paths:\n  - - x'), 4],
-  ]) assert.throws(() => parseGuardsPolicy(input), { name: 'GuardsPolicyParseError', line });
+  ] as Array<[string, number]>) assert.throws(() => parseGuardsPolicy(input), { name: 'GuardsPolicyParseError', line });
 });
 
 test('only a small x or o starts a hexadecimal or octal number', () => {
@@ -211,12 +217,12 @@ test('memory blocks findings only, through the pipeline and gate, with dry-run r
 test('category-tag and ENV_SECRET_ASSIGNMENT preserve the documented names', () => {
   const policy = parseGuardsPolicy(doc('redaction:\n  style: category-tag\n  categories: [ENV_SECRET_ASSIGNMENT]'));
   assert.deepEqual(policy.piiRedaction.categories, ['ENV_SECRET_ASSIGNMENT']);
-  assert.ok(policyToScanOptions(policy).categories.has('PASSWORD'));
+  assert.ok((policyToScanOptions(policy).categories as Set<string>).has('PASSWORD'));
   assert.equal(redactOnePass('alice@company.org', { style: 'category-tag' }), '[EMAIL]');
 });
 
 test('two-argument joins take only the listed patterns, even after copying the policy', async () => {
-  const other = await import('../packages/guards-cli/guards-core.mjs?second');
+  const other: any = await import('../packages/guards-cli/guards-core.mjs?second' as string);
   const parent = parseGuardsPolicy(doc('deny_paths: [a]'));
   const child = parseGuardsPolicy(doc('mode: dry-run\ndeny_paths: [A, b]'));
   assert.deepEqual(paths(mergeGuardsPolicies(parent, child)), ['**/a', '**/b']);
@@ -259,7 +265,7 @@ test('the MCP server reads request policies only for extra paths', (t) => {
   const p = project(t);
   p.put('GUARDS.md', doc('deny_paths: [base]'));
   const markdown = '---\nguards_spec: 2.0\nredaction:\n  denylist: [hello]\ndeny_paths: [child]\n---';
-  const calls = [['guards_redact', { text: 'hello' }], ...['base', 'child', 'free'].map((name) => ['guards_check_path', { path: name }])];
+  const calls: Array<[string, Record<string, string>]> = [['guards_redact', { text: 'hello' }], ...['base', 'child', 'free'].map((name): [string, Record<string, string>] => ['guards_check_path', { path: name }])];
   const input = calls.map(([name, args], id) => JSON.stringify({
     jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: { ...args, markdown } },
   })).join('\n');
@@ -396,10 +402,10 @@ test('conversion refuses in one sentence and writes nothing', (t) => {
     [['GUARDRAILS.md', '--out', 'no/GUARDS.md'], /^There is no folder .*no\. Nothing was written\.$/],
     [['GUARDRAILS.md', '--force', '--out', 'src'], /src is a folder\. Name the file to write\. Nothing was written\.$/],
     [['open.md'], /open\.md starts a header with --- in line 1, and no second --- ends it\. Nothing was written\.$/],
-    ...loose.map((_, i) => [[`loose${i}.md`], /loose\d\.md has to start with --- in line 1, with nothing before or behind it\. Nothing was written\.$/]),
+    ...loose.map((_, i): [string[], RegExp] => [[`loose${i}.md`], /loose\d\.md has to start with --- in line 1, with nothing before or behind it\. Nothing was written\.$/]),
     [['wrong.md'], /wrong\.md could not be converted: line 3: .* Nothing was written\.$/],
     [['latin.md'], /latin\.md could not be converted: line 1: Save the file as UTF-8\. Nothing was written\.$/],
-  ]) {
+  ] as Array<[string[], RegExp]>) {
     const r = p.cmd('convert-guardrails', ...args);
     assert.equal(r.code, 1, r.out);
     assert.match(r.out.trim(), said); // the whole answer: no stack trace

@@ -411,7 +411,7 @@ public static class GuardsEngine
                 try { StripInlineComment(raw, i + 1); version = ParseYamlString(raw, i + 1); }
                 catch (GuardsPolicyParseException) { continue; }
                 policy.GuardsSpec = version;
-                if (version is not ("1.0" or "1.1"))
+                if (!version.Contains('\uFFFD') && version is not ("1.0" or "1.1"))
                     throw new GuardsPolicyParseException($"this file is written for {version}, and this program reads 1.0 and 1.1. Update the program", i + 1);
             }
             else if (indent == 2 && redaction && key == "max_token_chars" && limit is null &&

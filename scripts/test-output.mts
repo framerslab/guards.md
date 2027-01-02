@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// test-output.mjs: what guards-md and mcp-guards write arrives whole, also when the program that reads it is slow, and a reader that
+// test-output.mts: what guards-md and mcp-guards write arrives whole, also when the program that reads it is slow, and a reader that
 // goes away early is no error.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -11,14 +11,20 @@ const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packa
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guards-output-')));
 let checks = 0;
 let wrong = 0;
-const is = (what, ok, detail = '') => {
+interface PipeRunResult {
+  out: string;
+  code: number | null;
+  err: string;
+}
+
+const is = (what: string, ok: unknown, detail: string = ''): void => {
   checks += 1;
   if (ok) return;
   wrong += 1;
   console.error(`WRONG: ${what}\n    ${String(detail).slice(0, 500)}`);
 };
 // The reader waits first, so that the pipe between the two is full long before it starts. With `stop` it goes away after so many characters.
-const run = (args, input, stop = Infinity) => new Promise((resolve) => {
+const run = (args: string[], input: string, stop: number = Infinity): Promise<PipeRunResult> => new Promise<PipeRunResult>((resolve) => {
   const child = spawn(process.execPath, [CLI, ...args], { cwd: dir, env: { ...process.env, HOME: dir, USERPROFILE: dir } });
   let out = '';
   let err = '';
@@ -51,7 +57,7 @@ const log = 'compiled module number seventeen without a warning\n'.repeat(12000)
 {
   const ask = (n) => Array.from({ length: n }, (_, i) => JSON.stringify({ jsonrpc: '2.0', id: i, method: 'tools/list' })).join('\n'); // no line end after the last one
   const answers = (text) => text.trim().split('\n').map((l) => JSON.parse(l).id);
-  for (const [name, args] of [['the MCP server', ['mcp-server']], ['the proxy in front of it', ['mcp-wrap', '--', process.execPath, CLI, 'mcp-server']]]) {
+  for (const [name, args] of [['the MCP server', ['mcp-server']], ['the proxy in front of it', ['mcp-wrap', '--', process.execPath, CLI, 'mcp-server']]] as Array<[string, string[]]>) {
     const r = await run(args, ask(60));
     let ids = [];
     try {

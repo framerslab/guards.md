@@ -17,20 +17,24 @@
   <meta name="twitter:description" content="Which commands, addresses and tools count as publishing, pushing, deploying, deleting, paying or posting in GUARDS.md, and what goes through." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.guards.md/docs/actions/" />
-  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
-  <link rel="icon" href="/favicon.ico" sizes="48x48 96x96" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" type="image/x-icon" />
   <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/icon-serp-96.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/site.webmanifest" />
   <meta property="og:site_name" content="GUARDS.md" />
-  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101m" />
+  <meta property="og:image" content="https://www.guards.md/og-image.png?v=20270101n" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101m" />
-  <script src="/theme-init.js?v=20270101m"></script>
-  <link rel="stylesheet" href="/styles.css?v=20270101m" />
+  <meta name="twitter:image" content="https://www.guards.md/og-image.png?v=20270101n" />
+  <script src="/theme-init.js?v=20270101n"></script>
+  <link rel="stylesheet" href="/styles.css?v=20270101n" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -248,7 +252,7 @@ actions:
           </table>
         </div>
         <p>One call can belong to two names. <code>gh release create v1.2.0</code> belongs to <code class="nb">publish_package</code> and to <code class="nb">post_public</code>, and <code>terraform destroy</code> to <code class="nb">deploy</code> and to <code class="nb">delete_data</code>. When one of the two says <code class="nb">deny</code>, the call is refused.</p>
-        <p><strong>Who applies them.</strong> The check that <code>npx guards-md init <span class="nb">--hooks</span></code> sets up applies these rules in your coding agent. <code class="nb">mcp-guards</code> applies them to the tools of an MCP server. It can't ask anybody, so there <code class="nb">ask</code> refuses. In your own JavaScript app <code class="nb">guardToolCall</code> in <code class="nb">guards-sdk</code> applies them, and leaves the question to the app. The libraries for the other languages read the rules from version 1.6.1 on and hand them to your program. They do not judge a command by themselves. The lists here are those of the check, and they can grow.</p>
+        <p><strong>Who applies them.</strong> The check that <code>npx <span class="nb">guards-md</span> init <span class="nb">--hooks</span></code> sets up applies these rules in your coding agent. <code class="nb">mcp-guards</code> applies them to the tools of an MCP server. It can't ask anybody, so there <code class="nb">ask</code> refuses. In your own JavaScript app <code class="nb">guardToolCall</code> in <code class="nb">guards-sdk</code> applies them, and leaves the question to the app. The libraries for the other languages read the rules from version 1.6.1 on and hand them to your program. They do not judge a command by themselves. The lists here are those of the check, and they can grow.</p>
       </div>
     </section>
 
@@ -264,7 +268,7 @@ actions:
         <p><strong>What the check can't see</strong></p>
         <ul class="plain-list">
           <li>A program that does something else than its name says, and a compiled program. The check knows a program by its name and never looks into it.</li>
-          <li>What a script does by itself. In JavaScript, TypeScript, Python, Ruby, Perl and PHP the check looks for <a href="#scripts-of-the-project">the commands that a script starts</a>, and for nothing else. A request that it sends, a file that it deletes, a second file that it loads and a command in the way of zx and Bun (`<code class="nb">$</code>npm publish<code class="nb"> </code><code class="nb">) go through</code></li>
+          <li>What a script does by itself. In JavaScript, TypeScript, Python, Ruby, Perl and PHP the check looks for <a href="#scripts-of-the-project">the commands that a script starts</a>, and for nothing else. A request that it sends, a file that it deletes, a second file that it loads and a tagged template in the way of zx (<code class="nb">await $</code>) go through.</li>
           <li>A Python program that is started by another name than its file: <code>python <span class="nb">-m</span> tasks.<wbr>release</code>, <code>uv run release.<wbr>py</code>.</li>
           <li>The tasks of a runner that isn't in the table of <a href="#scripts-of-the-project">scripts</a>: <code class="nb">rake deploy</code>, <code class="nb">turbo run deploy</code>.</li>
           <li>A script that comes from the web: <code>curl <span class="nb">-fsSL</span> https:/<wbr>/<wbr>example.<wbr>com/<wbr>install.<wbr>sh | sh</code>.</li>
@@ -307,7 +311,7 @@ actions:
           <li>The words that count are the first ones behind the program that are neither a flag nor the value of a flag. <code>npm <span class="nb">--registry</span> https:/<wbr>/<wbr>registry.<wbr>example publish</code> is read as <code class="nb">npm publish</code>.</li>
           <li>A variable is filled in when the same line sets it to a plain text, as in <code>P=publish; npm $P</code>. <code class="nb">$( )</code> is filled in when a single <code class="nb">echo</code>, a single <code class="nb">printf</code> or a <code class="nb">cat</code> of a here-document stands in it. Anything else of that kind is unknown.</li>
           <li><code class="nb">--help</code>, <code class="nb">-h</code> and <code class="nb">--version</code> let a command go through, and so does <code class="nb">aws ... help</code>. In programs in which <code class="nb">-h</code> names a host, such as <code class="nb">psql</code> and <code class="nb">mysql</code>, <code class="nb">-h</code> does not.</li>
-          <li>A dry run lets a command go through only when the last column of its table names the flag. The last word on it counts, so <code class="nb">--dry-run --no-dry-run</code>, <code class="nb">--dry-run=false</code> and <code class="nb">--dry-run=none</code> are real runs. For npm and pnpm <code class="nb">--dry-run false</code> is one too. Behind <code class="nb">--</code> a flag doesn't count.</li>
+          <li>A dry run lets a command go through only when the last column of its table names the flag. The last word on it counts, so <code><span class="nb">--dry-run</span> <span class="nb">--no-dry-run</span></code>, <code class="nb">--dry-run=false</code> and <code class="nb">--dry-run=none</code> are real runs. For npm and pnpm <code class="nb">--dry-run false</code> is one too. Behind <code class="nb">--</code> a flag doesn't count.</li>
         </ul>
         <p>In the tables, <code class="nb">a / b</code> means one or the other, <code class="nb">*</code> is any text, and <code class="nb">…</code> stands for any words in between.</p>
       </div>
@@ -477,7 +481,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">npm</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code>dist-tag / dist-tags</code> <code>add / set / rm / remove / delete</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code><span class="nb">dist-tag</span> / <span class="nb">dist-tags</span></code> <code>add / set / rm / remove / delete</code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -572,7 +576,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">gradle</code>, <code class="nb">gradlew</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">…</code> <code>publish / *:publish / publishplugins / publishtomavencentral / publishandreleasetomavencentral / publishallpublicationsto*</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">…</code> <code>publish / *:publish / publishplugins / publishto<wbr>mavencentral / publishan<wbr>dreleaset<wbr>omavencentral / publishallpublicationsto*</code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell"><code class="nb">--dry-run</code>, <code class="nb">-m</code></span></td>
               </tr>
               <tr role="row">
@@ -642,7 +646,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">sbt</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">…</code> <code>*publish / *publishsigned / *sonatyperelease / *sonatypebundlerelease / *ci-release</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">…</code> <code>*publish / *publishsigned / *sonatyperelease / *sonatypebundlerelease / <span class="nb">*ci-release</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -667,7 +671,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">hf</code>, <code class="nb">huggingface-cli</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code>upload / upload-large-folder</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code>upload / <span class="nb">upload-large-folder</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -837,13 +841,13 @@ actions:
         <p>Addresses, when the call sends something. <code class="nb">gh api</code> with one of them counts as well:</p>
         <ul class="plain-list">
           <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>pulls/<wbr>*/<wbr>merge</code></li>
-          <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>pulls/<wbr>*/<wbr>update-branch</code></li>
+          <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>pulls/<wbr>*/<wbr><span class="nb">update-branch</span></code></li>
           <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>merges</code></li>
           <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>git/<wbr>refs</code></li>
           <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>git/<wbr>refs/*</code></li>
           <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>contents/*</code></li>
-          <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr>merge-upstream</code></li>
-          <li><code>api.<wbr>github.<wbr>com/<wbr>graphql</code> (when one of these words stands in what is sent: <code class="nb">mergepullrequest</code>, <code>enablepullrequestautomerge</code>, <code>enqueuepullrequest</code>, <code>createcommitonbranch</code>, <code>updatepullrequestbranch</code>, <code class="nb">mergebranch</code>, <code class="nb">createref</code>, <code class="nb">updateref</code>)</li>
+          <li><code>api.<wbr>github.<wbr>com/<wbr>repos/<wbr>*/<wbr><span class="nb">merge-upstream</span></code></li>
+          <li><code>api.<wbr>github.<wbr>com/<wbr>graphql</code> (when one of these words stands in what is sent: <code class="nb">mergepullrequest</code>, <code>enablepul<wbr>lrequesta<wbr>utomerge</code>, <code>enqueuepu<wbr>llrequest</code>, <code>createcom<wbr>mitonbranch</code>, <code>updatepul<wbr>lrequestbranch</code>, <code class="nb">mergebranch</code>, <code class="nb">createref</code>, <code class="nb">updateref</code>)</li>
           <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>merge_<wbr>requests/<wbr>*/<wbr>merge</code></li>
           <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>merge_<wbr>requests/<wbr>*/<wbr>rebase</code></li>
           <li><code>*/<wbr>api/<wbr>v4/<wbr>projects/<wbr>*/<wbr>repository/<wbr>commits</code></li>
@@ -1032,7 +1036,7 @@ actions:
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">kubectl</code>, <code class="nb">oc</code></span></th>
                 <td role="cell" data-label="Words that count"><span class="cell"><code>apply / create / delete / replace / patch / scale / set</code></span></td>
-                <td role="cell" data-label="Goes through with"><span class="cell"><code class="nb">view-last-applied</code>, <code class="nb">edit-last-applied</code>, <code class="nb">set-last-applied</code> as the next word, <code class="nb">--dry-run</code></span></td>
+                <td role="cell" data-label="Goes through with"><span class="cell"><code><span class="nb">view-last-applied</span></code>, <code><span class="nb">edit-last-applied</span></code>, <code class="nb">set-last-applied</code> as the next word, <code class="nb">--dry-run</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">kubectl</code>, <code class="nb">oc</code></span></th>
@@ -1091,7 +1095,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">gcloud</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">run</code> <code class="nb">services</code> <code>replace / update / update-traffic</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">run</code> <code class="nb">services</code> <code>replace / update / <span class="nb">update-traffic</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -1136,12 +1140,12 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">aws</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">cloudformation</code> <code>deploy / create-stack / update-stack / delete-stack / execute-change-set</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">cloudformation</code> <code>deploy / <span class="nb">create-stack</span> / <span class="nb">update-stack</span> / <span class="nb">delete-stack</span> / <span class="nb">execute-change-set</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">aws</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">lambda</code> <code class="nb">update-function-code</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">lambda</code> <code><span class="nb">update-function-code</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell"><code class="nb">--dry-run</code></span></td>
               </tr>
               <tr role="row">
@@ -1151,37 +1155,37 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">aws</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">deploy</code> <code class="nb">create-deployment</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">deploy</code> <code><span class="nb">create-deployment</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">aws</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">ec2</code> <code>terminate-instances / stop-instances / reboot-instances</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">ec2</code> <code><span class="nb">terminate-instances</span> / <span class="nb">stop-instances</span> / <span class="nb">reboot-instances</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell"><code class="nb">--dry-run</code></span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">aws</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">ecs</code> <code>create-service / delete-service / run-task / stop-task</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">ecs</code> <code><span class="nb">create-service</span> / <span class="nb">delete-service</span> / <span class="nb">run-task</span> / <span class="nb">stop-task</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">aws</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">lambda</code> <code>delete-function / publish-version / update-alias</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">lambda</code> <code><span class="nb">delete-function</span> / <span class="nb">publish-version</span> / <span class="nb">update-alias</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">aws</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">elasticbeanstalk</code> <code>update-environment / terminate-environment</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">elasticbeanstalk</code> <code><span class="nb">update-environment</span> / <span class="nb">terminate-environment</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">aws</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">amplify</code> <code>start-job / start-deployment</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">amplify</code> <code><span class="nb">start-job</span> / <span class="nb">start-deployment</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">aws</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">apigateway</code> <code class="nb">create-deployment</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">apigateway</code> <code><span class="nb">create-deployment</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -1231,7 +1235,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">doctl</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">apps</code> <code class="nb">create-deployment</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">apps</code> <code><span class="nb">create-deployment</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -1312,7 +1316,7 @@ actions:
             </tbody>
           </table>
         </div>
-        <p><code class="nb">vercel</code> alone, <code class="nb">vercel &lt;folder&gt;</code> and <code class="nb">vercel --prod</code> deploy. These first words are its other commands and go through: <code class="nb">activity</code>, <code class="nb">agent</code>, <code class="nb">alias</code>, <code class="nb">api</code>, <code class="nb">bisect</code>, <code class="nb">blob</code>, <code class="nb">build</code>, <code class="nb">buy</code>, <code class="nb">cache</code>, <code class="nb">certs</code>, <code class="nb">contract</code>, <code class="nb">crons</code>, <code class="nb">curl</code>, <code class="nb">dev</code>, <code class="nb">develop</code>, <code class="nb">dns</code>, <code class="nb">domains</code>, <code class="nb">edge-config</code>, <code class="nb">env</code>, <code class="nb">flags</code>, <code class="nb">git</code>, <code class="nb">guidance</code>, <code class="nb">help</code>, <code class="nb">httpstat</code>, <code class="nb">i</code>, <code class="nb">init</code>, <code class="nb">inspect</code>, <code class="nb">install</code>, <code class="nb">integration</code>, <code class="nb">integration-resource</code>, <code class="nb">link</code>, <code class="nb">list</code>, <code class="nb">login</code>, <code class="nb">logout</code>, <code class="nb">logs</code>, <code class="nb">ls</code>, <code class="nb">mcp</code>, <code class="nb">metrics</code>, <code class="nb">microfrontends</code>, <code class="nb">open</code>, <code class="nb">project</code>, <code class="nb">projects</code>, <code class="nb">pull</code>, <code class="nb">redirects</code>, <code class="nb">remove</code>, <code class="nb">rm</code>, <code class="nb">rolling-release</code>, <code class="nb">rr</code>, <code class="nb">routes</code>, <code class="nb">sandbox</code>, <code class="nb">secrets</code>, <code class="nb">skills</code>, <code class="nb">switch</code>, <code class="nb">target</code>, <code class="nb">targets</code>, <code class="nb">team</code>, <code class="nb">teams</code>, <code class="nb">telemetry</code>, <code class="nb">tokens</code>, <code class="nb">upgrade</code>, <code class="nb">usage</code>, <code class="nb">webhooks</code>, <code class="nb">whoami</code>.</p>
+        <p><code class="nb">vercel</code> alone, <code class="nb">vercel &lt;folder&gt;</code> and <code class="nb">vercel --prod</code> deploy. These first words are its other commands and go through: <code class="nb">activity</code>, <code class="nb">agent</code>, <code class="nb">alias</code>, <code class="nb">api</code>, <code class="nb">bisect</code>, <code class="nb">blob</code>, <code class="nb">build</code>, <code class="nb">buy</code>, <code class="nb">cache</code>, <code class="nb">certs</code>, <code class="nb">contract</code>, <code class="nb">crons</code>, <code class="nb">curl</code>, <code class="nb">dev</code>, <code class="nb">develop</code>, <code class="nb">dns</code>, <code class="nb">domains</code>, <code class="nb">edge-config</code>, <code class="nb">env</code>, <code class="nb">flags</code>, <code class="nb">git</code>, <code class="nb">guidance</code>, <code class="nb">help</code>, <code class="nb">httpstat</code>, <code class="nb">i</code>, <code class="nb">init</code>, <code class="nb">inspect</code>, <code class="nb">install</code>, <code class="nb">integration</code>, <code><span class="nb">integration-resource</span></code>, <code class="nb">link</code>, <code class="nb">list</code>, <code class="nb">login</code>, <code class="nb">logout</code>, <code class="nb">logs</code>, <code class="nb">ls</code>, <code class="nb">mcp</code>, <code class="nb">metrics</code>, <code class="nb">microfrontends</code>, <code class="nb">open</code>, <code class="nb">project</code>, <code class="nb">projects</code>, <code class="nb">pull</code>, <code class="nb">redirects</code>, <code class="nb">rolling-release</code>, <code class="nb">rr</code>, <code class="nb">routes</code>, <code class="nb">sandbox</code>, <code class="nb">secrets</code>, <code class="nb">skills</code>, <code class="nb">switch</code>, <code class="nb">target</code>, <code class="nb">targets</code>, <code class="nb">team</code>, <code class="nb">teams</code>, <code class="nb">telemetry</code>, <code class="nb">tokens</code>, <code class="nb">upgrade</code>, <code class="nb">usage</code>, <code class="nb">webhooks</code>, <code class="nb">whoami</code>.</p>
         <p>Tools:</p>
         <div class="table-scroll">
           <table role="table" class="ruled-table stack-table labels-above">
@@ -1397,7 +1401,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">aws</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">*</code> <code>delete-* / batch-delete-* / schedule-key-deletion / deregister-*</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">*</code> <code><span class="nb">delete-*</span> / <span class="nb">batch-delete-*</span> / <span class="nb">schedule-key-deletion</span> / <span class="nb">deregister-*</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell"><code class="nb">--dry-run</code></span></td>
               </tr>
               <tr role="row">
@@ -1532,7 +1536,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">liquibase</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code>drop-all / dropall</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code><span class="nb">drop-all</span> / dropall</code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -1662,7 +1666,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">gh</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">release</code> <code>delete / delete-asset</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code class="nb">release</code> <code>delete / <span class="nb">delete-asset</span></code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -1807,7 +1811,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell">Changes that are not committed</span></th>
-                <td role="cell" data-label="For example"><span class="cell"><code class="nb">git reset --hard</code>, <code>git checkout -- .</code>, <code class="nb">git restore src</code>, <code>git switch <span class="nb">-f</span> main</code>, <code class="nb">git stash drop</code>, and <code class="nb">rm src/app.js</code> while that file has some</span></td>
+                <td role="cell" data-label="For example"><span class="cell"><code class="nb">git reset --hard</code>, <code>git checkout <span class="nb">--</span> .</code>, <code class="nb">git restore src</code>, <code>git switch <span class="nb">-f</span> main</code>, <code class="nb">git stash drop</code>, and <code class="nb">rm src/app.js</code> while that file has some</span></td>
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell">A folder that the line does not name</span></th>
@@ -1816,7 +1820,7 @@ actions:
             </tbody>
           </table>
         </div>
-        <p>It looks at <code class="nb">rm</code>, <code class="nb">rmdir</code>, <code class="nb">unlink</code>, <code class="nb">shred</code>, <code class="nb">srm</code>, <code class="nb">rimraf</code>, <code class="nb">del</code>, <code class="nb">erase</code>, <code class="nb">rd</code> and <code class="nb">Remove-Item</code>, at <code class="nb">find</code> with <code class="nb">-delete</code>, with <code class="nb">-exec rm</code>, <code class="nb">-exec sh -c 'rm &quot;$1&quot;'</code> or <code class="nb">xargs rm</code> behind it, and at <code class="nb">git clean</code>, <code class="nb">reset</code>, <code class="nb">switch</code>, <code class="nb">checkout</code>, <code class="nb">restore</code> and <code class="nb">stash</code>. In a project without git every folder and every pattern counts, apart from what a build makes again.</p>
+        <p>It looks at <code class="nb">rm</code>, <code class="nb">rmdir</code>, <code class="nb">unlink</code>, <code class="nb">shred</code>, <code class="nb">srm</code>, <code class="nb">rimraf</code>, <code class="nb">del</code>, <code class="nb">erase</code>, <code class="nb">rd</code> and <code class="nb">Remove-Item</code>, at <code class="nb">find</code> with <code class="nb">-delete</code>, with <code class="nb">-exec rm</code>, <code><span class="nb">-exec</span> sh <span class="nb">-c</span> 'rm &quot;$1&quot;'</code> or <code class="nb">xargs rm</code> behind it, and at <code class="nb">git clean</code>, <code class="nb">reset</code>, <code class="nb">switch</code>, <code class="nb">checkout</code>, <code class="nb">restore</code> and <code class="nb">stash</code>. In a project without git every folder and every pattern counts, apart from what a build makes again.</p>
         <p>These go through:</p>
         <ul class="plain-list">
           <li>files that are committed and unchanged</li>
@@ -1945,7 +1949,7 @@ actions:
               </tr>
               <tr role="row">
                 <th role="rowheader" scope="row"><span class="cell"><code class="nb">hcloud</code></span></th>
-                <td role="cell" data-label="Words that count"><span class="cell"><code>server / volume / load-balancer</code> <code class="nb">create</code></span></td>
+                <td role="cell" data-label="Words that count"><span class="cell"><code>server / volume / <span class="nb">load-balancer</span></code> <code class="nb">create</code></span></td>
                 <td role="cell" data-label="Goes through with"><span class="cell">nothing</span></td>
               </tr>
               <tr role="row">
@@ -2172,7 +2176,7 @@ actions:
           <li><code>api.<wbr>github.<wbr>com/<wbr>gists</code></li>
           <li><code>api.<wbr>github.<wbr>com/<wbr>user/<wbr>repos</code></li>
           <li><code>api.<wbr>github.<wbr>com/<wbr>orgs/<wbr>*/<wbr>repos</code></li>
-          <li><code>api.<wbr>github.<wbr>com/<wbr>graphql</code> (when one of these words stands in what is sent: <code class="nb">addcomment</code>, <code class="nb">createissue</code>, <code>createpullrequest</code>, <code>addpullrequestreview</code>, <code>submitpullrequestreview</code>, <code class="nb">creatediscussion</code>, <code>adddiscussioncomment</code>, <code class="nb">createrepository</code>)</li>
+          <li><code>api.<wbr>github.<wbr>com/<wbr>graphql</code> (when one of these words stands in what is sent: <code class="nb">addcomment</code>, <code class="nb">createissue</code>, <code>createpullrequest</code>, <code>addpullre<wbr>questreview</code>, <code>submitpul<wbr>lrequestreview</code>, <code class="nb">creatediscussion</code>, <code>adddiscus<wbr>sioncomment</code>, <code class="nb">createrepository</code>)</li>
         </ul>
         <p>Tools:</p>
         <div class="table-scroll">
@@ -2328,13 +2332,13 @@ actions:
           <li><code>*.<wbr>googleapis.<wbr>com/<wbr>gmail/<wbr>v1/<wbr>users/<wbr>*/<wbr>drafts/<wbr>send</code></li>
           <li><code>graph.<wbr>microsoft.<wbr>com/<wbr>*/<wbr>sendmail</code></li>
           <li><code>email.*.<wbr>amazonaws.<wbr>com</code> (when one of these words stands in what is sent: <code class="nb">action=send</code>)</li>
-          <li><code>email.*.<wbr>amazonaws.<wbr>com/<wbr>v2/<wbr>email/<wbr>outbound-*</code></li>
+          <li><code>email.*.<wbr>amazonaws.<wbr>com/<wbr>v2/<wbr>email/<wbr><span class="nb">outbound-*</span></code></li>
         </ul>
         <p>Also:</p>
         <ul class="plain-list">
           <li><code class="nb">curl</code> with <code class="nb">--mail-rcpt</code>, or a call that sends to an address with <code class="nb">smtp://</code> or <code class="nb">smtps://</code>.</li>
           <li>A one-line Python program that uses <code class="nb">smtplib</code> and calls <code class="nb">.sendmail(</code> or <code class="nb">.send_message(</code>.</li>
-          <li>A script that is run and whose file is called <code class="nb">send-draft</code> (<code>node send-draft.<wbr>mjs</code>), or <code class="nb">gmail-drafts</code> when the word <code class="nb">send</code> follows. The names may have <code class="nb">_</code> in place of <code class="nb">-</code>, one draft or several, and any ending. Here the name alone counts.</li>
+          <li>A script that is run and whose file is called <code class="nb">send-draft</code> (<code>node <span class="nb">send-draft.</span><wbr>mjs</code>), or <code class="nb">gmail-drafts</code> when the word <code class="nb">send</code> follows. The names may have <code class="nb">_</code> in place of <code class="nb">-</code>, one draft or several, and any ending. Here the name alone counts.</li>
         </ul>
         <p>Tools:</p>
         <div class="table-scroll">
@@ -2401,7 +2405,7 @@ actions:
           <li><code>slack.<wbr>com/<wbr>api/<wbr>chat.<wbr>postephemeral</code> (reading it counts too when the address has a query)</li>
           <li><code>slack.<wbr>com/<wbr>api/<wbr>chat.<wbr>schedulemessage</code> (reading it counts too when the address has a query)</li>
           <li><code>slack.<wbr>com/<wbr>api/<wbr>files.<wbr>upload</code></li>
-          <li><code>slack.<wbr>com/<wbr>api/<wbr>files.<wbr>completeuploadexternal</code></li>
+          <li><code>slack.<wbr>com/<wbr>api/<wbr>files.<wbr>completeu<wbr>ploadexternal</code></li>
           <li><code>discord.<wbr>com/<wbr>api/<wbr>webhooks/*</code></li>
           <li><code>discordapp.<wbr>com/<wbr>api/<wbr>webhooks/*</code></li>
           <li><code>discord.<wbr>com/<wbr>api/<wbr>*channels/<wbr>*/<wbr>messages</code></li>
@@ -2409,7 +2413,7 @@ actions:
           <li><code>*.<wbr>webhook.<wbr>office.<wbr>com/<wbr>webhookb2/*</code></li>
           <li><code>outlook.<wbr>office.<wbr>com/<wbr>webhook/*</code></li>
           <li><code>chat.<wbr>googleapis.<wbr>com/<wbr>v1/<wbr>spaces/<wbr>*/<wbr>messages</code></li>
-          <li><code>api.<wbr>twilio.<wbr>com/<wbr>2010-04-01/<wbr>accounts/<wbr>*/<wbr>messages*</code></li>
+          <li><code>api.<wbr>twilio.<wbr>com/<wbr><span class="nb">2010-04-01/</span><wbr>accounts/<wbr>*/<wbr>messages*</code></li>
         </ul>
         <p>Tools:</p>
         <div class="table-scroll">
@@ -2481,7 +2485,7 @@ actions:
                 <td role="cell" data-label="Where its SQL stands"><span class="cell"><code class="nb">-Q</code>, <code class="nb">-q</code>, <code class="nb">--query</code>, <code class="nb">--initial-query</code></span></td>
               </tr>
               <tr role="row">
-                <th role="rowheader" scope="row"><span class="cell"><code class="nb">clickhouse-client</code>, <code class="nb">clickhouse</code></span></th>
+                <th role="rowheader" scope="row"><span class="cell"><code><span class="nb">clickhouse-client</span></code>, <code class="nb">clickhouse</code></span></th>
                 <td role="cell" data-label="Where its SQL stands"><span class="cell"><code class="nb">-q</code>, <code class="nb">--query</code></span></td>
               </tr>
               <tr role="row">
@@ -2637,7 +2641,7 @@ actions:
     </div>
   </footer>
 
-  <script type="module" src="/app.js?v=20270101m"></script>
-  <script type="module" src="/docs-nav.js?v=20270101m"></script>
+  <script type="module" src="/app.js?v=20270101n"></script>
+  <script type="module" src="/docs-nav.js?v=20270101n"></script>
 </body>
 </html>

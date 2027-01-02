@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// test-lock.mjs: what `guards-md lock` writes, where it must write nothing, and that `lock --off` puts everything back. Each
+// test-lock.mts: what `guards-md lock` writes, where it must write nothing, and that `lock --off` puts everything back. Each
 // case has a home folder of its own. scripts/agents/lock.mjs starts the real programs; this one needs Node and git alone.
 import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
@@ -11,9 +11,23 @@ import { matchDenyPath } from '../packages/guards-cli/guards-core.mjs';
 
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/guards-cli/guards-md.mjs');
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guards-lock-')));
+export interface LockTestPlace {
+  home: string;
+  dir: string;
+  cli: (...args: string[]) => { exit: number | null; out: string };
+  put: (rel: string, text: string) => void;
+  read: (rel: string) => string | null;
+  json: (rel: string) => any;
+}
+
+export interface ParsedSandboxRules {
+  lines: string[];
+  shut: (name: string) => boolean;
+}
+
 let wrong = 0;
 let checks = 0;
-const is = (what, ok, detail = '') => {
+const is = (what: string, ok: unknown, detail: string = ''): void => {
   checks += 1;
   if (ok) return;
   wrong += 1;
@@ -27,14 +41,14 @@ fs.writeFileSync(pretend, "if (process.env.AS_SYSTEM) Object.defineProperty(proc
 const git = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8' }).stdout.split(/\r?\n/)[0];
 
 const onWindows = process.platform === 'win32';
-const place = (name, { as = onWindows ? 'win32' : 'darwin', bin = {}, hooks = true } = {}) => {
+const place = (name: string, { as = onWindows ? 'win32' : 'darwin', bin = {}, hooks = true }: { as?: string; bin?: Record<string, string>; hooks?: boolean } = {}): LockTestPlace => {
   const home = path.join(root, name);
   const dir = path.join(home, 'code/app');
   const tools = path.join(home, 'bin');
   fs.mkdirSync(dir, { recursive: true });
   fs.mkdirSync(tools);
   for (const [tool, text] of Object.entries(bin)) fs.writeFileSync(path.join(tools, tool), text, { mode: 0o755 });
-  const env = { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, 'none'), PATH: [tools, path.dirname(git)].join(path.delimiter), AS_SYSTEM: as, CODEX_HOME: path.join(home, '.codex') };
+  const env: Record<string, any> = { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, 'none'), PATH: [tools, path.dirname(git)].join(path.delimiter), AS_SYSTEM: as, CODEX_HOME: path.join(home, '.codex') };
   delete env.CLAUDE_CONFIG_DIR;
   delete env.XDG_CONFIG_HOME; // hosted Linux sets it, and then git's own ignore file is not below this case's home
   const cli = (...args) => {
@@ -61,7 +75,7 @@ const anyCase = (pattern) => pattern.replace(/[a-z]/gi, (s) => `[${s.toLowerCase
 // **/ is any depth, * and ? stay in one name, {a,b} is either, [ab] and [!ab] are one sign. A line with none of * ? [ is a path, braces
 // and all, and closes a folder with what is in it. "/**" begins a rule for the whole disk. Where "**/" begins one, Codex goes through
 // the project on Linux, as many names deep as the file says, counted from the last folder before the first special sign.
-const codexRules = (toml) => {
+const codexRules = (toml: string): ParsedSandboxRules => {
   const lines = [...toml.matchAll(/^"(.+)" = "deny"\r?$/gm)].map(([, x]) => x);
   const looks = Number(/^glob_scan_max_depth = (\d+)/m.exec(toml)?.[1] ?? Infinity);
   const rules = lines.map((x) => {
@@ -89,7 +103,7 @@ const everyFolder = onWindows ? '**/' : '';
 // path with brackets and no star is read both ways, as it is typed and as a pattern. "/**/.env" is every folder of the disk.
 // `exact`: the sandbox goes by the exact name, as on Linux, where a [..] in an entry stands for one sign of those in it. An entry in full is
 // one of the project: every project here is code/app in a folder of its own.
-const claudeRules = (box, exact) => {
+const claudeRules = (box: any, exact?: boolean): { shut: (name: string) => boolean } => {
   const rule = (entry, inside) => new RegExp(`^${entry.replace(/^\.\//, '').replace(/\*\*\/|\*|\?|[.+^${}()|\\]/g, (m) => ({ '**/': '(?:.*/)?', '*': '[^/]*', '?': '[^/]' }[m] || `\\${m}`))}${inside}$`, exact ? '' : 'i');
   const both = (x, inside) => [rule(x, inside), ...(/[[\]]/.test(x) && !/[*?]/.test(x) ? [rule(x.replace(/\[/g, '[[]'), inside)] : [])];
   const here = (list) => (list || []).map((x) => x.replace(/^\/(?!\*\*\/).*?\/code\/app\//, './')).filter((x) => x.startsWith('./') || x.startsWith('/**/')).map((x) => x.replace(/^\/(?=\*\*\/)/, ''));
@@ -696,7 +710,7 @@ if (!onWindows) {
   // Each way of writing a line of the list, with names it has to close and names it has to leave open. The check's own reading
   // says which is which, and with those files on the disk the rules the lock writes for each agent have to close the same: one
   // fewer and a file is open to a script, one more and ordinary work stops. That holds for a name in other capitals too.
-  const forms = [
+  const forms: any[] = [
     // a name alone, a name with a star, and the same with **/ in front: in every folder
     [['token.txt'], ['token.txt', 'a/token.txt', 'a/b/Token.TXT'], ['token.txt.bak', 'a/mytoken.txt', 'token']],
     [['*.sqlite'], ['db.sqlite', 'data/app.sqlite', 'data/APP.SQLITE', '.sqlite'], ['db.sqlite3', 'sqlite', 'data/db.sqlite.md']],
@@ -787,7 +801,7 @@ if (!onWindows) {
   // What `guards-md check` fails closes no file, and a lock made of it would say that it does. "*" at the top is every file.
   const p = place('refused');
   const policy = p.read('GUARDS.md');
-  for (const [line, why] of [['**/*.{pem,key}', /separate entry/], ['!.env.test', /no exceptions/], ['*', /closes the whole project/]]) {
+  for (const [line, why] of [['**/*.{pem,key}', /separate entry/], ['!.env.test', /no exceptions/], ['*', /closes the whole project/]] as Array<[string, RegExp]>) {
     p.put('GUARDS.md', policy.replace(/deny_paths:\r?\n/, `deny_paths:\n  - "${line}"\n`));
     const r = p.cli('lock');
     is(`a list with "${line}" in it is not locked, and the reason is given`, r.exit === 1 && /Nothing was locked/.test(r.out) && why.test(r.out) && [CLAUDE, CODEX, NOTE].every((f) => p.read(f) === null), r.out);

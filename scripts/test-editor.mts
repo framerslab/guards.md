@@ -13,9 +13,25 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const html = read('site/editor/index.html');
 
 // Every text written into the page, in order, and whether its panel was open at that moment.
-const written = [];
+const written: Array<[Element, string, boolean]> = [];
 class Element {
-  constructor(tag, attributes = '', words = '', panel = '') {
+  declare tagName: string;
+  declare words?: string;
+  declare panel: string;
+  declare attributes: Record<string, any>;
+  declare id: string;
+  declare type: string;
+  declare value: any;
+  declare checked?: boolean;
+  declare disabled?: boolean;
+  declare hidden: boolean;
+  declare open?: boolean;
+  declare files?: any[];
+  declare dataset: Record<string, any>;
+  declare listeners: Record<string, Array<(ev: any) => any>>;
+  declare children: any[];
+  declare classList: { add(...args: any[]): void; remove(...args: any[]): void; toggle(...args: any[]): void };
+  constructor(tag: string, attributes: string = '', words: string = '', panel: string = '') {
     this.tagName = tag.toUpperCase();
     if (words.trim()) this.words = words.trim();
     this.panel = panel;
@@ -96,17 +112,17 @@ globalThis.window = {
   setTimeout(fn, ms = 0) { timers.push({ id: ++count, at: now + ms, fn }); return count; },
   clearTimeout(id) { timers = timers.filter(timer => timer.id !== id); },
 };
-const load = async (text, name = 'GUARDS.md') => {
+const load = async (text: string | Uint8Array, name: string = 'GUARDS.md'): Promise<void> => {
   const picker = byId('wb-load-file');
   picker.files = [{ name, arrayBuffer: async () => new Blob([text]).arrayBuffer() }];
   await picker.fire('change');
 };
 const preview = () => byId('wb-live-preview').textContent;
-await import('../site/editor/editor.js');
+await import('../site/editor/editor.js' as string);
 byId('val-sample-input').value = 'A short example.';
 
-const policies = [];
-function collect(folder) {
+const policies: Array<[string, string]> = [];
+function collect(folder: string): void {
   for (const file of fs.readdirSync(path.join(root, folder), { withFileTypes: true })) {
     if (file.name.startsWith('.') || file.name === 'node_modules' || file.isSymbolicLink()) continue;
     const name = path.posix.join(folder, file.name);
@@ -188,7 +204,7 @@ policies.push(['comments and settings switched off', unusual.replaceAll('\n', '\
 policies.push(['one group', '---\nguards_spec: "1.0"\npii_redaction:\n  presets:\n    - pii # last one\n  categories: []\n---']);
 policies.push(['no settings', '---\nguards_spec: "1.0"\n---\n']);
 
-const fields = {
+const fields: Record<string, [string, string]> = {
   'cfg-mode': ['mode', 'mode'],
   'cfg-holdback': ['redaction.holdback_chars', 'holdbackChars'],
   'cfg-diff-immunity': ['redaction.code_diff_immunity', 'codeDiffImmunity'],
@@ -406,7 +422,7 @@ assert.deepEqual(await share('GUARDS.md'), { a: 'Other notes', g: read('GUARDS.m
 
 for (const row of ['data-wb-tab', 'data-preview-file', 'data-src-file']) {
   const buttons = all('[' + row + ']');
-  for (const [from, key, to] of [[0, 'End', -1], [-1, 'ArrowRight', 0], [0, 'ArrowLeft', -1], [-1, 'Home', 0]]) {
+  for (const [from, key, to] of [[0, 'End', -1], [-1, 'ArrowRight', 0], [0, 'ArrowLeft', -1], [-1, 'Home', 0]] as Array<[number, string, number]>) {
     await buttons.at(from).fire('keydown', { key });
     const selected = buttons.at(to);
     assert.equal(document.activeElement, selected);
@@ -627,7 +643,7 @@ async function answer(id) {
     await byId('wb-compiler-form').fire('submit');
   };
   const files = async () => {
-    const texts = {};
+    const texts: Record<string, string> = {};
     for (const tab of all('[data-src-file]')) {
       if (tab.hidden) continue;
       await tab.fire('click');
@@ -650,7 +666,7 @@ async function answer(id) {
     ['Write it', describe, undo],
     ['Write it, twice', async () => { await describe(); await describe(); }, undo],
     ['two examples in a row', async () => { await examples()[2].fire('click'); await examples()[3].fire('click'); }, `The example “${STARTER_TEMPLATES[3].label}” is loaded. ` + undoThere],
-  ]) {
+  ] as Array<[string, () => Promise<any>, string]>) {
     await visit('source');
     await load('My agents', 'AGENTS.md');
     await load('My notes', 'CLAUDE.md');
@@ -707,7 +723,7 @@ const result = redaction.slice(redaction.indexOf('<div id="live-diff-view">'), r
 assert.equal(result.split('<div').length, result.split('</div>').length, 'the editor stands beside the result, not in it');
 elements = page(redaction);
 window.location.hash = '';
-await import('../site/demo.js');
+await import('../site/demo.js' as string);
 const examples = byId('stack-bar').children;
 assert.ok(examples.length > 2);
 await examples[0].fire('keydown', { key: 'End' });
@@ -757,18 +773,18 @@ assert.ok(byId('live-diff-view').getAttribute('data-old') === 'true' && byId('re
 console.log('Language tabs and results on the redaction page passed');
 
 elements = page(read('site/index.html'));
-const { bindTabs } = await import('../site/ui.js');
+const { bindTabs }: any = await import('../site/ui.js' as string);
 const chosen = [];
-const storyTabs = ['files', 'rules', 'git', 'mcp', 'app'].map((id) => byId(`story-tab-${id}`));
+const storyTabs = ['actions', 'files', 'programs', 'rules', 'mcp', 'app'].map((id) => byId(`story-tab-${id}`));
 bindTabs(storyTabs, 'data-tab', (name, _, byHand) => chosen.push([name, byHand]));
 await storyTabs[0].fire('keydown', { key: 'End' });
-assert.equal(document.activeElement, storyTabs[4]);
-await storyTabs[4].fire('keydown', { key: 'ArrowRight' });
+assert.equal(document.activeElement, storyTabs[5]);
+await storyTabs[5].fire('keydown', { key: 'ArrowRight' });
 assert.equal(document.activeElement, storyTabs[0]);
 await storyTabs[0].fire('keydown', { key: 'ArrowRight' });
-await storyTabs[3].fire('click');
-assert.deepEqual(chosen, [['app', true], ['files', true], ['rules', true], ['mcp', true]]);
-assert.deepEqual(storyTabs.map((tab) => tab.getAttribute('aria-selected')), ['false', 'false', 'false', 'true', 'false']);
-assert.deepEqual(storyTabs.map((tab) => tab.getAttribute('tabindex')), ['-1', '-1', '-1', '0', '-1']);
+await storyTabs[4].fire('click');
+assert.deepEqual(chosen, [['app', true], ['actions', true], ['files', true], ['mcp', true]]);
+assert.deepEqual(storyTabs.map((tab) => tab.getAttribute('aria-selected')), ['false', 'false', 'false', 'false', 'true', 'false']);
+assert.deepEqual(storyTabs.map((tab) => tab.getAttribute('tabindex')), ['-1', '-1', '-1', '-1', '0', '-1']);
 for (const tab of storyTabs) assert.ok(byId(tab.getAttribute('aria-controls')), `No panel for ${tab.id}`);
 console.log('The tabs of the home page work with the keyboard');

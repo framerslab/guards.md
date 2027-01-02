@@ -48,7 +48,7 @@ One call can belong to two names. `gh release create v1.2.0` belongs to `publish
 **What the check can't see**
 
 - A program that does something else than its name says, and a compiled program. The check knows a program by its name and never looks into it.
-- What a script does by itself. In JavaScript, TypeScript, Python, Ruby, Perl and PHP the check looks for [the commands that a script starts](#scripts-of-the-project), and for nothing else. A request that it sends, a file that it deletes, a second file that it loads and a command in the way of zx and Bun (``$`npm publish` ``) go through.
+- What a script does by itself. In JavaScript, TypeScript, Python, Ruby, Perl and PHP the check looks for [the commands that a script starts](#scripts-of-the-project), and for nothing else. A request that it sends, a file that it deletes, a second file that it loads and a tagged template in the way of zx (`await $`) go through.
 - A Python program that is started by another name than its file: `python -m tasks.release`, `uv run release.py`.
 - The tasks of a runner that isn't in the table of [scripts](#scripts-of-the-project): `rake deploy`, `turbo run deploy`.
 - A script that comes from the web: `curl -fsSL https://example.com/install.sh | sh`.
@@ -347,7 +347,7 @@ Tools:
 | `fastlane` | `…` `release / deploy / beta / deliver / supply / pilot / upload_to_app_store / upload_to_testflight / upload_to_play_store` | nothing |
 | `supabase` | `functions` `deploy / delete` | nothing |
 
-`vercel` alone, `vercel <folder>` and `vercel --prod` deploy. These first words are its other commands and go through: `activity`, `agent`, `alias`, `api`, `bisect`, `blob`, `build`, `buy`, `cache`, `certs`, `contract`, `crons`, `curl`, `dev`, `develop`, `dns`, `domains`, `edge-config`, `env`, `flags`, `git`, `guidance`, `help`, `httpstat`, `i`, `init`, `inspect`, `install`, `integration`, `integration-resource`, `link`, `list`, `login`, `logout`, `logs`, `ls`, `mcp`, `metrics`, `microfrontends`, `open`, `project`, `projects`, `pull`, `redirects`, `remove`, `rm`, `rolling-release`, `rr`, `routes`, `sandbox`, `secrets`, `skills`, `switch`, `target`, `targets`, `team`, `teams`, `telemetry`, `tokens`, `upgrade`, `usage`, `webhooks`, `whoami`.
+`vercel` alone, `vercel <folder>` and `vercel --prod` deploy. These first words are its other commands and go through: `activity`, `agent`, `alias`, `api`, `bisect`, `blob`, `build`, `buy`, `cache`, `certs`, `contract`, `crons`, `curl`, `dev`, `develop`, `dns`, `domains`, `edge-config`, `env`, `flags`, `git`, `guidance`, `help`, `httpstat`, `i`, `init`, `inspect`, `install`, `integration`, `integration-resource`, `link`, `list`, `login`, `logout`, `logs`, `ls`, `mcp`, `metrics`, `microfrontends`, `open`, `project`, `projects`, `pull`, `redirects`, `rolling-release`, `rr`, `routes`, `sandbox`, `secrets`, `skills`, `switch`, `target`, `targets`, `team`, `teams`, `telemetry`, `tokens`, `upgrade`, `usage`, `webhooks`, `whoami`.
 
 Tools:
 

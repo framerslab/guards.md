@@ -12,7 +12,17 @@ const source = fs.readFileSync(new URL('../.guards/deny-paths-hook.mjs', import.
 const start = source.indexOf('/**', source.indexOf('import fs '));
 const end = source.lastIndexOf('\ntry {\n  runHookRuntime(');
 if (start < 0 || end < start) throw new Error('Cannot find the installed runtime');
-const host = { platform: 'win32', argv: ['node', 'hook'], env: { SHELL: '/bin/bash' } };
+interface MockWindowsHost {
+  platform: string;
+  argv: string[];
+  env: Record<string, string | undefined>;
+  cwd?: () => string;
+  stdout?: { write: (text: string) => void };
+  stderr?: { write: (text: string) => void };
+  exit?: (code: number) => never;
+}
+
+const host: MockWindowsHost = { platform: 'win32', argv: ['node', 'hook'], env: { SHELL: '/bin/bash' } };
 const run = compileFunction(source.slice(start, end) + '\nreturn runHookRuntime;', ['process'])(host);
 // Only the answers to fixed inputs are under test. Skip starting a VM timer for each one.
 const runInNewContext = (_script, box) => { box.out = box.work(); };
@@ -30,7 +40,7 @@ const local = (file) => {
 };
 // The JS realpath can keep short names. The native one gives the spelling on disk.
 const stats = new Map();
-const stat = (file, opts) => {
+const stat = (file: string, opts?: { throwIfNoEntry?: boolean }) => {
   const key = local(file);
   if (!stats.has(key)) stats.set(key, fs.statSync(key, { throwIfNoEntry: false }));
   const found = stats.get(key);
@@ -68,7 +78,7 @@ function git(program, args) {
 
 let total = 0;
 let wrong = 0;
-function ask(want, tool, value, root = top, cwd = root, agent = 'claude') {
+function ask(want: string, tool: string, value: string | Record<string, any>, root: string = top, cwd: string = root, agent: string = 'claude'): void {
   const posix = root.startsWith('/');
   const paths = posix ? path.posix : win;
   host.platform = posix ? process.platform : 'win32';
@@ -79,7 +89,7 @@ function ask(want, tool, value, root = top, cwd = root, agent = 'claude') {
   host.cwd = () => cwd;
   let said = '';
   host.stderr = host.stdout = { write: (text) => { said += text; } };
-  const exit = {};
+  const exit: { code?: number | string } = {};
   host.exit = (code) => { exit.code ??= code; throw exit; };
   try {
     run({ fs: posix ? posixDisk : disk, path: paths, execFileSync: git, runInNewContext, fileURLToPath: () => paths.join(root, '.guards/deny-paths-hook.mjs') });

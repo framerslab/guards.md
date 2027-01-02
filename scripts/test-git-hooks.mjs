@@ -34,7 +34,7 @@ function project(name, globalConfig = '') {
   fs.mkdirSync(dir, { recursive: true });
   // A backslash in a git config value starts an escape such as \t.
   const gitConfig = globalConfig.replaceAll('$HOME', home.split(path.sep).join('/'));
-  fs.writeFileSync(path.join(home, 'gitconfig'), `[user]\n\tname = t\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n${gitConfig}`);
+  fs.writeFileSync(path.join(home, 'gitconfig'), `[user]\n\tname = t\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n${gitConfig}`);
   const env = { ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_GLOBAL: path.join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
   for (const k of Object.keys(env)) if (/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|PREFIX|COMMON_DIR)$/.test(k)) delete env[k];
   delete env.CLAUDE_PROJECT_DIR;
@@ -65,13 +65,16 @@ function project(name, globalConfig = '') {
   }
   // Copy the same clean first commit. All later commits run the hooks in this project's own repository.
   const base = path.join(root, 'base-repository');
-  if (!fs.existsSync(base)) {
+  if (!fs.existsSync(path.join(base, '.git', 'HEAD'))) {
+    fs.rmSync(base, { recursive: true, force: true });
     p.git('init', '-q');
     p.put('README.md', '# app\n');
     p.git('add', '-A');
     const start = p.commit('start');
     if (start.exit !== 0) throw Error(start.out);
-    fs.cpSync(dir, base, { recursive: true });
+    const baseTmp = `${base}-${process.pid}-${Date.now()}`;
+    fs.cpSync(dir, baseTmp, { recursive: true });
+    fs.renameSync(baseTmp, base);
   } else fs.cpSync(base, dir, { recursive: true });
   return p;
 }

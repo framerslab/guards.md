@@ -16,6 +16,7 @@ on:
       - '*.go'
       - 'conformance/**'
       - 'scripts/test-*.mjs'
+      - 'scripts/test-*.mts'
       - 'scripts/hook-calls.json'
       - 'scripts/action-calls.json'
       - 'scripts/powershell-calls.json'
@@ -200,4 +201,9 @@ jobs:
       - name: zsh, which macOS has and Ubuntu has not
         if: (matrix.test == 'random-scripts' || matrix.test == 'start-lines') && runner.os == 'Linux'
         run: sudo apt-get install -y -q zsh
-      - run: node scripts/test-${{ matrix.test }}.mjs
+      - run: |
+          if [ -f "scripts/test-${{ matrix.test }}.mts" ]; then
+            node "scripts/test-${{ matrix.test }}.mts"
+          else
+            node "scripts/test-${{ matrix.test }}.mjs"
+          fi

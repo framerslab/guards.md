@@ -1,8 +1,8 @@
 // The check of guards-md, in a thread of its own: { id, command } comes in, { id, verdict, said } goes out. site/try-command.js
 // starts it when somebody tries the first command, and ends it when an answer takes too long.
-import { runHookRuntime } from './shell-check.js?v=20270101m';
-import { diskOf, judge } from './shell-check-host.js?v=20270101m';
-import { project } from './try-command.js?v=20270101m';
+import { runHookRuntime } from './shell-check.js?v=20270101n';
+import { diskOf, judge } from './shell-check-host.js?v=20270101n';
+import { project } from './try-command.js?v=20270101n';
 
 const disk = diskOf(project.files, project.closed);
 

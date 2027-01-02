@@ -10,8 +10,17 @@ import { fileURLToPath } from 'node:url';
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'guards-cli', 'guards-md.mjs');
 const KEY = `ghp_${'a1B2c3D4'.repeat(5).slice(0, 36)}`; // made up
+type JsonRpcBatchOrMessage = string | Record<string, any> | Array<Record<string, any>>;
+
+interface McpTalkResult {
+  got: string;
+  log: string;
+  raw: string;
+  answers: any[];
+}
+
 let wrong = 0;
-const is = (what, ok, detail = '') => {
+const is = (what: string, ok: unknown, detail: string = ''): void => {
   if (ok) return;
   wrong += 1;
   console.error(`WRONG: ${what}\n  ${detail}`);
@@ -32,7 +41,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });
 `;
 
-async function talk(mode, messages) {
+async function talk(mode: 'enforce' | 'dry-run', messages: JsonRpcBatchOrMessage[]): Promise<McpTalkResult> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-mcp-'));
   fs.writeFileSync(path.join(dir, 'GUARDS.md'), `---\nguards_spec: "1.0"\nmode: ${mode}\npii_redaction:\n  deny_paths:\n    - "**/.env"\n    - id_rsa\n    - "**/*.pem"\n    - "**/*.key"\n---\n`);
   fs.writeFileSync(path.join(dir, 'server.mjs'), SERVER);
@@ -96,7 +105,7 @@ const find = (r, id) => r.answers.find((one) => one.id === id);
 }
 
 // Each has a closed file in it, under the names and in the shapes that real servers take. Made for a project that has .env and config/keys/id_rsa.
-const REFUSED = [
+const REFUSED: Array<[string, any]> = [
   ['read_file', {filename:'.env'}],
   ['read_file', {relative_path:'.env'}],
   ['read_file', {relativePath:'./.env'}],
@@ -249,7 +258,7 @@ const REFUSED = [
   ["run_command", {"command": "cat {a..z}{a..z} {a..z}{a..z} {a..z}{a..z} {a..z}{a..z} .en{v,x}"}],
 ];
 // These name no closed file: the words .env stand in a text, in what is looked for or in a page on another computer.
-const PASSED = [
+const PASSED: Array<[string, any]> = [
   // What stands in single quotes, or behind a backslash, is text for the shell, and so is a call that a program only mentions.
   ["run_command", {"command": "git commit -m 'docs: do not run `cat .env` in CI'"}],
   ["run_command", {"command": "git commit -m \"docs: \\`cat .env\\` is gone\""}],
@@ -424,7 +433,7 @@ const PASSED = [
   is('the refusal names the file', told(25) === 'GUARDS.md deny_paths blocked MCP tool "run_command" on ".env"', told(25));
 }
 {
-  const at = (method, uri, i) => ({ jsonrpc: '2.0', ...(i === undefined ? {} : { id: i }), method: `resources/${method}`, params: { uri } });
+  const at = (method: string, uri: string, i?: number) => ({ jsonrpc: '2.0', ...(i === undefined ? {} : { id: i }), method: `resources/${method}`, params: { uri } });
   const closed = ['file:///x/.env', 'file:.env', 'x://h/a?file=.env', 'x://.env', 'x://h/%2eenv', 'git://r/blob/.env/raw'];
   const r = await talk('enforce', [...closed.map((uri, i) => at('read', uri, i)), ...closed.map((uri, i) => at('subscribe', uri, 10 + i)), at('subscribe', 'file:///x/README.md', 20), at('subscribe', 'file:///y/.env')]);
   closed.forEach((uri, i) => is(`neither read nor watched: ${uri}`, Boolean(find(r, i)?.error && find(r, 10 + i)?.error), JSON.stringify(r.answers)));

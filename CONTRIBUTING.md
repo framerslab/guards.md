@@ -9,7 +9,7 @@ All contributions ship under [Apache-2.0](./LICENSE). Report bypasses outside [w
 
 ## 2. Coding-agent integrations
 
-To add or update an agent in [`packages/guards-cli/guards-md.mjs`](./packages/guards-cli/guards-md.mjs), link the vendor's hook documentation, config path, and refusal exit behavior in an issue or PR. We mark an agent verified only after running its binary unattended in [`scripts/agents`](./scripts/agents).
+To add or update an agent in [`packages/guards-cli/src/guards-md.mts`](./packages/guards-cli/src/guards-md.mts), link the vendor's hook documentation, config path, and refusal exit behavior in an issue or PR. Canonical sources for the JavaScript packages live in `packages/*/src/*.mts` using erasable TypeScript types; keep the shipped `.mjs` entrypoints in sync and verify parity with `node scripts/sync-ts.mts --check`. We mark an agent verified only after running its binary unattended in [`scripts/agents`](./scripts/agents).
 
 ## 3. Language implementations and conformance
 

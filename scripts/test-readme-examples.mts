@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const packages = join(root, 'packages');
-const examples = [
+type ExampleLang = 'js' | 'python' | 'ruby' | 'csharp' | 'rust' | 'go' | 'java' | 'php';
+
+const examples: ReadonlyArray<readonly [string, ExampleLang, string]> = [
   ['README.md', 'js', 'node'],
   ['packages/guards-sdk/README.md', 'js', 'node'],
   ['packages/guards-core/README.md', 'js', 'node'],
@@ -21,7 +23,7 @@ const examples = [
   ['packages/guards-php/README.md', 'php', 'php'],
 ];
 
-function extract(file, lang) {
+function extract(file: string, lang: ExampleLang): string[] {
   let text = readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n');
   if (file === 'README.md') text = text.split('## In your own app\n')[1]?.split('\n## ')[0] ?? '';
   if (lang === 'go') {
@@ -42,14 +44,14 @@ const env = {
   DOTNET_NOLOGO: '1', DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: 'true',
 };
 
-function run(cwd, command, args) {
+function run(cwd: string, command: string, args: string[]): string {
   const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: 180000 });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(result.stderr.trim() || command + ' failed');
   return result.stdout.replaceAll('\r\n', '\n').trimEnd();
 }
 
-function execute(dir, lang, source) {
+function execute(dir: string, lang: ExampleLang, source: string): string {
   const write = (name, body) => writeFileSync(join(dir, name), body + '\n');
   switch (lang) {
     case 'js':

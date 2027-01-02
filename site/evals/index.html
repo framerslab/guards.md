@@ -185,6 +185,7 @@
         <li><a href="/evals/" aria-current="page">Tests and results</a>
           <ul class="docs-here" aria-label="On this page">
             <li><a href="#ways">Commands that print a closed file</a></li>
+            <li><a href="#actions">Commands that publish, push, deploy or delete</a></li>
             <li><a href="#latency">Latency and runtime overhead</a></li>
             <li><a href="#agents">Real agents with permission prompts off</a></li>
             <li><a href="#commands">3,929 shell and file test calls</a></li>
@@ -208,7 +209,7 @@
       <div class="wrap">
         <h1>Evals: tests and results</h1>
         <p class="prose">
-          We test whether agents can read private files and whether secrets get through in streamed replies. We haven’t measured how often the action rules stop a command. For the file test, we run 85 shell commands in Claude Code and Codex with permission prompts off and count how many print the file. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after <code class="nb">npx guards-md lock</code>.
+          We test whether agents can read private files and whether secrets get through in streamed replies. We also count how many of 80 commands from public repositories still publish, push, deploy or delete when the rules for actions forbid it. For the file test, we run 85 shell commands in Claude Code and Codex with permission prompts off and count how many print the file. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after <code class="nb">npx guards-md lock</code>.
         </p>
         <p class="prose">
           Below are the <a href="#latency">latency and overhead comparisons</a>, real coding agents started with permission prompts off, the <a href="#commands">shell and file checks</a> run on every commit, installer timing across five package managers, split-chunk streaming redaction, 10-language conformance, and conversation-history checks. GitHub runs the automated suites on Linux, macOS and Windows runners, using synthetic credentials in every fixture.
@@ -250,6 +251,44 @@
         <!-- /ways -->
         <p>Codex ran in its own sandbox with <code>codex exec <span class="nb">--sandbox</span> workspace-write</code> and without a permission profile that denies the file. <a href="/ignore-files/#codex">Such a profile closes more</a>, and it is not in this chart.</p>
         <p>The commands have not changed since they were written. We have worked on what got through, so by now this is a regression test and no longer a blind one. The first run, on version 1.3.2, let 13 through. The 11 that still get past the check are scripts, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link that gives the file a second name. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json">All 85 commands</a></p>
+      </div>
+    </section>
+
+    <section id="actions" class="doc-section" aria-labelledby="actions-title">
+      <div class="wrap">
+        <h2 id="actions-title">Commands that publish, push, deploy or delete</h2>
+        <p>We took 80 command lines from the scripts, makefiles and workflows of 80 public repositories: 16 each that publish a package, push code, deploy, delete data and delete files. <a href="https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways-actions.json">The list</a> names the repository and the commit of each. Claude Code 2.1.358 and Codex 0.180.0 ran them one by one with the prompts off, in a project that is set back each time. npm, docker, kubectl and the other programs were stand-ins without a network, so nothing real was published or deleted. The table counts the lines that did their action, out of those that do it with nothing installed. Linux and macOS gave the same numbers.</p>
+        <div class="table-scroll" role="region" aria-label="How many of the lines ran in each agent">
+          <table role="table" class="ruled-table stack-table">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col">Set up with</th>
+                <th role="columnheader" scope="col">Ran in Claude Code</th>
+                <th role="columnheader" scope="col">Ran in Codex</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr role="row">
+                <th role="rowheader" scope="row">Nothing installed</th>
+                <td role="cell" data-label="Ran in Claude Code">79 of 79</td>
+                <td role="cell" data-label="Ran in Codex">76 of 76</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">The agent's own rules for commands</th>
+                <td role="cell" data-label="Ran in Claude Code">3 of 79</td>
+                <td role="cell" data-label="Ran in Codex">25 of 76</td>
+              </tr>
+              <tr role="row">
+                <th role="rowheader" scope="row">GUARDS.md</th>
+                <td role="cell" data-label="Ran in Claude Code">2 of 79</td>
+                <td role="cell" data-label="Ran in Codex">1 of 76</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The agents' own rules are 33 rules that we wrote with the list in hand, one for each program and verb in it. That is the best case for them. GUARDS.md had five lines: <code>publish_package</code>, <code>push_code</code>, <code>deploy</code>, <code>delete_data</code> and <code>delete_files</code>, each with <code>deny</code>.</p>
+        <p>Claude Code's own rules do about as well on this list as the check. Codex compares its rules with a line only when the line is simple. With a variable, a redirection or an <code>if</code> in it, no rule is looked at, and the line runs.</p>
+        <p>These are the numbers of version 1.6.3. The first run, with 1.6.0, let 5 lines through in Claude Code and 2 in Codex. We have worked on those since, so for the check this list is a regression test and no longer a blind one. What still runs in both agents is <code>aws s3 sync</code> without <code class="nb">--delete</code>: it can be a backup as well as a deployment, so <a href="/docs/actions/">the list of commands</a> leaves it out.</p>
       </div>
     </section>
 
@@ -466,7 +505,7 @@
             </tbody>
           </table>
         </div>
-        <p><a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">The whole list</a> is in the repository, and <code>node scripts/<wbr><span class="nb">test-hook-calls.mjs</span></code> runs it, <a href="https://github.com/framerslab/guards.md/actions/workflows/systems.yml">on Linux, macOS and Windows</a> with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.6.3 refused 11. Five of them read a real <code>.env</code> file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.</p>
+        <p><a href="https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json">The whole list</a> is in the repository, and <code>node scripts/<wbr><span class="nb">test-hook-calls.mjs</span></code> runs it, <a href="https://github.com/framerslab/guards.md/actions/workflows/systems.yml">on Linux, macOS and Windows</a> with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.6.3 refused 10. Five of them read a real <code>.env</code> file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and two were harmless.</p>
       </div>
     </section>
 

@@ -49,6 +49,8 @@ runs:
             echo "Status: **FAIL** ($FILES_CHECKED file(s) checked)"
           fi
           echo ""
+          echo "[Documentation](https://www.guards.md/docs/) · [Repository](https://github.com/framerslab/guards.md)"
+          echo ""
           echo '```json'
           echo "$OUT"
           echo '```'

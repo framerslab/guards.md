@@ -1,5 +1,5 @@
 // Shared by every page: the menu, copy buttons, wide tables, syntax highlights and the anonymous visit count.
-import { initSyntaxHighlighting } from './ui.js?v=20270101o';
+import { initSyntaxHighlighting } from './ui.js?v=20270102a';
 
 const PLAUSIBLE_IGNORE_KEY = 'plausible_ignore';
 
@@ -204,6 +204,34 @@ function initCopyButtons() {
         chosen.addRange(range);
         say('Selected', 'The text is selected. Press Control C, or Command C on a Mac.');
       }
+    });
+  });
+  document.querySelectorAll('[data-copy-text]').forEach((btn) => {
+    const label = btn.textContent;
+    let back = 0;
+    btn.addEventListener('click', async () => {
+      const text = btn.getAttribute('data-copy-text') || '';
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = 'Copied';
+        said.textContent = '';
+        window.setTimeout(() => { said.textContent = `Copied: ${text}`; }, 60);
+        window.clearTimeout(back);
+        back = window.setTimeout(() => { btn.textContent = label; }, 1600);
+        trackGuardsSiteEvent(btn.getAttribute('data-copy-event') || 'guards_text_copied');
+      } catch {
+        btn.textContent = 'Copy failed';
+        window.clearTimeout(back);
+        back = window.setTimeout(() => { btn.textContent = label; }, 1600);
+      }
+    });
+  });
+  document.querySelectorAll('[data-star-placement]').forEach((link) => {
+    link.addEventListener('click', () => {
+      trackGuardsSiteEvent('github_star_clicked', {
+        placement: link.getAttribute('data-star-placement') || 'unknown',
+      });
     });
   });
   // A translated page keeps commands, code and file names as they are.

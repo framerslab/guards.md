@@ -12560,7 +12560,7 @@ function loadRepoCustomDetectorsResult(dir) {
 // guards-md check GUARDS.md, doctor --dir app/GUARDS.md: the file stands for the folder it is in.
 function folderArgs(cmd, args) {
   let seen = false;
-  const oneFolder = ['init', 'sync', 'uninstall', 'check', 'doctor'].includes(cmd);
+  const oneFolder = ['init', 'sync', 'uninstall', 'check', 'doctor', 'test'].includes(cmd);
   return args.map((arg, i) => {
     const previous = args[i - 1];
     if (oneFolder && arg === '--dir' && (!args[i + 1] || args[i + 1].startsWith('--'))) {
@@ -12867,6 +12867,150 @@ function cmdDoctor(args) {
     if (gitFolderBelowTop(dir) && wired.length > 0) console.log(`  This folder is inside the repository at ${gitTopLevel(dir)}. An agent started there is not covered by what is installed here.`);
   }
   process.exitCode = ok ? 0 : 1;
+}
+
+function cmdTest(args) {
+  let dir = process.cwd();
+  let jsonOut = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--json') jsonOut = true;
+    else if (a === '--dir' && args[i + 1]) { dir = path.resolve(args[i + 1]); i += 1; }
+    else if (a.startsWith('-')) {
+      console.error(`Unknown option "${a}" for test`);
+      process.exit(1);
+    } else {
+      dir = path.resolve(a);
+    }
+  }
+
+  folderOrExit(dir);
+  const top = gitFolderBelowTop(dir) ? gitTopLevel(dir) : '';
+  if (top && fs.existsSync(path.join(top, HOOK_FILE)) && !fs.existsSync(path.join(dir, HOOK_FILE)) && !fs.existsSync(path.join(dir, '.guards', 'managed.json'))) {
+    dir = top;
+  }
+
+  const rootGuardsPath = path.join(dir, 'GUARDS.md');
+  const policyFound = fs.existsSync(rootGuardsPath);
+  const tree = policyFound ? validatePolicyTree(dir) : { ok: true, filesChecked: 0, errors: [], warnings: [], rootPolicy: createDefaultGuardsPolicy() };
+  const own = loadRepoCustomDetectorsResult(dir);
+  if (!own.ok) {
+    tree.ok = false;
+    tree.errors.push(own.error);
+  }
+
+  const hookPath = path.join(dir, HOOK_FILE);
+  const hookInstalled = fs.existsSync(hookPath);
+  let hookVersion = '';
+  try {
+    const text = hookInstalled ? readOwnText(hookPath) : '';
+    const newer = newerCheck(text);
+    hookVersion = hookInstalled && !newer ? versionOfHook(text) : '';
+  } catch {
+    hookVersion = '';
+  }
+
+  const below = gitFolderBelowTop(dir) || '';
+  const off = claudeHooksOff(dir);
+  const configuredAgents = Object.keys(AGENT_FILES).filter((agent) => {
+    if (AGENTS_WITHOUT_HOOK.includes(agent)) return false;
+    if (agent === 'claude' && off) return false;
+    return checkOfAgent(agent, dir, below) !== '';
+  });
+  const lock = lockState(dir);
+  const lockedAgents = Array.isArray(lock.agents) ? lock.agents : [];
+
+  const activePolicy = (tree.ok && tree.rootPolicy) ? tree.rootPolicy : createDefaultGuardsPolicy();
+  const denyList = activePolicy.piiRedaction?.denyPaths || [];
+
+  let tempFixtureCleaned = false;
+  let denyEnvPath = false;
+  let hookExecuted = false;
+  let hookBlockedSyntheticRead = false;
+  let splitStreamRedacted = false;
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-md-test-'));
+  try {
+    const syntheticKey = 'sk-' + 'proj-' + '9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m';
+    fs.writeFileSync(path.join(tmpDir, '.env'), `DEMO_OPENAI_KEY=${syntheticKey}\n`, 'utf8');
+    fs.writeFileSync(
+      path.join(tmpDir, 'GUARDS.md'),
+      policyFound && tree.ok
+        ? fs.readFileSync(rootGuardsPath, 'utf8')
+        : '---\nguards_spec: "1.1"\ndeny_paths:\n  - "**/.env"\n---\n',
+      'utf8',
+    );
+
+    denyEnvPath = matchDenyPath('.env', denyList);
+    if (hookVersion && tree.ok && denyEnvPath) {
+      hookExecuted = true;
+      const expectedExit = activePolicy.mode === 'dry-run' ? 0 : 2;
+      const run = spawnSync(process.execPath, [hookPath], {
+        cwd: dir,
+        input: JSON.stringify({
+          tool_name: 'Bash',
+          tool_input: { command: 'python3 -c "print(open(\'.env\').read())"' },
+        }),
+        encoding: 'utf8',
+      });
+      hookBlockedSyntheticRead = run.status === expectedExit;
+    }
+
+    const chunks = [];
+    for (let i = 0; i < syntheticKey.length; i += 4) chunks.push(syntheticKey.slice(i, i + 4));
+    const streamPolicy = createDefaultGuardsPolicy();
+    const redacted = Array.from(
+      guardStreamSync(chunks, policyToScanOptions(streamPolicy, { customDetectors: own.ok ? own.detectors : [] })),
+    ).join('');
+    splitStreamRedacted = redacted.length > 0 && !redacted.includes('9K8mN7pQ6rS5');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    tempFixtureCleaned = !fs.existsSync(tmpDir);
+  }
+
+  const isolatedOk = tempFixtureCleaned && splitStreamRedacted && (!policyFound || tree.ok) && (!hookExecuted || hookBlockedSyntheticRead);
+  const report = {
+    ok: isolatedOk,
+    rootDir: dir,
+    policyFound,
+    policyValid: policyFound ? tree.ok : null,
+    filesChecked: tree.filesChecked,
+    errors: tree.errors,
+    hookInstalled,
+    configuredAgents,
+    lockedAgents,
+    isolatedChecks: {
+      denyEnvPath,
+      hookExecuted,
+      hookBlockedSyntheticRead: hookExecuted ? hookBlockedSyntheticRead : null,
+      splitStreamRedacted,
+      tempFixtureCleaned,
+    },
+  };
+
+  if (jsonOut) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    const labelDir = os.homedir() && isInside(os.homedir(), dir) ? path.join('~', path.relative(os.homedir(), dir)) : dir;
+    console.log(`GUARDS.md local check (${labelDir})`);
+    console.log('');
+    console.log('Configuration');
+    console.log(`  Policy:   ${!policyFound ? 'no GUARDS.md in this folder (ran isolated check with default .env rule)' : tree.ok ? `GUARDS.md valid (${tree.filesChecked} file${tree.filesChecked === 1 ? '' : 's'})` : 'GUARDS.md has syntax mistakes'}`);
+    for (const errLine of tree.errors) console.log(`            ${errLine}`);
+    console.log(`  Hooks:    ${configuredAgents.length > 0 ? `configured (${configuredAgents.map((a) => AGENT_NAMES[a] || a).join(', ')})` : 'not configured (run: npx guards-md init --hooks)'}`);
+    console.log(`  Lock:     ${lockedAgents.length > 0 ? `enabled (${lockedAgents.map((a) => AGENT_NAMES[a] || a).join(', ')})` : 'not enabled (run: npx guards-md lock)'}`);
+    console.log('');
+    console.log('Isolated checks (synthetic temp fixture)');
+    console.log(`  .env rule:      ${denyEnvPath ? 'closed by policy' : 'not listed in deny_paths'}`);
+    if (hookExecuted) {
+      console.log(`  Pre-tool hook:  ${hookBlockedSyntheticRead ? 'refused synthetic python3 .env read' : 'DID NOT refuse synthetic python3 .env read'}`);
+    }
+    console.log(`  Split stream:   ${splitStreamRedacted ? 'redacted 4-char chunked synthetic key' : 'FAILED split-stream redaction'}`);
+    console.log(`  Cleanup:        ${tempFixtureCleaned ? 'temporary fixture removed' : 'temporary fixture NOT removed'}`);
+    console.log('');
+    console.log('Benchmark methodology & limits: https://www.guards.md/evals/');
+  }
+  process.exitCode = isolatedOk ? 0 : 1;
 }
 
 function evaluateSingleGatePayload(pipeline, payload) {
@@ -17217,6 +17361,7 @@ Usage:
   guards-md uninstall [--dir <path>] [--dry-run]
   guards-md check [dir] [--json]
   guards-md doctor [--dir <path>] [--json]
+  guards-md test [dir] [--dir <path>] [--json]
   guards-md names [dir]
   guards-md lock [dir] [--except "<command>"]... [--no-except] [--agent <claude,codex>] [--free] [--no-free] [--off] [--dry-run] [--json]
   guards-md unlock [dir] [--agent <claude,codex>] [--dry-run] [--json]
@@ -17235,7 +17380,7 @@ Usage:
 }
 
 // All but mcp-wrap, whose words belong to the program it starts.
-const COMMANDS_WITH_HELP = new Set(['init', 'discover', 'sync', 'uninstall', 'check', 'doctor', 'names', 'lock', 'unlock', 'gate', 'pipe', 'stream-redact', 'pre-commit', 'commit-msg', 'mcp-server',
+const COMMANDS_WITH_HELP = new Set(['init', 'discover', 'sync', 'uninstall', 'check', 'doctor', 'test', 'names', 'lock', 'unlock', 'gate', 'pipe', 'stream-redact', 'pre-commit', 'commit-msg', 'mcp-server',
   'mcp-wrap-config', 'wrap-config', 'compile', 'catalog', 'convert-guardrails', 'install-hooks', 'verify-conformance']);
 
 export function runGuardsCli(rawArgs: string[] = process.argv.slice(2), rawBin: string = process.argv[1] || 'guards-md'): void {
@@ -17297,7 +17442,7 @@ export function runGuardsCli(rawArgs: string[] = process.argv.slice(2), rawBin: 
     printHelp(binBase);
     return;
   }
-  const rest = /^(?:init|discover|sync|uninstall|check|doctor|install-hooks|gate|pipe|stream-redact)$/.test(cmd) ? folderArgs(cmd, given) : given;
+  const rest = /^(?:init|discover|sync|uninstall|check|doctor|test|install-hooks|gate|pipe|stream-redact)$/.test(cmd) ? folderArgs(cmd, given) : given;
   switch (cmd) {
     case 'init':
       cmdInit(rest);
@@ -17316,6 +17461,9 @@ export function runGuardsCli(rawArgs: string[] = process.argv.slice(2), rawBin: 
       break;
     case 'doctor':
       cmdDoctor(rest);
+      break;
+    case 'test':
+      cmdTest(rest);
       break;
     case 'names':
       cmdNames(rest);

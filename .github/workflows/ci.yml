@@ -460,6 +460,12 @@ jobs:
           grep -q "config/master.p12" "$TMP/disc/GUARDS.md"
           grep -q "guards-md:start" "$TMP/disc/llms.txt"
           node "$CLI" sync --dir "$TMP/disc" --check
+          node "$CLI" test --dir "$TMP/disc" --json | node -e '
+            const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            if (!r.ok || !r.policyFound || !r.policyValid || !r.isolatedChecks?.splitStreamRedacted || !r.isolatedChecks?.tempFixtureCleaned) {
+              throw new Error("guards-md test --json failed: " + JSON.stringify(r));
+            }
+          '
 
           # Build-generated llms.txt refusal check
           mkdir -p "$TMP/disc/app/llms.txt"

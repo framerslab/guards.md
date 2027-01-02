@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="194" height="28" viewBox="0 0 194 28" role="img" aria-label="Guarded by GUARDS.md">
+  <title>Guarded by GUARDS.md</title>
+  <rect x="0.5" y="0.5" width="193" height="27" rx="3" fill="#131B17" stroke="#26352D"/>
+  <g transform="translate(8, 6) scale(0.8)" fill="#8FE88C">
+    <path d="M2 2h10v3H5v7H2V2ZM15 8h3v10H8v-3h7V8ZM8 8h4v4H8V8Z"/>
+  </g>
+  <line x1="99" y1="6" x2="99" y2="22" stroke="#CFEFDD" stroke-opacity="0.35"/>
+  <text x="30" y="18" fill="#EFF6F1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500">Guarded by</text>
+  <text x="107" y="18" fill="#A9F0A5" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" letter-spacing="-0.02em">GUARDS.md</text>
+</svg>

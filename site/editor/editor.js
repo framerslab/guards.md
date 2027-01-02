@@ -1,6 +1,6 @@
-import { decodeFile, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20270101o';
-import { bindTabs, initSyntaxHighlighting } from '../ui.js?v=20270101o';
-import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270101o';
+import { decodeFile, matchDenyPath, parseEditableGuardsPolicy } from './policy.js?v=20270102a';
+import { bindTabs, initSyntaxHighlighting } from '../ui.js?v=20270102a';
+import { PAUSE, bindSettings, mark, write } from './settings.js?v=20270102a';
 import {
   buildDemoPresets,
   runAgentosGuardStream,
@@ -8,13 +8,13 @@ import {
   scanCustomDetectors,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from '../tier0-engine.js?v=20270101o';
+} from '../tier0-engine.js?v=20270102a';
 import {
   EARLY_AGENTS_MD_SAMPLE,
   STARTER_TEMPLATES,
   compilePolicyFromPrompt,
   withoutUsualSettings,
-} from '../guards-compiler.js?v=20270101o';
+} from '../guards-compiler.js?v=20270102a';
 
 function initCarousel(shellSel, trackSel, prevSel, nextSel) {
   const shell = document.querySelector(shellSel);
@@ -235,6 +235,34 @@ function speaker(el) {
 }
 
 const statusBar = document.getElementById('wb-status-bar');
+const adoptionBar = document.getElementById('wb-adoption-bar');
+const adoptionDismissBtn = document.getElementById('wb-adoption-dismiss');
+const copyBadgeBtn = document.getElementById('wb-copy-badge-btn');
+const ADOPTION_DISMISSED_KEY = 'guards.editor.adoption.dismissed.v1';
+const BADGE_MARKDOWN = '[![Guarded by GUARDS.md](https://www.guards.md/badge.svg)](https://github.com/framerslab/guards.md)';
+
+function isAdoptionDismissed() {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(ADOPTION_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function revealAdoptionBar() {
+  if (!adoptionBar || isAdoptionDismissed()) return;
+  adoptionBar.hidden = false;
+}
+
+if (adoptionDismissBtn && adoptionBar) {
+  adoptionDismissBtn.addEventListener('click', () => {
+    adoptionBar.hidden = true;
+    try {
+      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(ADOPTION_DISMISSED_KEY, '1');
+    } catch {}
+  });
+}
+
 const say = speaker(document.getElementById('wb-said'));
 const fileState = document.getElementById('wb-file-state');
 const livePreviewEl = document.getElementById('wb-live-preview');
@@ -629,6 +657,7 @@ if (compilerForm && promptInput) {
     }
     compilerReceipt.hidden = false;
     flashCompileBtn('Written ✓');
+    revealAdoptionBar();
     refreshAll(true);
     if (denyPathsTextarea && addedList.length > 0) {
       denyPathsTextarea.scrollTop = denyPathsTextarea.scrollHeight;
@@ -692,6 +721,7 @@ if (run200Btn) {
       valStreamBadge.className = `mono-cell ${ok ? 'ok-word' : 'deny-word'}`;
       valStreamDetail.textContent = `${eq.passed} of ${eq.total} random ways to cut the text gave the same result (${eq.elapsedMs} ms)`;
       say(valStreamDetail.textContent + '.');
+      if (ok) revealAdoptionBar();
     }
   });
 }
@@ -764,6 +794,7 @@ function bindCopy(btn, file) {
       await navigator.clipboard.writeText(getPreviewContent(kind));
       show('Copied');
       say(`Copied ${fileNames[kind]}.`);
+      revealAdoptionBar();
     } catch {
       show('Failed');
       say('Could not copy. Allow clipboard access and try again.');
@@ -787,14 +818,58 @@ function visibleFile() {
 bindCopy(document.getElementById('wb-copy-btn'), visibleFile);
 bindCopy(document.getElementById('wb-preview-copy'), () => activePreviewFile);
 
+if (copyBadgeBtn) {
+  const showBadgeCopied = briefly(copyBadgeBtn);
+  copyBadgeBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(BADGE_MARKDOWN);
+      showBadgeCopied('Copied');
+      say('Copied README badge.');
+      if (typeof fetch === 'function') {
+        fetch('/api/event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ n: 'badge_markdown_copied', u: 'https://www.guards.md/editor/', d: 'guards.md', r: null }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+    } catch {
+      showBadgeCopied('Failed');
+      say('Could not copy. Allow clipboard access and try again.');
+    }
+  });
+}
+
+const wbStarLink = document.getElementById('wb-star-link');
+if (wbStarLink) {
+  wbStarLink.addEventListener('click', () => {
+    try {
+      if (typeof fetch === 'function') {
+        fetch('/api/event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ n: 'github_star_clicked', u: 'https://www.guards.md/editor/', d: 'guards.md', r: null, p: { placement: 'editor' } }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+    } catch {}
+  });
+}
+
 const wbDownloadBtn = document.getElementById('wb-download-btn');
-if (wbDownloadBtn) wbDownloadBtn.addEventListener('click', () => triggerDownload(fileNames[visibleFile()], getPreviewContent(visibleFile())));
+if (wbDownloadBtn) {
+  wbDownloadBtn.addEventListener('click', () => {
+    triggerDownload(fileNames[visibleFile()], getPreviewContent(visibleFile()));
+    revealAdoptionBar();
+  });
+}
 
 const wbDownloadActiveBtn = document.getElementById('wb-download-active-btn');
 if (wbDownloadActiveBtn) {
   wbDownloadActiveBtn.addEventListener('click', () => {
     const name = fileNames[activeSourceFile];
     triggerDownload(name, getPreviewContent(activeSourceFile));
+    revealAdoptionBar();
   });
 }
 

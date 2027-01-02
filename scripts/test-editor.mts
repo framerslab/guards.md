@@ -716,6 +716,15 @@ async function answer(id) {
   assert.equal(window.location.hash, link);
   assert.equal(byId('wb-source-textarea').value, policy);
 }
+{
+  await visit('config');
+  assert.equal(byId('wb-adoption-bar').hidden, true);
+  assert.deepEqual(await answer('wb-copy-btn'), ['wb-said: Copied GUARDS.md.']);
+  assert.equal(byId('wb-adoption-bar').hidden, false);
+  assert.deepEqual(await answer('wb-copy-badge-btn'), ['wb-said: Copied README badge.']);
+  await press('wb-adoption-dismiss');
+  assert.equal(byId('wb-adoption-bar').hidden, true);
+}
 console.log('Examples, answers, numbers, mistakes and the way back passed');
 
 const redaction = read('site/redaction/index.html');

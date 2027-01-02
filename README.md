@@ -39,8 +39,8 @@ Run these at the root of a repository with Node 18+:
 
 ```bash
 npx guards-md init --hooks   # Write GUARDS.md and configure detected coding-agent hooks
-npx guards-md lock           # Add deny_paths to Claude Code and Codex OS sandboxes
-npx guards-md test           # Verify local config and run isolated synthetic checks in a temp folder
+npx guards-md lock           # Add deny_paths to Claude Code and Codex OS sandboxes (restart active sessions)
+npx guards-md doctor         # Verify local policy, installed hooks, Codex approval, and self-test checks
 ```
 
 To undo at any time: `npx guards-md lock --off` restores your previous sandbox profile, and `npx guards-md uninstall` removes the generated hook files.

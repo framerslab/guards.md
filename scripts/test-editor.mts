@@ -734,6 +734,8 @@ async function answer(id) {
   globalThis.fetch = prevFetch;
   await press('wb-adoption-dismiss');
   assert.equal(byId('wb-adoption-bar').hidden, true);
+  await answer('wb-copy-btn');
+  assert.equal(byId('wb-adoption-bar').hidden, true, 'in-memory dismissal persists across subsequent copies');
 }
 console.log('Examples, answers, numbers, mistakes and the way back passed');
 

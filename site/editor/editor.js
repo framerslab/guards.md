@@ -240,8 +240,10 @@ const adoptionDismissBtn = document.getElementById('wb-adoption-dismiss');
 const copyBadgeBtn = document.getElementById('wb-copy-badge-btn');
 const ADOPTION_DISMISSED_KEY = 'guards.editor.adoption.dismissed.v1';
 const BADGE_MARKDOWN = '[![Guarded by GUARDS.md](https://www.guards.md/badge.svg)](https://github.com/framerslab/guards.md)';
+let adoptionDismissedInMemory = false;
 
 function isAdoptionDismissed() {
+  if (adoptionDismissedInMemory) return true;
   try {
     return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(ADOPTION_DISMISSED_KEY) === '1';
   } catch {
@@ -256,6 +258,7 @@ function revealAdoptionBar() {
 
 if (adoptionDismissBtn && adoptionBar) {
   adoptionDismissBtn.addEventListener('click', () => {
+    adoptionDismissedInMemory = true;
     adoptionBar.hidden = true;
     try {
       if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(ADOPTION_DISMISSED_KEY, '1');

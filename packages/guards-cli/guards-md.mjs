@@ -12860,11 +12860,23 @@ function cmdTest(args) {
 
   const below = gitFolderBelowTop(dir) || '';
   const off = claudeHooksOff(dir);
+  const noted = readManagedManifest(dir);
   const configuredAgents = Object.keys(AGENT_FILES).filter((agent) => {
     if (AGENTS_WITHOUT_HOOK.includes(agent)) return false;
     if (agent === 'claude' && off) return false;
     return checkOfAgent(agent, dir, below) !== '';
   });
+  const git = gitCheckOf(dir, below);
+  const gitHooksConfigured = git.files.length > 0 && git.missing.length === 0;
+  const gitHooksHalf = git.files.length > 0 && git.missing.length > 0;
+  const hasLostAgent = Object.keys(AGENT_FILES).some((agent) => {
+    if (AGENTS_WITHOUT_HOOK.includes(agent)) return false;
+    const isWanted = configuredAgents.includes(agent) || [...noted.agents, ...noted.notSetUp].includes(agent);
+    if (!isWanted) return false;
+    if (agent === 'claude' && off) return true;
+    return Boolean(lostCheck(agent, dir, below));
+  });
+  const wiringOk = (configuredAgents.length > 0 || gitHooksConfigured) && !hasLostAgent && !gitHooksHalf;
   const lock = lockState(dir);
   const lockedAgents = Array.isArray(lock.agents) ? lock.agents : [];
 
@@ -12877,6 +12889,7 @@ function cmdTest(args) {
   let hookExecuted = false;
   let hookBlockedSyntheticRead = false;
   let hookObservedDryRun = false;
+  let hookError = '';
   let splitStreamRedacted = false;
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-md-test-'));
@@ -12909,11 +12922,14 @@ function cmdTest(args) {
         }),
         encoding: 'utf8',
       });
+      const combinedOut = `${String(run.stderr || '')}\n${String(run.stdout || '')}`;
       if (hookMode === 'dry-run') {
         hookBlockedSyntheticRead = false;
-        hookObservedDryRun = run.status === 0 && /\[dry-run\]\s+GUARDS\.md/i.test(String(run.stderr || ''));
+        hookObservedDryRun = run.status === 0 && /\[dry-run\]\s+GUARDS\.md\s+deny_paths\s+flagged/i.test(combinedOut);
+        if (!hookObservedDryRun) hookError = String(run.stderr || '').trim().split('\n')[0] || `hook exited with status ${run.status}`;
       } else {
-        hookBlockedSyntheticRead = run.status === 2;
+        hookBlockedSyntheticRead = run.status === 2 && /deny_paths\s+blocked/i.test(combinedOut);
+        if (!hookBlockedSyntheticRead) hookError = String(run.stderr || '').trim().split('\n')[0] || `hook exited with status ${run.status}`;
       }
     }
 
@@ -12930,7 +12946,7 @@ function cmdTest(args) {
   }
 
   const hookVerified = hookExecuted && (hookMode === 'dry-run' ? hookObservedDryRun : hookBlockedSyntheticRead);
-  const isolatedOk = policyFound && tree.ok && denyEnvPath && hookInstalled && hookRecognized && hookVerified && splitStreamRedacted && tempFixtureCleaned;
+  const isolatedOk = policyFound && tree.ok && denyEnvPath && hookInstalled && hookRecognized && wiringOk && hookVerified && splitStreamRedacted && tempFixtureCleaned;
   const report = {
     ok: isolatedOk,
     rootDir: dir,
@@ -12942,12 +12958,15 @@ function cmdTest(args) {
     hookRecognized,
     hookMode,
     configuredAgents,
+    gitHooksConfigured,
+    wiringOk,
     lockedAgents,
     isolatedChecks: {
       denyEnvPath,
       hookExecuted,
       hookBlockedSyntheticRead: hookExecuted ? hookBlockedSyntheticRead : null,
       hookObservedDryRun: hookExecuted && hookMode === 'dry-run' ? hookObservedDryRun : null,
+      hookError: hookError || null,
       splitStreamRedacted,
       tempFixtureCleaned,
     },
@@ -12963,15 +12982,16 @@ function cmdTest(args) {
     console.log(`  Policy:   ${!policyFound ? 'no GUARDS.md in this folder (run: npx guards-md init --hooks)' : tree.ok ? `GUARDS.md valid (${tree.filesChecked} file${tree.filesChecked === 1 ? '' : 's'}, mode: ${hookMode})` : 'GUARDS.md has syntax mistakes'}`);
     for (const errLine of tree.errors) console.log(`            ${errLine}`);
     console.log(`  Hook:     ${!hookInstalled ? 'not installed (run: npx guards-md init --hooks)' : !hookRecognized ? 'modified or unrecognized version (run: npx guards-md sync)' : `installed (${hookVersion})`}`);
-    console.log(`  Agents:   ${configuredAgents.length > 0 ? `configured (${configuredAgents.map((a) => AGENT_NAMES[a] || a).join(', ')})` : 'none wired yet (run: npx guards-md init --hooks)'}`);
+    const wiredList = [...configuredAgents.map((a) => AGENT_NAMES[a] || a), ...(gitHooksConfigured ? ['Git hooks'] : [])];
+    console.log(`  Agents:   ${wiringOk ? `configured (${wiredList.join(', ')})` : hasLostAgent || gitHooksHalf ? 'hook wiring disabled or incomplete (run: npx guards-md doctor)' : 'none wired yet (run: npx guards-md init --hooks)'}`);
     console.log(`  Lock:     ${lockedAgents.length > 0 ? `enabled (${lockedAgents.map((a) => AGENT_NAMES[a] || a).join(', ')})` : 'not enabled (run: npx guards-md lock)'}`);
     console.log('');
     console.log('Isolated checks (synthetic temp fixture)');
     console.log(`  .env rule:      ${denyEnvPath ? 'closed by policy' : 'not closed (add **/.env to deny_paths)'}`);
     if (hookExecuted) {
       const hookMsg = hookMode === 'dry-run'
-        ? (hookObservedDryRun ? 'flagged synthetic python3 .env read in dry-run mode (not refused)' : 'DID NOT flag synthetic python3 .env read in dry-run mode')
-        : (hookBlockedSyntheticRead ? 'refused synthetic python3 .env read' : 'DID NOT refuse synthetic python3 .env read');
+        ? (hookObservedDryRun ? 'flagged synthetic python3 .env read in dry-run mode (not refused)' : `DID NOT flag synthetic python3 .env read (${hookError || 'unexpected output'})`)
+        : (hookBlockedSyntheticRead ? 'refused synthetic python3 .env read' : `DID NOT refuse synthetic python3 .env read (${hookError || 'unexpected output'})`);
       console.log(`  Pre-tool hook:  ${hookMsg}`);
     } else {
       console.log(`  Pre-tool hook:  not run (${!hookInstalled ? 'hook missing' : !hookRecognized ? 'hook unrecognized' : 'policy or .env rule missing'})`);

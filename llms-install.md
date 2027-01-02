@@ -6,18 +6,18 @@ This guide enables autonomous coding agents (such as Cline, Claude Code, Cursor,
 
 - Node.js `>= 18.0.0` (`node -v` and `npx -v` available in `PATH`)
 
-## 1. Create `GUARDS.md` in the Workspace Root
+## 1. Initialize `GUARDS.md` and Coding-Agent Hooks
 
-If the target workspace does not already have a `GUARDS.md` file at its root, initialize one with pre-tool hooks:
+Run `init --hooks` at the workspace root (existing `GUARDS.md` files are preserved when `--force` is omitted, while missing coding-agent hooks are installed):
 
 ```bash
 npx -y guards-md@latest init --hooks
 ```
 
-Verify the local policy and synthetic checks:
+Verify the local policy, installed hooks, and self-test checks:
 
 ```bash
-npx -y guards-md@latest test
+npx -y guards-md@latest doctor
 ```
 
 ## 2. Register the `guards-md` MCP Server

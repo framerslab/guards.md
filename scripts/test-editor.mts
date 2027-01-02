@@ -89,7 +89,7 @@ const controls = elements.filter(el => el.id?.startsWith('cfg-') || el.getAttrib
 globalThis.document = { body: new Element('body'), getElementById: id => id === 'val-naive-pre' ? null : byId(id), querySelectorAll: all, querySelector: () => null, createElement: tag => new Element(tag), createElementNS: (space, tag) => new Element(tag) };
 const preferences = new Map();
 Object.defineProperty(globalThis, 'localStorage', {
-  value: { getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value) },
+  value: { getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value), removeItem: key => preferences.delete(key) },
   configurable: true,
 });
 // Time stands still until a test waits.
@@ -718,10 +718,20 @@ async function answer(id) {
 }
 {
   await visit('config');
+  const sent: any[] = [];
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: any, init: any) => { sent.push(JSON.parse(init.body)); return {} as any; }) as any;
   assert.equal(byId('wb-adoption-bar').hidden, true);
   assert.deepEqual(await answer('wb-copy-btn'), ['wb-said: Copied GUARDS.md.']);
   assert.equal(byId('wb-adoption-bar').hidden, false);
+  localStorage.setItem('plausible_ignore', 'true');
   assert.deepEqual(await answer('wb-copy-badge-btn'), ['wb-said: Copied README badge.']);
+  for (const link of all('[data-star-placement]')) await link.fire('click');
+  assert.equal(sent.length, 0, 'opt-out suppresses editor analytics events');
+  localStorage.removeItem('plausible_ignore');
+  for (const link of all('[data-star-placement]')) await link.fire('click');
+  assert.deepEqual(sent.map((e) => e.p?.placement), ['header', 'menu', 'editor']);
+  globalThis.fetch = prevFetch;
   await press('wb-adoption-dismiss');
   assert.equal(byId('wb-adoption-bar').hidden, true);
 }

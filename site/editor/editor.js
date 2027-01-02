@@ -818,6 +818,37 @@ function visibleFile() {
 bindCopy(document.getElementById('wb-copy-btn'), visibleFile);
 bindCopy(document.getElementById('wb-preview-copy'), () => activePreviewFile);
 
+function isEditorAnalyticsDisabled() {
+  if (typeof navigator !== 'undefined') {
+    if (navigator.globalPrivacyControl === true) return true;
+    if (navigator.doNotTrack === '1' || navigator.doNotTrack === 'yes') return true;
+  }
+  if (typeof window !== 'undefined' && window.doNotTrack === '1') return true;
+  try {
+    return localStorage.getItem('plausible_ignore') === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function trackEditorSiteEvent(eventName, props) {
+  if (isEditorAnalyticsDisabled() || typeof fetch !== 'function') return;
+  try {
+    fetch('/api/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        n: eventName,
+        u: 'https://www.guards.md/editor/',
+        d: 'guards.md',
+        r: null,
+        p: props && Object.keys(props).length ? props : undefined,
+      }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {}
+}
+
 if (copyBadgeBtn) {
   const showBadgeCopied = briefly(copyBadgeBtn);
   copyBadgeBtn.addEventListener('click', async () => {
@@ -825,14 +856,7 @@ if (copyBadgeBtn) {
       await navigator.clipboard.writeText(BADGE_MARKDOWN);
       showBadgeCopied('Copied');
       say('Copied README badge.');
-      if (typeof fetch === 'function') {
-        fetch('/api/event', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ n: 'badge_markdown_copied', u: 'https://www.guards.md/editor/', d: 'guards.md', r: null }),
-          keepalive: true,
-        }).catch(() => {});
-      }
+      trackEditorSiteEvent('badge_markdown_copied');
     } catch {
       showBadgeCopied('Failed');
       say('Could not copy. Allow clipboard access and try again.');
@@ -840,21 +864,13 @@ if (copyBadgeBtn) {
   });
 }
 
-const wbStarLink = document.getElementById('wb-star-link');
-if (wbStarLink) {
-  wbStarLink.addEventListener('click', () => {
-    try {
-      if (typeof fetch === 'function') {
-        fetch('/api/event', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ n: 'github_star_clicked', u: 'https://www.guards.md/editor/', d: 'guards.md', r: null, p: { placement: 'editor' } }),
-          keepalive: true,
-        }).catch(() => {});
-      }
-    } catch {}
+document.querySelectorAll('[data-star-placement]').forEach((link) => {
+  link.addEventListener('click', () => {
+    trackEditorSiteEvent('github_star_clicked', {
+      placement: link.getAttribute('data-star-placement') || 'editor',
+    });
   });
-}
+});
 
 const wbDownloadBtn = document.getElementById('wb-download-btn');
 if (wbDownloadBtn) {

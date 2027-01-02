@@ -12837,7 +12837,9 @@ function cmdTest(args) {
 
   const rootGuardsPath = path.join(dir, 'GUARDS.md');
   const policyFound = fs.existsSync(rootGuardsPath);
-  const tree = policyFound ? validatePolicyTree(dir) : { ok: true, filesChecked: 0, errors: [], warnings: [], rootPolicy: createDefaultGuardsPolicy() };
+  const tree = policyFound
+    ? validatePolicyTree(dir)
+    : { ok: false, filesChecked: 0, errors: ['No GUARDS.md found at repository root (run: npx guards-md init --hooks)'], warnings: [], rootPolicy: createDefaultGuardsPolicy() };
   const own = loadRepoCustomDetectorsResult(dir);
   if (!own.ok) {
     tree.ok = false;
@@ -12854,6 +12856,7 @@ function cmdTest(args) {
   } catch {
     hookVersion = '';
   }
+  const hookRecognized = hookInstalled && Boolean(hookVersion);
 
   const below = gitFolderBelowTop(dir) || '';
   const off = claudeHooksOff(dir);
@@ -12865,19 +12868,22 @@ function cmdTest(args) {
   const lock = lockState(dir);
   const lockedAgents = Array.isArray(lock.agents) ? lock.agents : [];
 
-  const activePolicy = (tree.ok && tree.rootPolicy) ? tree.rootPolicy : createDefaultGuardsPolicy();
+  const activePolicy = (policyFound && tree.ok && tree.rootPolicy) ? tree.rootPolicy : createDefaultGuardsPolicy();
   const denyList = activePolicy.piiRedaction?.denyPaths || [];
+  const hookMode = activePolicy.mode === 'dry-run' ? 'dry-run' : 'enforce';
 
   let tempFixtureCleaned = false;
   let denyEnvPath = false;
   let hookExecuted = false;
   let hookBlockedSyntheticRead = false;
+  let hookObservedDryRun = false;
   let splitStreamRedacted = false;
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-md-test-'));
   try {
     const syntheticKey = 'sk-' + 'proj-' + '9K8mN7pQ6rS5tU4vW3xY2zA1bC0dE9fG8hJ7kL6m';
-    fs.writeFileSync(path.join(tmpDir, '.env'), `DEMO_OPENAI_KEY=${syntheticKey}\n`, 'utf8');
+    const syntheticEnvPath = path.join(tmpDir, '.env');
+    fs.writeFileSync(syntheticEnvPath, `DEMO_OPENAI_KEY=${syntheticKey}\n`, 'utf8');
     fs.writeFileSync(
       path.join(tmpDir, 'GUARDS.md'),
       policyFound && tree.ok
@@ -12885,27 +12891,37 @@ function cmdTest(args) {
         : '---\nguards_spec: "1.1"\ndeny_paths:\n  - "**/.env"\n---\n',
       'utf8',
     );
+    const customDetectorsPath = path.join(dir, '.guards', 'custom-detectors.json');
+    if (own.ok && fs.existsSync(customDetectorsPath)) {
+      fs.mkdirSync(path.join(tmpDir, '.guards'), { recursive: true });
+      fs.copyFileSync(customDetectorsPath, path.join(tmpDir, '.guards', 'custom-detectors.json'));
+    }
 
-    denyEnvPath = matchDenyPath('.env', denyList);
-    if (hookVersion && tree.ok && denyEnvPath) {
+    denyEnvPath = policyFound && tree.ok && matchDenyPath('.env', denyList);
+    if (hookRecognized && policyFound && tree.ok && denyEnvPath) {
       hookExecuted = true;
-      const expectedExit = activePolicy.mode === 'dry-run' ? 0 : 2;
       const run = spawnSync(process.execPath, [hookPath], {
-        cwd: dir,
+        cwd: tmpDir,
+        env: { ...process.env, GUARDS_REPO_ROOT: tmpDir, CLAUDE_PROJECT_DIR: tmpDir },
         input: JSON.stringify({
           tool_name: 'Bash',
           tool_input: { command: 'python3 -c "print(open(\'.env\').read())"' },
         }),
         encoding: 'utf8',
       });
-      hookBlockedSyntheticRead = run.status === expectedExit;
+      if (hookMode === 'dry-run') {
+        hookBlockedSyntheticRead = false;
+        hookObservedDryRun = run.status === 0 && /\[dry-run\]\s+GUARDS\.md/i.test(String(run.stderr || ''));
+      } else {
+        hookBlockedSyntheticRead = run.status === 2;
+      }
     }
 
+    const fixtureEnvText = fs.readFileSync(syntheticEnvPath, 'utf8');
     const chunks = [];
-    for (let i = 0; i < syntheticKey.length; i += 4) chunks.push(syntheticKey.slice(i, i + 4));
-    const streamPolicy = createDefaultGuardsPolicy();
+    for (let i = 0; i < fixtureEnvText.length; i += 4) chunks.push(fixtureEnvText.slice(i, i + 4));
     const redacted = Array.from(
-      guardStreamSync(chunks, policyToScanOptions(streamPolicy, { customDetectors: own.ok ? own.detectors : [] })),
+      guardStreamSync(chunks, policyToScanOptions(activePolicy, { customDetectors: own.ok ? own.detectors : [] })),
     ).join('');
     splitStreamRedacted = redacted.length > 0 && !redacted.includes('9K8mN7pQ6rS5');
   } finally {
@@ -12913,21 +12929,25 @@ function cmdTest(args) {
     tempFixtureCleaned = !fs.existsSync(tmpDir);
   }
 
-  const isolatedOk = tempFixtureCleaned && splitStreamRedacted && (!policyFound || tree.ok) && (!hookExecuted || hookBlockedSyntheticRead);
+  const hookVerified = hookExecuted && (hookMode === 'dry-run' ? hookObservedDryRun : hookBlockedSyntheticRead);
+  const isolatedOk = policyFound && tree.ok && denyEnvPath && hookInstalled && hookRecognized && hookVerified && splitStreamRedacted && tempFixtureCleaned;
   const report = {
     ok: isolatedOk,
     rootDir: dir,
     policyFound,
-    policyValid: policyFound ? tree.ok : null,
+    policyValid: policyFound ? tree.ok : false,
     filesChecked: tree.filesChecked,
     errors: tree.errors,
     hookInstalled,
+    hookRecognized,
+    hookMode,
     configuredAgents,
     lockedAgents,
     isolatedChecks: {
       denyEnvPath,
       hookExecuted,
       hookBlockedSyntheticRead: hookExecuted ? hookBlockedSyntheticRead : null,
+      hookObservedDryRun: hookExecuted && hookMode === 'dry-run' ? hookObservedDryRun : null,
       splitStreamRedacted,
       tempFixtureCleaned,
     },
@@ -12940,15 +12960,21 @@ function cmdTest(args) {
     console.log(`GUARDS.md local check (${labelDir})`);
     console.log('');
     console.log('Configuration');
-    console.log(`  Policy:   ${!policyFound ? 'no GUARDS.md in this folder (ran isolated check with default .env rule)' : tree.ok ? `GUARDS.md valid (${tree.filesChecked} file${tree.filesChecked === 1 ? '' : 's'})` : 'GUARDS.md has syntax mistakes'}`);
+    console.log(`  Policy:   ${!policyFound ? 'no GUARDS.md in this folder (run: npx guards-md init --hooks)' : tree.ok ? `GUARDS.md valid (${tree.filesChecked} file${tree.filesChecked === 1 ? '' : 's'}, mode: ${hookMode})` : 'GUARDS.md has syntax mistakes'}`);
     for (const errLine of tree.errors) console.log(`            ${errLine}`);
-    console.log(`  Hooks:    ${configuredAgents.length > 0 ? `configured (${configuredAgents.map((a) => AGENT_NAMES[a] || a).join(', ')})` : 'not configured (run: npx guards-md init --hooks)'}`);
+    console.log(`  Hook:     ${!hookInstalled ? 'not installed (run: npx guards-md init --hooks)' : !hookRecognized ? 'modified or unrecognized version (run: npx guards-md sync)' : `installed (${hookVersion})`}`);
+    console.log(`  Agents:   ${configuredAgents.length > 0 ? `configured (${configuredAgents.map((a) => AGENT_NAMES[a] || a).join(', ')})` : 'none wired yet (run: npx guards-md init --hooks)'}`);
     console.log(`  Lock:     ${lockedAgents.length > 0 ? `enabled (${lockedAgents.map((a) => AGENT_NAMES[a] || a).join(', ')})` : 'not enabled (run: npx guards-md lock)'}`);
     console.log('');
     console.log('Isolated checks (synthetic temp fixture)');
-    console.log(`  .env rule:      ${denyEnvPath ? 'closed by policy' : 'not listed in deny_paths'}`);
+    console.log(`  .env rule:      ${denyEnvPath ? 'closed by policy' : 'not closed (add **/.env to deny_paths)'}`);
     if (hookExecuted) {
-      console.log(`  Pre-tool hook:  ${hookBlockedSyntheticRead ? 'refused synthetic python3 .env read' : 'DID NOT refuse synthetic python3 .env read'}`);
+      const hookMsg = hookMode === 'dry-run'
+        ? (hookObservedDryRun ? 'flagged synthetic python3 .env read in dry-run mode (not refused)' : 'DID NOT flag synthetic python3 .env read in dry-run mode')
+        : (hookBlockedSyntheticRead ? 'refused synthetic python3 .env read' : 'DID NOT refuse synthetic python3 .env read');
+      console.log(`  Pre-tool hook:  ${hookMsg}`);
+    } else {
+      console.log(`  Pre-tool hook:  not run (${!hookInstalled ? 'hook missing' : !hookRecognized ? 'hook unrecognized' : 'policy or .env rule missing'})`);
     }
     console.log(`  Split stream:   ${splitStreamRedacted ? 'redacted 4-char chunked synthetic key' : 'FAILED split-stream redaction'}`);
     console.log(`  Cleanup:        ${tempFixtureCleaned ? 'temporary fixture removed' : 'temporary fixture NOT removed'}`);

@@ -460,12 +460,19 @@ jobs:
           grep -q "config/master.p12" "$TMP/disc/GUARDS.md"
           grep -q "guards-md:start" "$TMP/disc/llms.txt"
           node "$CLI" sync --dir "$TMP/disc" --check
-          node "$CLI" test --dir "$TMP/disc" --json | node -e '
-            const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
-            if (!r.ok || !r.policyFound || !r.policyValid || !r.isolatedChecks?.splitStreamRedacted || !r.isolatedChecks?.tempFixtureCleaned) {
+          TEST_JSON="$(node "$CLI" test --dir "$TMP/disc" --json)"
+          TEST_JSON="$TEST_JSON" node -e '
+            const r = JSON.parse(process.env.TEST_JSON);
+            if (!r.ok || !r.policyFound || !r.policyValid || !r.hookInstalled || !r.hookRecognized || !r.isolatedChecks?.hookExecuted || !r.isolatedChecks?.hookBlockedSyntheticRead || !r.isolatedChecks?.splitStreamRedacted || !r.isolatedChecks?.tempFixtureCleaned) {
               throw new Error("guards-md test --json failed: " + JSON.stringify(r));
             }
           '
+          mkdir -p "$TMP/unprotected"
+          set +e
+          node "$CLI" test --dir "$TMP/unprotected" --json >/dev/null 2>&1
+          RC_UNPROTECTED=$?
+          set -e
+          test "$RC_UNPROTECTED" -eq 1
 
           # Build-generated llms.txt refusal check
           mkdir -p "$TMP/disc/app/llms.txt"

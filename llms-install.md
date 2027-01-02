@@ -39,7 +39,7 @@ Add the following `guards-md` entry to your MCP settings JSON (for Cline: `cline
 }
 ```
 
-The `guards-md mcp-server` stdio server exposes deterministic policy validation, closed-path checks (`deny_paths`), irreversible action-gate checks (`actions`), and 37-format secret/PII redaction tools with zero external runtime dependencies and zero API keys required.
+The `guards-md mcp-server` stdio server exposes five local tools (`guards_compile_policy`, `guards_validate`, `guards_check_path`, `guards_redact` across 37 secret and structured-PII formats, and `guards_catalog`) with zero external runtime dependencies and zero API keys required. Irreversible action gates (`actions`) are enforced by the coding-agent pre-tool hook configured in Step 1.
 
 ## 3. Optional: Wrap Existing Local Stdio MCP Servers
 

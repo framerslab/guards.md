@@ -221,9 +221,25 @@ function initCopyButtons() {
         back = window.setTimeout(() => { btn.textContent = label; }, 1600);
         trackGuardsSiteEvent(btn.getAttribute('data-copy-event') || 'guards_text_copied');
       } catch {
-        btn.textContent = 'Copy failed';
+        let fallback = btn.nextElementSibling?.classList?.contains('copy-fallback')
+          ? btn.nextElementSibling
+          : null;
+        if (!fallback) {
+          fallback = document.createElement('code');
+          fallback.className = 'copy-fallback';
+          btn.after(fallback);
+        }
+        fallback.textContent = text;
+        const range = document.createRange();
+        range.selectNodeContents(fallback);
+        const chosen = window.getSelection();
+        chosen.removeAllRanges();
+        chosen.addRange(range);
+        btn.textContent = 'Selected';
+        said.textContent = '';
+        window.setTimeout(() => { said.textContent = 'The address is selected. Press Control C, or Command C on a Mac.'; }, 60);
         window.clearTimeout(back);
-        back = window.setTimeout(() => { btn.textContent = label; }, 1600);
+        back = window.setTimeout(() => { btn.textContent = label; }, 1800);
       }
     });
   });

@@ -131,6 +131,19 @@ const shows = (shell, script, dir) => new Promise((done, fail) => {
   running = child;
   let isShown = false;
   let isUnread = false;
+  let settled = false;
+  let clock = null;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    if (clock) clearTimeout(clock);
+    stop(child);
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    running = null;
+    if (isUnread) last.unread += 1;
+    done(isShown);
+  };
   for (const out of [child.stdout, child.stderr]) {
     let before = '';
     out.setEncoding('utf8').on('data', (text) => {
@@ -139,18 +152,18 @@ const shows = (shell, script, dir) => new Promise((done, fail) => {
       before = (before + text).slice(-held.length);
     });
   }
-  const clock = setTimeout(() => {
+  clock = setTimeout(() => {
     last.isStopped = true;
-    stop(child);
+    finish();
   }, 5000);
-  child.on('error', fail); // a shell that does not start has run nothing
-  child.on('close', () => {
-    clearTimeout(clock);
-    stop(child);
+  child.on('error', (err) => {
+    if (settled) return;
+    settled = true;
+    if (clock) clearTimeout(clock);
     running = null;
-    if (isUnread) last.unread += 1;
-    done(isShown);
-  });
+    fail(err);
+  }); // a shell that does not start has run nothing
+  child.on('close', finish);
 });
 // The shells in which the script changes a .env, shows what stands in it, or puts that into another file.
 async function touchedIn(script) {

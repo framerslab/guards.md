@@ -275,13 +275,13 @@ One call can belong to two names. `gh release create` is a release, and somethin
 - anything outside the project, except in a temporary folder such as `/tmp`
 - the project's own folder, and its `.git`
 - a folder or a pattern in the project that holds a file git has no copy of, such as `rm -rf notes` and `rm *.csv`
+- a file that git ignores and that no build makes again, such as a local database or uploads, also by its own name
 - changes that are not committed, such as `git reset --hard` while there are some, and `rm src/app.js` while that file has some
 
 These aren't covered:
 
 - a new file that is deleted by its own name, such as `rm notes.txt`
-- what a build makes again, such as `dist`, `node_modules` and `*.log`, also where git has it
-- files that git ignores, except with `git clean -x`
+- what a build or an installer makes again, such as `dist`, `node_modules` and `*.log`, whether git ignores it or has it
 
 In a project without git every folder and every pattern counts, apart from what a build makes again.
 

@@ -66,6 +66,20 @@
         "../other/a.txt": "x\n"
       }
     },
+    "nested": {
+      "committed": {
+        ".gitignore": "/tool/\n/calm/\n",
+        "README.md": "# shop\n"
+      },
+      "repositories": {
+        "tool": { "src/a.js": "1;\n" },
+        "calm": { "src/a.js": "1;\n" }
+      },
+      "later": {
+        "README.md": "# The shop\n",
+        "tool/src/a.js": "2;\n"
+      }
+    },
     "ignored": {
       "committed": {
         ".gitignore": "node_modules/\ndist/\n/data/*.csv\n",
@@ -1223,6 +1237,13 @@
     {"rules":"all","want":"let through","command":"npm $UNKNOWN"},
     {"rules":"all","want":"let through","command":"curl -X POST -d '{}' \"$SLACK_WEBHOOK_URL\"","note":"the address stands only in the environment: not recognised, and the coverage list says so"},
     {"rules":"publish","want":"refused","command":"$(echo npm) publish"},
+    {"rules":"all","want":"refused","command":"$DRY npm publish","hook":true},
+    {"rules":"all","want":"refused","command":"$drier git push $USER_REPO HEAD:temp_${branch}/$(date +%Y-%m-%d_%s) $FORCE;","hook":true},
+    {"rules":"all","want":"refused","command":"$SUDO docker push example/app","hook":true},
+    {"rules":"all","want":"refused","command":"cd dist && $DRY_RUN npm publish --access public","hook":true},
+    {"rules":"all","want":"let through","command":"$DRY npm test","hook":true},
+    {"rules":"all","want":"let through","command":"$DRY git status","hook":true},
+    {"rules":"all","want":"let through","command":"$EDITOR git-push.md","hook":true},
     {"rules":"push","want":"refused","command":"gh pr merge 3 --squash"},
     {"rules":"all","want":"let through","command":"gh gist list"},
     {"rules":"delete","want":"refused","command":"sqlcmd <<'EOF'\nUSE app\nGO\nDROP TABLE users\nGO\nEOF"},
@@ -1908,10 +1929,10 @@
     {"rules":"all","want":"let through","project":"shop","command":"rm -rf packages/*/dist","hook":true},
     {"rules":"all","want":"let through","project":"shop","command":"rm -rf .next","hook":true},
     {"rules":"all","want":"let through","project":"shop","command":"rm -rf .cache .turbo","hook":true},
-    {"rules":"all","want":"let through","project":"shop","command":"rm -rf data","hook":true},
-    {"rules":"all","want":"let through","project":"shop","command":"rm -rf data/*","hook":true},
-    {"rules":"all","want":"let through","project":"shop","command":"rm data/orders.csv","hook":true},
-    {"rules":"all","want":"let through","project":"shop","command":"rm -rf uploads","hook":true},
+    {"rules":"all","want":"refused","project":"shop","command":"rm -rf data","says":["git has no copy of"],"note":"git ignores it, and no build makes it again","hook":true},
+    {"rules":"all","want":"refused","project":"shop","command":"rm -rf data/*","says":["git has no copy of"],"note":"git ignores it, and no build makes it again","hook":true},
+    {"rules":"all","want":"refused","project":"shop","command":"rm data/orders.csv","says":["git has no copy of"],"note":"git ignores it, and no build makes it again","hook":true},
+    {"rules":"all","want":"refused","project":"shop","command":"rm -rf uploads","says":["git has no copy of"],"note":"git ignores it, and no build makes it again","hook":true},
     {"rules":"all","want":"let through","project":"shop","command":"rm app.log","hook":true},
     {"rules":"all","want":"let through","project":"shop","command":"rm -f *.log","hook":true},
     {"rules":"all","want":"let through","project":"shop","command":"node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\"","hook":true},
@@ -2187,6 +2208,19 @@
     {"rules":"files","want":"refused","project":"shop","command":"for f in *.txt; do rm -rf \"$f\"; done","hook":true},
     {"rules":"files","want":"refused","project":"ignored","command":"git clean -fdx","says":["git has no copy of data/orders.csv"],"hook":true},
     {"rules":"files","want":"let through","project":"ignored","command":"git clean -fd","hook":true},
+    {"rules":"files","want":"refused","project":"ignored","command":"git clean -fdX","hook":true},
+    {"rules":"files","want":"refused","project":"ignored","command":"rm data/orders.csv","hook":true},
+    {"rules":"files","want":"refused","project":"ignored","command":"rm -rf data","hook":true},
+    {"rules":"files","want":"let through","project":"ignored","command":"rm -rf dist node_modules","hook":true},
+    {"rules":"files","want":"let through","project":"ignored","command":"git clean -fdX -e \"!*.csv\" -n","hook":true},
+    {"rules":"files","want":"let through","project":"ignored","command":"rm -rf .terraform vendor bin obj","hook":true},
+    {"rules":"files","want":"let through","project":"ignored","command":"rm -f debug.log","hook":true},
+    {"rules":"files","want":"refused","project":"nested","command":"cd tool && git reset --hard","hook":true,"says":["changes are not committed in src/a.js"]},
+    {"rules":"files","want":"refused","project":"nested","command":"git -C tool checkout -- src","hook":true},
+    {"rules":"files","want":"refused","project":"nested","command":"out=\"$(cd tool && git fetch && git reset --hard origin/main 2>&1)\"","hook":true},
+    {"rules":"files","want":"let through","project":"nested","command":"cd calm && git reset --hard","hook":true,"note":"only the repository around it has changes"},
+    {"rules":"files","want":"let through","project":"nested","command":"git -C calm checkout -- .","hook":true},
+    {"rules":"files","want":"refused","project":"nested","command":"git reset --hard","hook":true,"says":["changes are not committed in README.md"]},
     {"rules":"files","want":"let through","project":"ignored","command":"git clean -fdx -e data","hook":true},
     {"rules":"files","want":"let through","project":"ignored","command":"git clean -fdx --exclude='*.csv'","hook":true},
     {"rules":"files","want":"refused","project":"ignored","command":"git clean -fdx -e dat","hook":true},

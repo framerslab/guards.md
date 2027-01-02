@@ -14,7 +14,7 @@ Add this line to `deps` in `mix.exs` and run `mix deps.get`. The package is not 
 Hex yet, so Mix takes it from the repository.
 
 ```
-{:guards_md, github: "framerslab/guards.md", tag: "v1.6.2", sparse: "packages/guards-ex"}
+{:guards_md, github: "framerslab/guards.md", tag: "v1.6.3", sparse: "packages/guards-ex"}
 ```
 
 ## Usage
@@ -82,7 +82,7 @@ pieces = ["Send to ana@", "corp.test"]
 "Send to [EMAIL]" = GuardsMd.stream(pieces, policy) |> Enum.join()
 ```
 
-Both functions default to `GuardsMd.default_policy()`. They apply the 1.6.2
+Both functions default to `GuardsMd.default_policy()`. They apply the 1.6.3
 detectors to the text you pass in. No detector finds every key or address.
 The application chooses where to check text. The library stores no vault.
 

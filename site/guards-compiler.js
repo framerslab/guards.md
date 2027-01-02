@@ -8,9 +8,9 @@ import {
   redactOnePass,
   scanDeterministic,
   validateCustomDetectorsConfig,
-} from './tier0-engine.js?v=20270101n';
-import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20270101n';
-import { COMPILER_MODEL_VERSION, scoreFacetsInt8 } from './guards-compiler-weights.js?v=20270101n';
+} from './tier0-engine.js?v=20270101o';
+import { createDefaultGuardsPolicy, parseGuardsPolicy, renderDenyPaths } from './editor/reader.js?v=20270101o';
+import { COMPILER_MODEL_VERSION, scoreFacetsInt8 } from './guards-compiler-weights.js?v=20270101o';
 
 /** Canonical fenced GUARDS.md link block inserted near the top of existing AGENTS.md files. */
 export const CANONICAL_AGENTS_FENCE = `<!-- guards-md:start -->

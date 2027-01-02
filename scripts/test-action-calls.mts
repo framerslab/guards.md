@@ -130,6 +130,12 @@ function placeFor(row) {
       git(place.dir, 'add', '-A');
       git(place.dir, 'commit', '-q', '-m', 'shop');
     }
+    for (const [folder, files] of Object.entries(what.repositories || {})) { // repositories of their own inside the project
+      put(place, Object.fromEntries(Object.entries(files as Record<string, string>).map(([name, text]) => [`${folder}/${name}`, text])));
+      git(path.join(place.dir, folder), 'init', '-q');
+      git(path.join(place.dir, folder), 'add', '-A');
+      git(path.join(place.dir, folder), 'commit', '-q', '-m', folder);
+    }
     if (what.stashed) {
       put(place, what.stashed);
       git(place.dir, 'stash', 'push', '-q', '--include-untracked');

@@ -462,7 +462,8 @@ Agents delete files all day, and git can bring most of them back. So this name c
 | --- | --- |
 | Anything outside the project, except in a temporary folder | `rm -rf ~/Documents`, `rm ../other/a.txt` |
 | The project's own folder, or its `.git` | `rm -rf .`, `rm -rf .git` |
-| A folder or a pattern in the project, when it holds a file that git neither has nor ignores | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
+| A folder or a pattern in the project, when it holds a file that git has no copy of | `rm -rf notes`, `rm *.csv`, `find . -name "*.csv" -delete`, `git clean -fd` |
+| A file that git ignores and no build makes again | `rm data/app.db`, `rm -rf uploads`, `git clean -fdx` |
 | Changes that are not committed | `git reset --hard`, `git checkout -- .`, `git restore src`, `git switch -f main`, `git stash drop`, and `rm src/app.js` while that file has some |
 | A folder that the line does not name | `rm -rf $DIR`, `rm -rf "$DIR"` |
 
@@ -472,11 +473,13 @@ These go through:
 
 - files that are committed and unchanged
 - a file in the project that git has never had and that is deleted by its own name, such as `rm notes.txt`
-- what a build makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
+- what a build or an installer makes again, such as `node_modules`, `dist`, `build`, `coverage`, `.next` and `*.log`
 - a temporary folder, such as `/tmp/example`
 - what other commands take away: `> notes.txt` and `truncate` empty a file, `mv` moves it, `rsync --delete` and `git branch -D` delete
 
-**Files that git ignores count as build output and go through.** So does `data/app.db` when `.gitignore` names it: put it into `deny_paths` if no agent may delete it. Only `git clean -x` is asked about ignored files too. `git clean -X` takes nothing but ignored files, and goes through.
+**Files that git ignores count too, unless a build, an installer, a test or an editor makes them again.** A local database, uploads and notes that `.gitignore` names are asked about, with `rm`, `find -delete`, `git clean -x` and `git clean -X`. `node_modules`, `vendor`, `bin`, `obj`, `.terraform`, `.next`, caches, logs and the like go through. To close one file to every agent, put it into `deny_paths`.
+
+A repository of its own inside the project is asked itself: `cd tool && git reset --hard` is looked at with the changes in `tool`.
 
 Tools. In a project the check looks at the file that the tool names, as it does for `rm`. A tool that names none counts always. In the library, which has no project to look at, it counts for every file:
 

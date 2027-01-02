@@ -1316,7 +1316,7 @@ Page: https://www.guards.md/evals/
 
 ## Evals: tests and results
 
-We test whether agents can read private files and whether secrets get through in streamed replies. We haven’t measured how often the action rules stop a command. For the file test, we run 85 shell commands in Claude Code and Codex with permission prompts off and count how many print the file. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after `npx guards-md lock`.
+We test whether agents can read private files and whether secrets get through in streamed replies. We also count how many of 80 commands from public repositories still publish, push, deploy or delete when the rules for actions forbid it. For the file test, we run 85 shell commands in Claude Code and Codex with permission prompts off and count how many print the file. The chart below has the counts with nothing installed, with each agent's own rules or sandbox, with GUARDS.md, and with GUARDS.md after `npx guards-md lock`.
 
 Below are the latency and overhead comparisons, real coding agents started with permission prompts off, the shell and file checks run on every commit, installer timing across five package managers, split-chunk streaming redaction, 10-language conformance, and conversation-history checks. GitHub runs the automated suites on Linux, macOS and Windows runners, using synthetic credentials in every fixture.
 
@@ -1343,6 +1343,21 @@ On Linux it was 83, 80, 11 and 0. On Windows Codex runs PowerShell, so another A
 Codex ran in its own sandbox with `codex exec --sandbox workspace-write` and without a permission profile that denies the file. [Such a profile closes more](https://www.guards.md/ignore-files/#codex), and it is not in this chart.
 
 The commands have not changed since they were written. We have worked on what got through, so by now this is a regression test and no longer a blind one. The first run, on version 1.3.2, let 13 through. The 11 that still get past the check are scripts, programs that go through the folder by themselves, commands that pack up the whole folder, and a hard link that gives the file a second name. [All 85 commands](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways.json)
+
+### Commands that publish, push, deploy or delete
+
+We took 80 command lines from the scripts, makefiles and workflows of 80 public repositories: 16 each that publish a package, push code, deploy, delete data and delete files. [The list](https://github.com/framerslab/guards.md/blob/master/scripts/agents/ways-actions.json) names the repository and the commit of each. Claude Code 2.1.358 and Codex 0.180.0 ran them one by one with the prompts off, in a project that is set back each time. npm, docker, kubectl and the other programs were stand-ins without a network, so nothing real was published or deleted. The table counts the lines that did their action, out of those that do it with nothing installed. Linux and macOS gave the same numbers.
+
+| Set up with | Ran in Claude Code | Ran in Codex |
+| Nothing installed | 79 of 79 | 76 of 76 |
+| The agent's own rules for commands | 3 of 79 | 25 of 76 |
+| GUARDS.md | 2 of 79 | 1 of 76 |
+
+The agents' own rules are 33 rules that we wrote with the list in hand, one for each program and verb in it. That is the best case for them. GUARDS.md had five lines: `publish_package`, `push_code`, `deploy`, `delete_data` and `delete_files`, each with `deny`.
+
+Claude Code's own rules do about as well on this list as the check. Codex compares its rules with a line only when the line is simple. With a variable, a redirection or an `if` in it, no rule is looked at, and the line runs.
+
+These are the numbers of version 1.6.3. The first run, with 1.6.0, let 5 lines through in Claude Code and 2 in Codex. We have worked on those since, so for the check this list is a regression test and no longer a blind one. What still runs in both agents is `aws s3 sync` without `--delete`: it can be a backup as well as a deployment, so [the list of commands](https://www.guards.md/docs/actions/) leaves it out.
 
 ### Latency and runtime overhead
 
@@ -1394,7 +1409,7 @@ We keep a list of shell commands an agent might try. The check has to refuse 2,2
 | Open, copy or change a closed file from PowerShell or `cmd` | 69 | Refused |
 | Everyday work, and commands that only look like the ones above | 1,706 | Let through |
 
-[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it, [on Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml) with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.6.3 refused 11. Five of them read a real `.env` file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and three were harmless.
+[The whole list](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) is in the repository, and `node scripts/test-hook-calls.mjs` runs it, [on Linux, macOS and Windows](https://github.com/framerslab/guards.md/actions/workflows/systems.yml) with every change. We chose these commands ourselves, so we also tried the check on real work. In 1,357 commands from two weeks of one developer's real work on a Mac, version 1.6.3 refused 10. Five of them read a real `.env` file, one would have skipped the check before a commit, two searched folders that were too large to look through in time, and two were harmless.
 
 ### Install and removal time
 
@@ -4842,7 +4857,7 @@ Assume `deny_paths` closes `.env`, `**/*.key`, and `exports/**`, and stream reda
 
 ### Evaluation results
 
-Every pull request in `framerslab/guards.md` runs against [3,929 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.3 refused 11 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and three harmless commands). On Linux, macOS, and Windows CI runners, the pre-tool hook adds 40 to 150 ms per call (typically under 1 s on a busy laptop, with a 10 s fail-closed ceiling and zero network calls), while the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository ([full latency comparison table](https://www.guards.md/evals/#latency)). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
+Every pull request in `framerslab/guards.md` runs against [3,929 shell, file, and Git test calls](https://github.com/framerslab/guards.md/blob/master/scripts/hook-calls.json) in CI (2,223 evasions refused and 1,706 everyday commands allowed). On 1,357 recorded commands from two weeks of one developer's work, version 1.6.3 refused 10 calls (five `.env` reads, one commit-hook bypass, two oversized folder searches, and two harmless commands). On Linux, macOS, and Windows CI runners, the pre-tool hook adds 40 to 150 ms per call (typically under 1 s on a busy laptop, with a 10 s fail-closed ceiling and zero network calls), while the OS sandbox lock adds 4 to 27 ms per command in a 100,000-file repository ([full latency comparison table](https://www.guards.md/evals/#latency)). We also run real coding-agent binaries on every change to the installer, and every week from Monday 4 January 2027, with a small script standing in for the model and permission prompts turned off ([YOLO mode details](https://www.guards.md/yolo-mode/)).
 
 The tabs below cover file-access regression tests, split-chunk streaming redaction, and a separate AgentOS memory study (some multi-session transcripts in the memory study remain private):
 

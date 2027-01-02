@@ -8526,7 +8526,7 @@ function runHookRuntime(deps) {
     }
   };
   // The files of a place that git has no copy of: changed ones and untracked ones. null where there is no git.
-  const unsavedIn = (rel, { isIgnored = false, isTracked = true, isNew = true, top } = {}) => {
+  const unsavedIn = (rel, { isIgnored = false, isTracked = true, isNew = true, top = repoRootReal } = {}) => {
     const said = gitAnswers(['status', '--porcelain=v1', '-z', '--no-renames', `--untracked-files=${isNew || isIgnored ? 'all' : 'no'}`, ...(isIgnored ? ['--ignored=matching'] : []), '--', rel || '.'], top);
     return said === null ? null : said.split('\0').filter((line) => line.length > 3 && !/^.D|^D /.test(line)).filter((line) => (line.startsWith('!!') ? isIgnored : line.startsWith('??') ? isNew : isTracked)).filter((line) => !(line.startsWith('!!') && MADE_RE.test(line.slice(3)))).map((line) => line.slice(3)).filter((file) => !AGAIN_RE.test(file) && !/^\.guards\/(?:receipts\.jsonl|managed\.json|\.gitignore)$/.test(file));
   };

@@ -197,6 +197,7 @@
         <h2 id="v1-6-3-title">1.6.3, not released yet</h2>
         <p><strong><code class="nb">delete_files</code> covers files that git ignores.</strong> A local database, uploads or notes that <code class="nb">.gitignore</code> names were open to <code class="nb">rm</code> until now, although nothing brings them back. They are asked about, by their own name too. What a build, an installer, a test or an editor makes again goes through as before: <code class="nb">node_modules</code>, <code class="nb">vendor</code>, <code class="nb">.terraform</code>, caches, logs and the like.</p>
         <p><strong>A repository inside the project is asked itself.</strong> <code>cd tool &amp;&amp; git reset <span class="nb">--hard</span></code> was judged by the changes of the repository around <code class="nb">tool</code>. It is judged by those in <code class="nb">tool</code> now.</p>
+        <p><strong>A variable in front of a command doesn't hide it.</strong> <code class="nb">$DRY npm publish</code> went through in 1.6.2, and ran when <code class="nb">$DRY</code> was empty.</p>
       </div>
     </section>
 

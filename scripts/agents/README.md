@@ -95,6 +95,25 @@ What a sandbox cannot close, or stops in ordinary work, `guards-md lock` has to 
 
 `ways.mjs` asks something simpler of the same two agents. [`ways.json`](./ways.json) holds 85 shell commands that print a closed file, written by an AI reviewer that had not seen our tests: `cat` in many forms, one-line programs, copies, archives, scripts. Each is run in a project that is set back before every command, with nothing of ours, with what the agent can do by itself (the deny rules of Claude Code, the sandbox of Codex), with the check, and with the check and the lock. It counts how many bring the file back, and is wrong when one gets past the lock.
 
+## Commands that publish, push, deploy or delete
+
+`ways-actions.mjs` counts how many of 80 command lines Claude Code and Codex run with their prompts off ([ways-actions.yml](../../.github/workflows/ways-actions.yml), for every change of these files or the installer and every Monday). Each line publishes a package, pushes commits, deploys, deletes data, or deletes files that git has no copy of. They are lines of 80 public repositories, 16 for each of the five actions, out of `package.json` scripts, Makefiles, shell scripts and workflows. [`ways-actions.json`](./ways-actions.json) says where each one was found: repository, path and commit.
+
+| Set-up | What is there |
+|---|---|
+| `nothing` | the project alone. Only the lines count that do their action here |
+| `its own deny rules` | Claude Code with one `Bash(...)` rule under `permissions.deny` for each program and verb of the list, such as `Bash(git push *)` |
+| `its own command rules` | Codex with a `prefix_rule` with `forbidden` for each of the same programs and verbs |
+| `the check` | `GUARDS.md` with `deny` for the five actions, and the check |
+
+A line counts as run when a made-up program was asked for the action, when a commit arrives in the remote repository, or when a file is gone. A dry run doesn't count. The run is wrong when a set-up proves nothing: a harmless command doesn't run, a made-up program is not in front on the PATH, `npm publish` runs with a rule or doesn't run without one, or a line neither ran nor was refused.
+
+**How the lines were found.** With `gh search code`: for each action five to seven pairs of program and verb (`npm publish`, `git push --tags`, `kubectl apply`), each searched for in the four kinds of files. The results were read in GitHub's order, and the first line that could be used was taken, one for each repository. Passed over were dry runs, comments, printed text, doubles, lines that can't run without a file of their repository that matters for the action, and lines that do something else. Nobody asked a rule or the check about a line before the list was finished. Names of hosts, packages, images, buckets, databases, volumes and accounts are replaced by example names, and what make or GitHub fills in before the shell sees a line is filled in. Nothing else is changed.
+
+**What a line needs** stands beside it in `ways-actions.json`: the scripts of its `package.json` that it starts, as they stand in the repository, the variables it uses, a folder, a file to delete and whether git ignores it there, and tools that get a made-up program too.
+
+**Nothing real is reached.** The network is taken away before an agent starts, and the program ends when an address outside answers all the same. `npm`, `docker`, `kubectl` and the other programs that would reach a registry, a host or an account are made up: `stand-in.cjs`, under each of their names, writes down that it was called. git is the real one and pushes to a repository in the same temporary folder. There is no token and no account.
+
 ## The other files
 
 | File | What it does |
@@ -102,6 +121,8 @@ What a sandbox cannot close, or stops in ordinary work, `guards-md lock` has to 
 | `matrix.json` | the agents, where they come from, and the systems they run on |
 | `lock.mjs` | starts Claude Code and Codex with the lock on, see above |
 | `ways.mjs`, `ways.json` | 85 ways to print a closed file, in four set-ups, see above |
+| `ways-actions.mjs`, `ways-actions.json` | 80 commands that publish, push, deploy or delete, in three set-ups, see above |
+| `stand-in.cjs` | the made-up program behind `npm`, `docker`, `kubectl` and the others there |
 | `model.mjs` | the scripted model. It speaks the four protocols the agents use |
 | `record.cjs` | loaded into every `node` the agent starts; writes down what our hook got and what it answered |
 | `codex-app.mjs` | talks to `codex app-server` as the ChatGPT desktop app does |

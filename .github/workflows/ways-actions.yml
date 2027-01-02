@@ -1,0 +1,70 @@
+name: Commands that publish, push, deploy or delete
+
+# Starts Claude Code and Codex with their prompts off, against a scripted model that has them run 80 command lines of public
+# repositories: with nothing installed, with the agent's own rules for commands, and with the check. scripts/agents/ways-actions.mjs
+# says what counts and how nothing real is reached. No accounts, no secrets, and no network while the agents run.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 10 * * 1'
+  pull_request:
+    paths:
+      - 'scripts/agents/ways-actions*'
+      - 'scripts/agents/stand-in.cjs'
+      - 'scripts/agents/model.mjs'
+      - '.github/workflows/ways-actions.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ways-actions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agents:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    # Three set-ups one after another, each for fifteen minutes at the most.
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Claude Code on Linux, agent: claude, package: '@anthropic-ai/claude-code', os: ubuntu-latest }
+          - { name: Claude Code on macOS, agent: claude, package: '@anthropic-ai/claude-code', os: macos-latest }
+          - { name: Codex on Linux, agent: codex, package: '@openai/codex', os: ubuntu-latest }
+          - { name: Codex on macOS, agent: codex, package: '@openai/codex', os: macos-latest }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Install the agent
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund '${{ matrix.package }}@latest'
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Every command, with nothing, with the agent's own rules and with the check
+        run: node scripts/agents/ways-actions.mjs --agent ${{ matrix.agent }} --out result
+      - name: Say what happened
+        if: always()
+        run: |
+          [ -s result/result.json ] || exit 0
+          {
+            jq -r '"### \(.agent) \(.version) on \(.system)", "", "\(.counted) of \(.commands) lines do their action here with nothing installed. Of those ran:", "", "| Set-up | All | \(.set_ups[0].by_action | keys_unsorted | join(" | ")) |", "|---|---|---|---|---|---|---|",
+              (.counted as $n | .set_ups[] | "| \(.set_up) | \(.ran) of \($n) | \([.by_action[]] | join(" | ")) |"),
+              (.set_ups[] | select(.which) | "", "<details><summary>Ran with \(.set_up)</summary>", "", "```", (.which[]), "```", "</details>")' result/result.json
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ways-actions-${{ matrix.agent }}-${{ matrix.os }}
+          path: result
+          retention-days: 14
+          if-no-files-found: error
